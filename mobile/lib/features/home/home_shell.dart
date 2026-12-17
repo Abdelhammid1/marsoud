@@ -14,13 +14,15 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../data/auth_state.dart';
 import '../../data/my_account_repository.dart';
+import '../../data/capabilities.dart';
 import '../../data/push_service.dart';
+import '../../widgets/module_card.dart';
 
 class _DrawerLink {
   final String label;
-  final String emoji;
+  final IconData icon;
   final String route;
-  const _DrawerLink(this.label, this.emoji, this.route);
+  const _DrawerLink(this.label, this.icon, this.route);
 }
 
 // Mirrors app/templates/base.html:566-575 — the employee sidebar.
@@ -40,12 +42,12 @@ class _DrawerLink {
 // The `children` field is empty for a plain link.
 class _DrawerSection {
   final String label;
-  final String emoji;
+  final IconData icon;
   final String? route;             // top-level link (children empty)
   final List<_DrawerLink> children; // nested expander (route null)
   const _DrawerSection({
     required this.label,
-    required this.emoji,
+    required this.icon,
     this.route,
     this.children = const [],
   });
@@ -57,35 +59,37 @@ const _employeeDrawer = <_DrawerSection>[
   // the top of the drawer too so users who prefer the drawer can
   // still get there in one tap.  Duplicates the bottom-nav
   // destination on purpose — the two navs coexist.
-  _DrawerSection(label: 'الرئيسية', emoji: '🏠', route: '/dashboard'),
+  _DrawerSection(label: 'الرئيسية', icon: Icons.home_outlined, route: '/dashboard'),
   _DrawerSection(
-    label: 'حسابي', emoji: '👤',
+    label: 'حسابي', icon: Icons.person_outline,
     children: [
-      _DrawerLink('نظرة عامة', '👤', '/home'),
-      _DrawerLink('طلباتي', '📮', '/requests'),
-      _DrawerLink('تقاريري اليومية', '📝', '/daily-reports'),
-      _DrawerLink('عهدتي النقدية', '💵', '/custody'),
-      _DrawerLink('عهدي العينية', '📦', '/items'),
-      _DrawerLink('ملفاتي', '📁', '/files'),
+      _DrawerLink('نظرة عامة', '', '/home'),
+      _DrawerLink('طلباتي', '', '/requests'),
+      _DrawerLink('تقاريري اليومية', '', '/daily-reports'),
+      _DrawerLink('عهدتي النقدية', '', '/custody'),
+      _DrawerLink('عهدي العينية', '', '/items'),
+      _DrawerLink('ملفاتي', '', '/files'),
     ],
   ),
-  _DrawerSection(label: 'عملائي المحتملين', emoji: '🎯', route: '/leads'),
-  _DrawerSection(label: 'اجتماعاتي', emoji: '📅', route: '/meetings'),
-  _DrawerSection(label: 'جدولي', emoji: '🗓', route: '/schedule'),
+  _DrawerSection(label: 'إدارة علاقات العملاء CRM', icon: Icons.people_outline, route: '/crm'),
+  _DrawerSection(label: 'عملائي المحتملين', icon: Icons.track_changes_outlined, route: '/leads'),
+  _DrawerSection(label: 'العملاء', icon: Icons.people_outline, route: '/customers'),
+  _DrawerSection(label: 'واتساب الأعمال', icon: Icons.chat_bubble_outline, route: '/whatsapp'),
+  _DrawerSection(label: 'العقود', icon: Icons.description_outlined, route: '/contracts'),
+  _DrawerSection(label: 'الفواتير', icon: Icons.receipt_long_outlined, route: '/invoices'),
+  _DrawerSection(label: 'اجتماعاتي', icon: Icons.calendar_month_outlined, route: '/meetings'),
+  _DrawerSection(label: 'جدولي', icon: Icons.calendar_month_outlined, route: '/schedule'),
   _DrawerSection(
-    label: 'المهام', emoji: '✅',
+    label: 'المهام', icon: Icons.check_circle_outline,
     children: [
-      _DrawerLink('كل المهام', '✅', '/tasks'),
-      _DrawerLink('أرشيفي', '🗂', '/archive'),
+      _DrawerLink('كل المهام', '', '/tasks'),
+      _DrawerLink('أرشيفي', '', '/archive'),
     ],
   ),
-  _DrawerSection(label: 'المشاريع', emoji: '📂', route: '/projects'),
-  _DrawerSection(label: 'الإشعارات', emoji: '🔔', route: '/notifications'),
-  _DrawerSection(label: 'الدعم الفني', emoji: '🆘', route: '/support'),
-  // MARSOUD-MOBILE-DESIGN-PREVIEW-01 (2026-09-28) — debug-only entry
-  // to browse the new-design gallery.  Remove when the migration is
-  // complete and the old features/ folder is deleted.
-  _DrawerSection(label: 'معاينة التصميم الجديد', emoji: '🎨', route: '/design-preview'),
+  _DrawerSection(label: 'المشاريع', icon: Icons.folder_outlined, route: '/projects'),
+  _DrawerSection(label: 'الإشعارات', icon: Icons.notifications_none, route: '/notifications'),
+  _DrawerSection(label: 'الدعم الفني', icon: Icons.support_agent_outlined, route: '/support'),
+  _DrawerSection(label: 'المزيد — كل وحدات مرصود', icon: Icons.grid_view_outlined, route: '/more'),
 ];
 
 // MARSOUD-MOBILE-SHIP-READY-01 (L1) — TODO(persona): the README
@@ -165,10 +169,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       // meetings, files, requests, notifications, support) — the
       // bottom nav is deliberately narrow, not a duplicate of the
       // drawer.
-      bottomNavigationBar: _BottomNav(
-        currentPath: currentPath,
-        onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
-      ),
+      bottomNavigationBar: _BottomNav(currentPath: currentPath),
     );
   }
 }
@@ -178,74 +179,50 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 /// tab is a "menu" opener rather than a page — it slides the drawer
 /// out so the long-tail nav stays a single tap away without
 /// duplicating a dozen icons in the bar.
-class _BottomNav extends StatelessWidget {
+class _BottomNav extends ConsumerWidget {
   final String currentPath;
-  final VoidCallback onOpenMenu;
-  const _BottomNav({required this.currentPath, required this.onOpenMenu});
-
-  int _indexFor(String path) {
-    if (path == '/dashboard') return 0;
-    // A path like '/tasks/new' or '/tasks/123' still counts as the
-    // tasks tab — the user is inside the tasks stack.
-    if (path == '/tasks' || path.startsWith('/tasks/')) return 1;
-    if (path == '/leads' || path.startsWith('/leads/')) return 2;
-    return -1;   // no tab highlighted (e.g. /notifications, /files)
-  }
+  const _BottomNav({required this.currentPath});
 
   @override
-  Widget build(BuildContext context) {
-    final idx = _indexFor(currentPath);
+  Widget build(BuildContext context, WidgetRef ref) {
+    // MARSOUD-MOBILE-FOUNDATION-CRM-01 — approved prototype nav:
+    // الرئيسية / واتساب / العقود / الفواتير / المزيد. Module tabs
+    // appear only when the server access map (permission + plan)
+    // allows them; while it loads, home + more stay reachable.
+    final caps = ref.watch(capabilitiesProvider).value;
+    final items = <(String, IconData, IconData, String)>[
+      ('الرئيسية', Icons.home_outlined, Icons.home, '/dashboard'),
+      if (caps?.can('whatsapp') ?? false)
+        ('واتساب', Icons.chat_bubble_outline, Icons.chat_bubble, '/whatsapp'),
+      if (caps?.can('contracts') ?? false)
+        ('العقود', Icons.description_outlined, Icons.description, '/contracts'),
+      if (caps?.can('invoices') ?? false)
+        ('الفواتير', Icons.receipt_long_outlined, Icons.receipt_long, '/invoices'),
+      ('المزيد', Icons.grid_view_outlined, Icons.grid_view, '/more'),
+    ];
+    var idx = items.indexWhere((e) =>
+        currentPath == e.$4 || currentPath.startsWith('${e.$4}/'));
+    if (idx < 0 && (currentPath.startsWith('/customers') ||
+        currentPath.startsWith('/leads') ||
+        currentPath == '/crm')) {
+      idx = items.length - 1; // CRM lives under المزيد
+    }
     return NavigationBar(
       selectedIndex: idx < 0 ? 0 : idx,
-      // idx == -1 → nothing lit; keep index 0 for the Widget but
-      // dim the tint so the user isn't misled.  A tap always
-      // navigates regardless.
       backgroundColor: Colors.white,
-      indicatorColor:
-          idx < 0 ? Colors.transparent : BrandColors.emerald50,
+      indicatorColor: idx < 0 ? Colors.transparent : BrandColors.emerald50,
       surfaceTintColor: Colors.white,
-      height: 60,
+      height: 64,
       labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-      destinations: const [
-        NavigationDestination(
-          icon: Icon(Icons.dashboard_outlined),
-          selectedIcon:
-              Icon(Icons.dashboard, color: BrandColors.emerald700),
-          label: 'الرئيسية',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.check_circle_outline),
-          selectedIcon:
-              Icon(Icons.check_circle, color: BrandColors.emerald700),
-          label: 'مهامي',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.track_changes_outlined),
-          selectedIcon:
-              Icon(Icons.track_changes, color: BrandColors.emerald700),
-          label: 'عملائي',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.menu),
-          label: 'القائمة',
-        ),
+      destinations: [
+        for (final e in items)
+          NavigationDestination(
+            icon: Icon(e.$2),
+            selectedIcon: Icon(e.$3, color: BrandColors.emerald700),
+            label: e.$1,
+          ),
       ],
-      onDestinationSelected: (i) {
-        switch (i) {
-          case 0:
-            context.go('/dashboard');
-            break;
-          case 1:
-            context.go('/tasks');
-            break;
-          case 2:
-            context.go('/leads');
-            break;
-          case 3:
-            onOpenMenu();
-            break;
-        }
-      },
+      onDestinationSelected: (i) => context.go(items[i].$4),
     );
   }
 }
@@ -700,7 +677,7 @@ class _SideDrawer extends ConsumerWidget {
                       )
                     else
                       _DrawerItem(
-                        link: _DrawerLink(s.label, s.emoji, s.route!),
+                        link: _DrawerLink(s.label, s.icon, s.route!),
                         active: currentPath == s.route,
                         onTap: () {
                           Navigator.of(context).pop();
@@ -710,6 +687,7 @@ class _SideDrawer extends ConsumerWidget {
                 ],
               ),
             ),
+            const DeveloperFooter(),
             const Divider(height: 1),
             ListTile(
               leading: const Icon(Icons.logout, color: BrandColors.slate500),
@@ -794,8 +772,8 @@ class _DrawerItem extends StatelessWidget {
                 vertical: dense ? 8 : 12),
             child: Row(
               children: [
-                Text(link.emoji,
-                    style: TextStyle(fontSize: dense ? 15 : 18)),
+                Icon(link.icon, size: dense ? 18 : 20,
+                    color: active ? BrandColors.emerald700 : BrandColors.slate500),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
@@ -852,8 +830,8 @@ class _DrawerExpander extends StatelessWidget {
             horizontal: 14, vertical: 2),
         childrenPadding: const EdgeInsets.only(
             right: 12, left: 8, bottom: 4),
-        leading: Text(section.emoji,
-            style: const TextStyle(fontSize: 18)),
+        leading: Icon(section.icon, size: 20,
+            color: isChildActive ? BrandColors.emerald700 : BrandColors.slate500),
         title: Text(
           section.label,
           style: TextStyle(

@@ -96,7 +96,7 @@ class LeadDetailScreen extends ConsumerWidget {
             children: [
               // ── Basic identity card ─────────────────────────
               SectionCard(
-                emoji: '🎯',
+                icon: Icons.track_changes_outlined,
                 title: lead['client_name']?.toString() ?? '',
                 subtitle: lead['service_needed']?.toString() ?? '',
                 child: Column(
@@ -137,7 +137,7 @@ class LeadDetailScreen extends ConsumerWidget {
               // and used to be invisible on mobile.
               if (requestDesc.isNotEmpty) ...[
                 SectionCard(
-                  emoji: '📋',
+                  icon: Icons.assignment_outlined,
                   title: 'وصف طلب العميل',
                   child: SelectableText(
                     requestDesc,
@@ -154,7 +154,7 @@ class LeadDetailScreen extends ConsumerWidget {
               // ── الملاحظات ───────────────────────────────────
               if (notes.isNotEmpty || meetingNotes.isNotEmpty) ...[
                 SectionCard(
-                  emoji: '📝',
+                  icon: Icons.edit_note_outlined,
                   title: 'الملاحظات',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -177,7 +177,7 @@ class LeadDetailScreen extends ConsumerWidget {
               // ── الإجراء المطلوب من المبيعات ─────────────────
               if (salesAction.isNotEmpty) ...[
                 SectionCard(
-                  emoji: '⚡',
+                  icon: Icons.bolt_outlined,
                   title: 'إجراء مطلوب',
                   child: SelectableText(
                     salesAction,
@@ -199,7 +199,7 @@ class LeadDetailScreen extends ConsumerWidget {
               // empty lead.
               if (hasFiles) ...[
                 SectionCard(
-                  emoji: '📎',
+                  icon: Icons.attach_file,
                   title: 'الملفات والمرفقات',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -207,7 +207,7 @@ class LeadDetailScreen extends ConsumerWidget {
                       if (quotationUrl.isNotEmpty)
                         _FileChip(
                           label: 'عرض السعر',
-                          emoji: '📄',
+                          icon: Icons.description_outlined,
                           url: quotationUrl,
                         ),
                       if (quotationUrl.isNotEmpty &&
@@ -216,7 +216,7 @@ class LeadDetailScreen extends ConsumerWidget {
                       if (contractUrl.isNotEmpty)
                         _FileChip(
                           label: 'العقد',
-                          emoji: '📑',
+                          icon: Icons.description_outlined,
                           url: contractUrl,
                         ),
                       const SizedBox(height: 8),
@@ -235,7 +235,7 @@ class LeadDetailScreen extends ConsumerWidget {
 
               // ── الأنشطة / التعليقات ────────────────────────
               SectionCard(
-                emoji: '🗓',
+                icon: Icons.calendar_month_outlined,
                 title: 'الأنشطة والتعليقات',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -267,7 +267,7 @@ class LeadDetailScreen extends ConsumerWidget {
               // read-only list of stage changes with the note the
               // user typed at each move.
               SectionCard(
-                emoji: '📜',
+                icon: Icons.history_outlined,
                 title: 'السجل',
                 child: history.isEmpty
                     ? const EmptyState(
@@ -355,11 +355,11 @@ class _InfoRow extends StatelessWidget {
 /// silently swallows.
 class _FileChip extends StatelessWidget {
   final String label;
-  final String emoji;
+  final IconData icon;
   final String url;
   const _FileChip({
     required this.label,
-    required this.emoji,
+    required this.icon,
     required this.url,
   });
 
@@ -398,7 +398,7 @@ class _FileChip extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Text(emoji, style: const TextStyle(fontSize: 18)),
+            Icon(icon, size: 18, color: BrandColors.emerald700),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -473,7 +473,7 @@ class _StatusPicker extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final stagesAsync = ref.watch(_stagesProvider);
     return SectionCard(
-      emoji: '📌',
+      icon: Icons.push_pin_outlined,
       title: 'الحالة الحالية: $currentLabel',
       child: stagesAsync.maybeWhen(
         data: (stages) => Wrap(
@@ -520,7 +520,7 @@ class _ActivityCard extends StatelessWidget {
     //   · body — the "نتيجة النشاط" the user reported missing
     //   · date · time in a subdued row
     //   · follow-up chip when set
-    final typeIcon = (activity['type_icon'] ?? '📌').toString();
+    final typeIcon = (activity['type_icon'] ?? '').toString();
     final typeLabel = (activity['type_label_ar'] ?? '').toString();
     final subject = (activity['subject'] ?? '').toString().trim();
     final body = stripHtml(activity['body']?.toString());
@@ -832,24 +832,24 @@ class _AddActivitySheetState extends ConsumerState<_AddActivitySheet> {
             initialValue: _type,
             decoration: const InputDecoration(labelText: 'النوع'),
             items: const [
-              DropdownMenuItem(value: 'CALL', child: Text('📞 مكالمة')),
-              DropdownMenuItem(value: 'EMAIL', child: Text('✉ إيميل')),
-              DropdownMenuItem(value: 'MEETING', child: Text('🤝 اجتماع')),
-              DropdownMenuItem(value: 'NOTE', child: Text('📝 ملاحظة')),
+              DropdownMenuItem(value: 'CALL', child: Text('مكالمة')),
+              DropdownMenuItem(value: 'EMAIL', child: Text('إيميل')),
+              DropdownMenuItem(value: 'MEETING', child: Text('اجتماع')),
+              DropdownMenuItem(value: 'NOTE', child: Text('ملاحظة')),
               DropdownMenuItem(value: 'WHATSAPP',
-                  child: Text('💬 واتساب')),
-              DropdownMenuItem(value: 'VISIT', child: Text('🚶 زيارة')),
+                  child: Text('واتساب')),
+              DropdownMenuItem(value: 'VISIT', child: Text('زيارة')),
               // MARSOUD-MOBILE-ACTIVITY-FILES-01 (2026-09-17) — now
               // that files-per-activity is wired, expose the
               // taxonomy the web uses for sending quotes/files/
               // contracts so reporting stays consistent between
               // the two clients.
               DropdownMenuItem(value: 'FILE_SENT',
-                  child: Text('📎 إرسال ملف')),
+                  child: Text('إرسال ملف')),
               DropdownMenuItem(value: 'QUOTE_SENT',
-                  child: Text('📄 إرسال عرض سعر')),
+                  child: Text('إرسال عرض سعر')),
               DropdownMenuItem(value: 'CONTRACT_SIGNED',
-                  child: Text('✍ توقيع عقد')),
+                  child: Text('توقيع عقد')),
             ],
             onChanged: (v) => setState(() => _type = v ?? 'CALL'),
           ),

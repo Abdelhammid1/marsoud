@@ -90,7 +90,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
               SectionCard(
-                emoji: '✅',
+                icon: Icons.check_circle_outline,
                 title: 'مهامي',
                 subtitle:
                     'كل مهمة أنت عليها (مسؤول أو ضمن الفريق)، عبر كل شركاتك.',
@@ -202,11 +202,11 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
 
   static const _order = ['TODO', 'IN_PROGRESS', 'REVIEW', 'BLOCKED', 'DONE'];
   static String _statusLabel(String s) => switch (s) {
-        'TODO' => '📋 جديد',
-        'IN_PROGRESS' => '⚡ قيد التنفيذ',
-        'REVIEW' => '👀 مراجعة',
-        'DONE' => '✅ منجزة',
-        'BLOCKED' => '⛔ متوقفة',
+        'TODO' => 'جديد',
+        'IN_PROGRESS' => 'قيد التنفيذ',
+        'REVIEW' => 'مراجعة',
+        'DONE' => 'منجزة',
+        'BLOCKED' => 'متوقفة',
         _ => s,
       };
 }

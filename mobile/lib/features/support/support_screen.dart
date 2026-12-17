@@ -37,7 +37,7 @@ class SupportScreen extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
               SectionCard(
-                emoji: '🆘',
+                icon: Icons.support_agent_outlined,
                 title: 'الدعم الفني',
                 subtitle:
                     'افتح تذكرة لفريق دعم مرصود لأي مشكلة أو سؤال. متوسط الردّ خلال يوم عمل.',
@@ -57,7 +57,7 @@ class SupportScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               SectionCard(
-                emoji: '📋',
+                icon: Icons.assignment_outlined,
                 title: 'تذاكري',
                 child: items.isEmpty
                     ? const EmptyState(
@@ -268,7 +268,7 @@ class _NewTicketSheetState extends ConsumerState<_NewTicketSheet> {
               ),
             ),
             const Text(
-              '🆘 فتح تذكرة جديدة',
+              'فتح تذكرة جديدة',
               style: TextStyle(
                 color: BrandColors.navy900,
                 fontSize: 17,

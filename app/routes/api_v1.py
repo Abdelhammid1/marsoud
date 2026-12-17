@@ -26,7 +26,7 @@ from sqlalchemy import or_
 from app import db
 from app.models import (
     Project, ProjectStatus, Task, TaskStatus, TaskPriority,
-    TaskComment, TaskActivityLog, Document, User, Company,
+    TaskComment, TaskActivityLog, Document, User, Company, Customer,
     task_assignees,
 )
 from app.services.tasks_extras import (
@@ -422,6 +422,24 @@ def me():
     # the SAME single source of truth the web uses. Trial is a
     # subscription STATUS, not a plan — never returns "Free".
     ps = plan_snapshot(g.active_company)
+    # MARSOUD-MOBILE-FOUNDATION-CRM-01 — mobile navigation uses the
+    # same unified access decision as web (permission + plan +
+    # platform/company overrides), not role guesses in Flutter.
+    from app.services.access import can_access
+    _mobile_endpoints = {
+        "customers": "customers.index",
+        "leads": "leads.index",
+        "whatsapp": "whatsapp_inbox.index",
+        "contracts": "contracts.index",
+        "invoices": "invoices.index",
+        "projects": "projects.index",
+        "tasks": "tasks.index",
+    }
+    access = {}
+    for key, endpoint in _mobile_endpoints.items():
+        allowed, reason = can_access(endpoint, current_user,
+                                     g.active_company)
+        access[key] = {"allowed": bool(allowed), "reason": reason}
     return jsonify({
         "user": _user_brief(current_user),
         "company": {"id": g.active_company.id,
@@ -429,6 +447,7 @@ def me():
                     "base_currency": g.active_company.base_currency},
         "role": role,
         "permissions": perms,
+        "access": access,
         "subscription": {
             "plan_code":    ps["plan_code"],
             "plan_name_ar": ps["plan_name_ar"],
@@ -440,6 +459,85 @@ def me():
             "warning_days_left": ps["warning_days_left"],
         },
     })
+
+
+# ─── Customers (CRM) ─────────────────────────────────────────────
+# MARSOUD-MOBILE-FOUNDATION-CRM-01 — first company CRM surface in
+# the mobile API. Read-only in this batch; creation/conversion stay
+# on web until their guarded write batch. Company isolation is in
+# every query, and access uses can_access(customers.index) so role
+# permission, plan module/sub-item and overrides all apply exactly
+# as on web.
+def _customer_brief(c):
+    return {
+        "id": c.id,
+        "name": c.name,
+        "contact_person": c.contact_person,
+        "email": c.email,
+        "phone": c.phone,
+        "whatsapp_username": c.whatsapp_username,
+        "address": c.address,
+        "tax_number": c.tax_number,
+        "is_active": bool(c.is_active),
+        "balance": float(c.balance or 0),
+        "sales_rep": _user_brief(c.sales_rep),
+        "created_at": _iso(c.created_at),
+    }
+
+
+def _customers_access_or_error():
+    from app.services.access import can_access
+    allowed, reason = can_access("customers.index", current_user,
+                                 g.active_company)
+    if allowed:
+        return None
+    return _err("customers access denied", 403, reason=reason)
+
+
+@bp.route("/customers", methods=["GET"])
+def customers_list():
+    denied = _customers_access_or_error()
+    if denied:
+        return denied
+    q = (request.args.get("q") or "").strip()
+    try:
+        limit = min(max(int(request.args.get("limit", 50)), 1), 100)
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        return _err("limit/offset must be integers", 400)
+    query = Customer.query.filter(
+        Customer.company_id == g.active_company.id)
+    if request.args.get("active", "1") != "0":
+        query = query.filter(Customer.is_active.is_(True))
+    if q:
+        like = f"%{q}%"
+        query = query.filter(or_(
+            Customer.name.ilike(like),
+            Customer.contact_person.ilike(like),
+            Customer.email.ilike(like),
+            Customer.phone.ilike(like),
+            Customer.whatsapp_username.ilike(like),
+        ))
+    total = query.count()
+    rows = (query.order_by(Customer.name.asc(), Customer.id.asc())
+            .offset(offset).limit(limit).all())
+    return jsonify({
+        "count": len(rows), "total": total,
+        "limit": limit, "offset": offset,
+        "customers": [_customer_brief(c) for c in rows],
+    })
+
+
+@bp.route("/customers/<int:customer_id>", methods=["GET"])
+def customer_detail(customer_id):
+    denied = _customers_access_or_error()
+    if denied:
+        return denied
+    c = Customer.query.filter_by(
+        id=customer_id, company_id=g.active_company.id).first()
+    if not c:
+        return _err("customer not found", 404)
+    return jsonify({"customer": _customer_brief(c)})
 
 
 @bp.route("/projects", methods=["GET"])

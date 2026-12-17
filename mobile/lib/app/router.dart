@@ -13,6 +13,7 @@ import '../features/auth/login_screen.dart';
 import '../features/custody/custody_screen.dart';
 import '../features/daily_reports/daily_report_detail_screen.dart';
 import '../features/daily_reports/daily_reports_screen.dart';
+import '../features/company/company_screens.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/files/files_screen.dart';
 import '../features/home/home_shell.dart';
@@ -32,11 +33,8 @@ import '../features/support/support_screen.dart';
 import '../features/tasks/task_detail_screen.dart';
 import '../features/tasks/task_new_screen.dart';
 import '../features/tasks/tasks_screen.dart';
-// MARSOUD-MOBILE-DESIGN-PREVIEW-01 (2026-09-28) — debug-only gallery
-// for the new Stitch-generated design system, reachable at
-// /design-preview.  Isolated in features_new/ so nothing in the real
-// app changes until we start migrating individual screens over.
-import '../features_new/design_preview.dart';
+// MARSOUD-MOBILE-FOUNDATION-CRM-01 — design preview removed from
+// the user-facing app; features_new/ is not routed anymore.
 
 final routerProvider = Provider<GoRouter>((ref) {
   final auth = ref.watch(authProvider);
@@ -92,11 +90,31 @@ final routerProvider = Provider<GoRouter>((ref) {
           // entries continue to work.
           GoRoute(path: '/dashboard',
               builder: (_, __) => const DashboardScreen()),
-          // MARSOUD-MOBILE-DESIGN-PREVIEW-01 (2026-09-28) — new-design
-          // gallery, debug-only.  Navigate to /design-preview from
-          // anywhere in the app to browse the 30 Stitch screens.
-          GoRoute(path: '/design-preview',
-              builder: (_, __) => const DesignPreviewScreen()),
+          GoRoute(path: '/crm', builder: (_, __) => const CrmScreen()),
+          GoRoute(path: '/customers',
+              builder: (_, __) => const CustomersScreen()),
+          GoRoute(
+            path: '/customers/:id',
+            builder: (context, state) => CustomerDetailScreen(
+              customerId: int.parse(state.pathParameters['id']!),
+            ),
+          ),
+          GoRoute(path: '/whatsapp',
+              builder: (_, __) =>
+                  const ModuleScreen(moduleKey: 'whatsapp')),
+          GoRoute(path: '/contracts',
+              builder: (_, __) =>
+                  const ModuleScreen(moduleKey: 'contracts')),
+          GoRoute(path: '/invoices',
+              builder: (_, __) =>
+                  const ModuleScreen(moduleKey: 'invoices')),
+          GoRoute(path: '/more', builder: (_, __) => const MoreScreen()),
+          GoRoute(
+            path: '/module/:key',
+            builder: (context, state) => ModuleScreen(
+              moduleKey: state.pathParameters['key']!,
+            ),
+          ),
           GoRoute(path: '/home',
               builder: (_, __) => const MyAccountScreen()),
           GoRoute(path: '/attendance',

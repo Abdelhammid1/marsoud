@@ -75,7 +75,7 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
               SectionCard(
-                emoji: '📂',
+                icon: Icons.folder_outlined,
                 title: detail['name']?.toString() ?? '—',
                 subtitle: detail['notes']?.toString(),
                 child: Column(
@@ -128,7 +128,7 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
               ),
               const SizedBox(height: 12),
               SectionCard(
-                emoji: '✅',
+                icon: Icons.check_circle_outline,
                 title: 'مهامي في المشروع',
                 child: tasks.isEmpty
                     ? const EmptyState(

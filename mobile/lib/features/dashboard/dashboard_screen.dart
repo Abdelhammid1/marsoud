@@ -18,6 +18,7 @@ import '../../data/api_client.dart';
 import '../../data/auth_state.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../data/my_account_repository.dart';
+import '../../widgets/module_card.dart';
 import '../home/home_shell.dart' show unreadCountProvider;
 
 final _tasksSummary = FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
@@ -82,7 +83,7 @@ class DashboardScreen extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text(
-              'أهلاً، ${session?.user.name.split(' ').first ?? ''} 👋',
+              'أهلاً، ${session?.user.name.split(' ').first ?? ''} ',
               style: const TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
@@ -102,7 +103,7 @@ class DashboardScreen extends ConsumerWidget {
             physics: const NeverScrollableScrollPhysics(),
             children: [
               _KpiTile(
-                emoji: '✅',
+                icon: Icons.check_circle_outline,
                 label: 'مهامي المفتوحة',
                 value: tasksAsync.when(
                   data: (m) => openTasks(m).toString(),
@@ -113,35 +114,73 @@ class DashboardScreen extends ConsumerWidget {
                 onTap: () => context.go('/tasks'),
               ),
               _KpiTile(
-                emoji: '🎯',
+                icon: Icons.track_changes_outlined,
                 label: 'عملائي المحتملين',
                 value: leadsAsync.when(
                   data: (m) => activeLeads(m).toString(),
                   loading: () => '…',
                   error: (_, __) => '—',
                 ),
-                accent: const Color(0xFF2563EB),
+                accent: BrandColors.blue600,
                 onTap: () => context.go('/leads'),
               ),
               _KpiTile(
-                emoji: '📅',
+                icon: Icons.calendar_month_outlined,
                 label: 'اجتماعات هذا الأسبوع',
                 value: meetingsAsync.when(
                   data: (m) => thisWeekMeetings(m).toString(),
                   loading: () => '…',
                   error: (_, __) => '—',
                 ),
-                accent: const Color(0xFF9333EA),
+                accent: BrandColors.navy700,
                 onTap: () => context.go('/meetings'),
               ),
               _KpiTile(
-                emoji: '🔔',
+                icon: Icons.notifications_none,
                 label: 'إشعارات لم تُقرأ',
                 value: (unreadAsync.value ?? 0).toString(),
-                accent: const Color(0xFFDC2626),
+                accent: BrandColors.red700,
                 onTap: () => context.go('/notifications'),
               ),
             ],
+          ),
+
+          const SizedBox(height: 20),
+          const _SectionHeader(text: 'شركتك'),
+          const SizedBox(height: 8),
+          ModuleCard(
+            icon: Icons.people_outline,
+            title: 'إدارة علاقات العملاء CRM',
+            subtitle: 'عملاء محتملون وعملاء ومتابعات',
+            onTap: () => context.go('/crm'),
+          ),
+          const SizedBox(height: 10),
+          ModuleCard(
+            icon: Icons.chat_bubble_outline,
+            title: 'واتساب الأعمال',
+            subtitle: 'محادثات عملائك وحالتها',
+            onTap: () => context.go('/whatsapp'),
+          ),
+          const SizedBox(height: 10),
+          ModuleCard(
+            icon: Icons.description_outlined,
+            title: 'العقود وتشغيل المشاريع',
+            subtitle: 'سبرنتات وقبول ودفعات',
+            onTap: () => context.go('/contracts'),
+          ),
+          const SizedBox(height: 10),
+          ModuleCard(
+            icon: Icons.receipt_long_outlined,
+            title: 'الفواتير والتحصيل',
+            subtitle: 'فواتير وذمم عملاء',
+            onTap: () => context.go('/invoices'),
+          ),
+          const SizedBox(height: 10),
+          ModuleCard(
+            icon: Icons.grid_view_outlined,
+            title: 'كل وحدات مرصود',
+            subtitle: 'تقارير وخزينة ومخزون وموارد بشرية ووكلاء',
+            onTap: () => context.go('/more'),
           ),
 
           const SizedBox(height: 20),
@@ -152,22 +191,22 @@ class DashboardScreen extends ConsumerWidget {
             runSpacing: 8,
             children: [
               _QuickAction(
-                emoji: '➕',
+                icon: Icons.add,
                 label: 'مهمة جديدة',
                 onTap: () => context.go('/tasks/new'),
               ),
               _QuickAction(
-                emoji: '🎯',
+                icon: Icons.track_changes_outlined,
                 label: 'عميل محتمل جديد',
                 onTap: () => context.go('/leads'),
               ),
               _QuickAction(
-                emoji: '📅',
+                icon: Icons.calendar_month_outlined,
                 label: 'اجتماعاتي',
                 onTap: () => context.go('/meetings'),
               ),
               _QuickAction(
-                emoji: '👤',
+                icon: Icons.person_outline,
                 label: 'حسابي',
                 onTap: () => context.go('/home'),
               ),
@@ -216,6 +255,7 @@ class DashboardScreen extends ConsumerWidget {
               );
             },
           ),
+          const DeveloperFooter(),
         ],
       ),
     );
@@ -223,13 +263,13 @@ class DashboardScreen extends ConsumerWidget {
 }
 
 class _KpiTile extends StatelessWidget {
-  final String emoji;
+  final IconData icon;
   final String label;
   final String value;
   final Color accent;
   final VoidCallback onTap;
   const _KpiTile({
-    required this.emoji,
+    required this.icon,
     required this.label,
     required this.value,
     required this.accent,
@@ -257,7 +297,7 @@ class _KpiTile extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Text(emoji, style: const TextStyle(fontSize: 20)),
+                  Icon(icon, size: 20, color: BrandColors.emerald700),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -293,11 +333,11 @@ class _KpiTile extends StatelessWidget {
 }
 
 class _QuickAction extends StatelessWidget {
-  final String emoji;
+  final IconData icon;
   final String label;
   final VoidCallback onTap;
   const _QuickAction({
-    required this.emoji,
+    required this.icon,
     required this.label,
     required this.onTap,
   });
@@ -316,7 +356,7 @@ class _QuickAction extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(emoji, style: const TextStyle(fontSize: 15)),
+            Icon(icon, size: 15, color: BrandColors.emerald700),
             const SizedBox(width: 6),
             Text(
               label,
@@ -361,7 +401,7 @@ class _UpcomingRow extends StatelessWidget {
         .split('.')
         .first;
     final source = (meeting['source'] ?? '').toString();
-    final icon = source == 'lead_activity' ? '🎯' : '📅';
+    final icon = source == 'lead_activity' ? Icons.track_changes_outlined : Icons.calendar_month_outlined;
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -372,7 +412,7 @@ class _UpcomingRow extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Text(icon, style: const TextStyle(fontSize: 18)),
+          Icon(icon, size: 18, color: BrandColors.emerald700),
           const SizedBox(width: 10),
           Expanded(
             child: Column(

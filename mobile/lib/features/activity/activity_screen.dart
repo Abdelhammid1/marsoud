@@ -40,7 +40,7 @@ class ActivityScreen extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
               SectionCard(
-                emoji: '📜',
+                icon: Icons.history_outlined,
                 title: 'آخر أعمالي',
                 subtitle: 'آخر 500 حركة على حسابك خلال 90 يوم.',
                 child: actions.isEmpty
@@ -57,7 +57,7 @@ class ActivityScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               SectionCard(
-                emoji: '🔐',
+                icon: Icons.lock_outline,
                 title: 'جلسات الدخول',
                 subtitle: 'آخر 200 جلسة، مع الجهاز والـ IP وقت الدخول.',
                 child: sessions.isEmpty
@@ -103,9 +103,9 @@ class _ActionRow extends StatelessWidget {
               borderRadius: BorderRadius.circular(8),
             ),
             alignment: Alignment.center,
-            child: Text(
+            child: Icon(
               _iconFor(a['action_type']?.toString() ?? ''),
-              style: const TextStyle(fontSize: 15),
+              size: 18, color: BrandColors.emerald700,
             ),
           ),
           const SizedBox(width: 10),
@@ -147,24 +147,24 @@ class _ActionRow extends StatelessWidget {
     );
   }
 
-  static String _iconFor(String action) {
+  static IconData _iconFor(String action) {
     // MARSOUD-MOBILE-SHIP-READY-01 (L9) — was contains()-based; a
     // compound action like "CREATE_DELETE" matched multiple
     // branches in the order they were written. Anchor on the exact
     // action string or a stable prefix so future backend labels
     // don't collide silently.
     final a = action.toUpperCase();
-    if (a == 'CREATE' || a.startsWith('CREATE_')) return '➕';
+    if (a == 'CREATE' || a.startsWith('CREATE_')) return Icons.add_circle_outline;
     if (a == 'UPDATE' || a.startsWith('UPDATE_')
         || a == 'EDIT' || a.startsWith('EDIT_')) {
-      return '✎';
+      return Icons.edit_outlined;
     }
-    if (a == 'DELETE' || a.startsWith('DELETE_')) return '🗑';
-    if (a == 'LOGIN' || a.startsWith('LOGIN_')) return '🔑';
-    if (a == 'LOGOUT' || a.startsWith('LOGOUT_')) return '👋';
-    if (a == 'APPROVE' || a.startsWith('APPROVE_')) return '✅';
-    if (a == 'REJECT' || a.startsWith('REJECT_')) return '✖';
-    return '•';
+    if (a == 'DELETE' || a.startsWith('DELETE_')) return Icons.delete_outline;
+    if (a == 'LOGIN' || a.startsWith('LOGIN_')) return Icons.login;
+    if (a == 'LOGOUT' || a.startsWith('LOGOUT_')) return Icons.logout;
+    if (a == 'APPROVE' || a.startsWith('APPROVE_')) return Icons.check_circle_outline;
+    if (a == 'REJECT' || a.startsWith('REJECT_')) return Icons.block_outlined;
+    return Icons.circle_outlined;
   }
 
   static String _short(String iso) {

@@ -44,7 +44,7 @@ class RequestsScreen extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
             children: [
               const SectionCard(
-                emoji: 'ℹ️',
+                icon: Icons.info_outline,
                 title: 'طلبات الموظف',
                 subtitle:
                     'اختر نوع الطلب وعبّي البيانات. المدير هيراجع طلبك ويوافق أو يرفض — هتوصلك الإجابة كإشعار.',
@@ -89,7 +89,7 @@ class _LeaveRequestCardState extends ConsumerState<_LeaveRequestCard> {
   @override
   Widget build(BuildContext context) {
     return SectionCard(
-      emoji: '🌴',
+      icon: Icons.beach_access_outlined,
       title: 'طلب إجازة',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -193,7 +193,7 @@ class _PermissionRequestCardState
   @override
   Widget build(BuildContext context) {
     return SectionCard(
-      emoji: '⏱',
+      icon: Icons.timer_outlined,
       title: 'طلب استئذان',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -288,7 +288,7 @@ class _AdvanceRequestCardState extends ConsumerState<_AdvanceRequestCard> {
   @override
   Widget build(BuildContext context) {
     return SectionCard(
-      emoji: '💵',
+      icon: Icons.payments_outlined,
       title: 'طلب سلفة',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

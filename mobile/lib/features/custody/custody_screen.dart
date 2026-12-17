@@ -39,7 +39,7 @@ class CustodyScreen extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
               SectionCard(
-                emoji: '💵',
+                icon: Icons.payments_outlined,
                 title: 'طلب عهدة جديدة',
                 child: _NewRequestForm(
                   onSubmit: () => ref.invalidate(_custodyProvider),
@@ -47,7 +47,7 @@ class CustodyScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               SectionCard(
-                emoji: '📝',
+                icon: Icons.edit_note_outlined,
                 title: 'طلباتي',
                 child: requests.isEmpty
                     ? const EmptyState(
@@ -63,7 +63,7 @@ class CustodyScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               SectionCard(
-                emoji: '📂',
+                icon: Icons.folder_outlined,
                 title: 'عهدي المفتوحة والسابقة',
                 child: custodies.isEmpty
                     ? const EmptyState(

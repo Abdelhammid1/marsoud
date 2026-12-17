@@ -38,7 +38,7 @@ class FilesScreen extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
               SectionCard(
-                emoji: '📁',
+                icon: Icons.folder_outlined,
                 title: 'ملفاتي',
                 subtitle: 'الملفات المرفوعة إلى مجلدك الشخصي فقط.',
                 child: files.isEmpty
