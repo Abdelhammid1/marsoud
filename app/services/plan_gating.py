@@ -298,6 +298,9 @@ SUB_ITEM_CATALOG = {
         # MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5)
         ("whatsapp_external.external_settings",
          "الأنظمة الخارجية والودجت", "🔌"),
+        # MARSOUD-WHATSAPP-REPORTS-01 (batch 6)
+        ("whatsapp_reports.reports",
+         "تقارير واتساب والإكمال", "📊"),
     ],
     "workflow": [
         ("tasks.index", "المهام", "✅"),

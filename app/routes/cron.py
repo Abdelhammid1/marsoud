@@ -367,6 +367,16 @@ def tick():
         summary["whatsapp_external"] = _run(
             "whatsapp_external", _whatsapp_external)
 
+        # MARSOUD-WHATSAPP-REPORTS-01 (batch 6) — SLA breach-risk
+        # warnings BEFORE the deadline, one gradual batch per
+        # running broadcast, CSAT expiry.
+        def _whatsapp_reports():
+            from app.services.whatsapp_reports import (
+                process_reports_cron)
+            return process_reports_cron()
+        summary["whatsapp_reports"] = _run(
+            "whatsapp_reports", _whatsapp_reports)
+
         # Attach the full summary to the __tick__ tracker row so a
         # human reading /admin/ops-health can see the whole payload
         # at a glance.

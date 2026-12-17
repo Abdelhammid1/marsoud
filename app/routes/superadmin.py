@@ -2329,11 +2329,15 @@ def whatsapp_index():
     # MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5)
     from app.services.whatsapp_external import (
         superadmin_external_stats)
+    # MARSOUD-WHATSAPP-REPORTS-01 (batch 6)
+    from app.services.whatsapp_reports import (
+        superadmin_reports_stats)
     rows = superadmin_overview()
     inbox_stats = superadmin_inbox_stats()
     automation_stats = superadmin_automation_stats()
     ai_stats = superadmin_ai_stats()
     external_stats = superadmin_external_stats()
+    reports_stats = superadmin_reports_stats()
     stats = {
         "companies": len(rows),
         "connected": sum(1 for r in rows if r["connected"]),
@@ -2346,7 +2350,8 @@ def whatsapp_index():
                            stats=stats, inbox_stats=inbox_stats,
                            automation_stats=automation_stats,
                            ai_stats=ai_stats,
-                           external_stats=external_stats)
+                           external_stats=external_stats,
+                           reports_stats=reports_stats)
 
 
 @bp.route("/whatsapp/<int:company_id>/toggle", methods=["POST"])
@@ -2484,6 +2489,60 @@ def whatsapp_external_toggle(company_id):
              else "مسموحة"),
           "success")
     return redirect(url_for("superadmin.whatsapp_index"))
+
+
+# MARSOUD-WHATSAPP-REPORTS-01 (batch 6) — platform broadcast kill
+# switch per company (segmented broadcast stops; manual inbox,
+# reports and CSAT keep working; company cannot override it) +
+# cross-company Excel export (no bodies, no secrets).
+@bp.route("/whatsapp/<int:company_id>/broadcast-toggle",
+          methods=["POST"])
+@login_required
+@superadmin_required
+def whatsapp_broadcast_toggle(company_id):
+    from app.models import Company
+    from app.services.whatsapp_foundation import audit
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.whatsapp_index"))
+    company.whatsapp_broadcast_superadmin_disabled = not bool(
+        company.whatsapp_broadcast_superadmin_disabled)
+    audit(company_id,
+          "broadcast_superadmin_disable"
+          if company.whatsapp_broadcast_superadmin_disabled
+          else "broadcast_superadmin_enable",
+          actor_id=current_user.id)
+    db.session.commit()
+    log_platform_action(
+        "whatsapp_broadcast_toggle", target_company_id=company_id,
+        actor_id=current_user.id,
+        details=("disabled" if
+                 company.whatsapp_broadcast_superadmin_disabled
+                 else "enabled"))
+    flash(f"بث واتساب شركة {company.name}: "
+          + ("موقوف من المنصة" if
+             company.whatsapp_broadcast_superadmin_disabled
+             else "مسموح"),
+          "success")
+    return redirect(url_for("superadmin.whatsapp_index"))
+
+
+@bp.route("/whatsapp/export.xlsx")
+@login_required
+@superadmin_required
+def whatsapp_export():
+    from flask import send_file
+    from app.services.whatsapp_reports import (
+        export_superadmin_excel, superadmin_reports_stats)
+    stats = superadmin_reports_stats()
+    log_platform_action("whatsapp_export", actor_id=current_user.id,
+                        details=f"days={stats['days']}")
+    return send_file(
+        export_superadmin_excel(stats), as_attachment=True,
+        download_name="whatsapp-all-companies.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument"
+                 ".spreadsheetml.sheet")
 
 
 @bp.route("/feature-flags", methods=["GET", "POST"])

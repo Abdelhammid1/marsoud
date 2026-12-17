@@ -1,0 +1,266 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}تقارير واتساب والإكمال{% endblock %}
+{% block content %}
+{# MARSOUD-WHATSAPP-REPORTS-01 (batch 6) — reports primary, the
+   rest folded: CSAT, safe broadcast, catalog/orders, Flows,
+   unified identity, cost rates. Simple Arabic, AJAX forms. #}
+<div class="max-w-5xl mx-auto space-y-4">
+  <div class="flex items-center justify-between flex-wrap gap-2">
+    <div>
+      <h2 class="text-xl font-bold">📊 تقارير واتساب والإكمال</h2>
+      <p class="text-xs text-slate-500 mt-1">حجم الرسائل والفشل وزمن أول رد ومهلته والتكلفة التقديرية ورضا العملاء — آخر {{ report.days }} يوم.</p>
+    </div>
+    <a href="{{ url_for('whatsapp_inbox.index') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">رجوع للصندوق</a>
+  </div>
+
+  <form method="GET" class="card p-4 flex flex-col sm:flex-row gap-2">
+    <select name="days" class="input flex-1 min-h-[48px]">
+      {% for d in (7, 30, 90, 365) %}
+      <option value="{{ d }}" {% if report.days == d %}selected{% endif %}>آخر {{ d }} يوم</option>
+      {% endfor %}
+    </select>
+    <button class="btn btn-primary min-h-[48px] px-6">عرض التقرير</button>
+    <a href="{{ url_for('whatsapp_reports.export_excel', days=report.days) }}" class="btn btn-secondary min-h-[48px] inline-flex items-center justify-center px-5">تصدير Excel</a>
+    <a href="{{ url_for('whatsapp_reports.export_pdf', days=report.days) }}" class="btn btn-secondary min-h-[48px] inline-flex items-center justify-center px-5">تصدير PDF</a>
+  </form>
+
+  {% if report.sla.at_risk %}
+  <div class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+    <p class="font-bold">⚠️ محادثات قربت تعدّي مهلة أول رد (أو عدّتها) — رد عليها دلوقتي:</p>
+    <ul class="mt-2 space-y-1">
+      {% for r in report.sla.at_risk %}
+      <li><a class="font-bold underline" href="{{ url_for('whatsapp_inbox.detail', conv_id=r.conversation.id) }}">{{ r.conversation.display_name }}</a>
+        — {{ r.level_label_ar }}{% if r.remaining_minutes >= 0 %} (باقي {{ r.remaining_minutes }} دقيقة){% endif %}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="card p-4"><p class="text-xs text-slate-500">رسائل واردة</p><p class="text-2xl font-bold">{{ report.inbound }}</p></div>
+    <div class="card p-4"><p class="text-xs text-slate-500">رسائل صادرة</p><p class="text-2xl font-bold">{{ report.outbound }}</p>
+      <p class="text-xs text-slate-500">{% for s, c in report.by_status.items() %}{{ s }}: {{ c }} · {% endfor %}</p></div>
+    <div class="card p-4"><p class="text-xs text-slate-500">إرسال فاشل</p><p class="text-2xl font-bold">{{ report.failed }}</p>
+      <p class="text-xs text-slate-500">{% for code, c in report.failure_reasons.items() %}كود {{ code }}: {{ c }} · {% else %}لا فشل في الفترة{% endfor %}</p></div>
+    <div class="card p-4"><p class="text-xs text-slate-500">محادثات مفتوحة</p><p class="text-2xl font-bold">{{ report.open_conversations }}</p></div>
+    <div class="card p-4"><p class="text-xs text-slate-500">زمن أول رد (متوسط/وسيط)</p>
+      <p class="text-2xl font-bold">{{ report.first_response.avg_minutes if report.first_response.avg_minutes is not none else '—' }}<span class="text-sm"> دقيقة</span></p>
+      <p class="text-xs text-slate-500">الوسيط {{ report.first_response.median_minutes if report.first_response.median_minutes is not none else '—' }} · 90% ردّوا خلال {{ report.first_response.p90_minutes if report.first_response.p90_minutes is not none else '—' }} دقيقة</p></div>
+    <div class="card p-4"><p class="text-xs text-slate-500">مهلة أول رد SLA</p>
+      <p class="text-2xl font-bold">{{ report.sla.met }}<span class="text-sm"> اتحققت</span></p>
+      <p class="text-xs text-slate-500">فاتت {{ report.sla.breached }} · في خطر دلوقتي {{ report.sla.at_risk|length }}</p></div>
+    <div class="card p-4"><p class="text-xs text-slate-500">التكلفة التقديرية</p>
+      <p class="text-2xl font-bold">{{ report.cost.total }}<span class="text-sm"> {{ report.currency }}</span></p>
+      <p class="text-xs text-slate-500">{{ report.cost.billable }} رسالة محسوبة{% if not report.cost.rates_configured %} — لسه ما ضبطتش أسعار التكلفة (تحت في المتقدم){% endif %}</p></div>
+    <div class="card p-4"><p class="text-xs text-slate-500">رضا العملاء CSAT</p>
+      <p class="text-2xl font-bold">{{ report.csat.avg_score if report.csat.avg_score is not none else '—' }}<span class="text-sm"> من 5</span></p>
+      <p class="text-xs text-slate-500">قيّموا {{ report.csat.answered }} من {{ report.csat.sent }}{% if report.csat.satisfied_pct is not none %} · راضين {{ report.csat.satisfied_pct }}%{% endif %}</p></div>
+  </div>
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">التكلفة التقديرية بالتفصيل (نظام خارجي / قالب / موظف / حملة إعلان)</summary>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 text-sm">
+      {% for title, bucket in (('حسب الفئة', report.cost.by_category), ('حسب القالب', report.cost.by_template), ('حسب الموظف', report.cost.by_employee), ('حسب النظام الخارجي', report.cost.by_external), ('حسب حملة الإعلان', report.cost.by_campaign)) %}
+      <div>
+        <p class="font-semibold">{{ title }}</p>
+        {% for key, e in bucket.items() %}
+        <p class="text-slate-600">• {{ key }} — {{ e.count }} رسالة · {{ e.cost }} {{ report.currency }}</p>
+        {% else %}<p class="text-slate-500">لا رسائل محسوبة بعد.</p>{% endfor %}
+      </div>
+      {% endfor %}
+      {% if report.cost.referral_cost_by_campaign %}
+      <div>
+        <p class="font-semibold">تكلفة إحالة الإعلان (Click-to-WhatsApp)</p>
+        {% for key, v in report.cost.referral_cost_by_campaign.items() %}
+        <p class="text-slate-600">• {{ key }} — {{ v }} {{ report.currency }}</p>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    <p class="text-xs text-slate-500 pt-3">دي تكلفة تقديرية بأسعارك المضبوطة تحت — مش فاتورة Meta (أسعار Meta بتختلف حسب الدولة والفئة).</p>
+  </details>
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">⭐ رضا العملاء بعد الإغلاق (CSAT) — {{ 'يعمل' if company.whatsapp_csat_enabled else 'موقوف' }}</summary>
+    <div class="space-y-3 pt-3">
+      <p class="text-sm text-slate-600">عند إغلاق محادثة داخل مهلة الـ24 ساعة، العميل بيوصله سؤال رضا بأزرار (ممتاز/جيد/يحتاج تحسين) وتقييمه بيظهر هنا لكل موظف وقسم.</p>
+      <form method="POST" action="{{ url_for('whatsapp_reports.csat_toggle') }}" data-wa-ajax>
+        <button class="btn {{ 'btn-secondary' if company.whatsapp_csat_enabled else 'btn-primary' }} min-h-[52px] px-6">{{ 'إيقاف تقييم الرضا' if company.whatsapp_csat_enabled else 'تفعيل تقييم الرضا بعد الإغلاق' }}</button>
+      </form>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+        <div><p class="font-semibold">حسب الموظف</p>
+          {% for name, e in report.csat.by_employee.items() %}<p class="text-slate-600">• {{ name }} — {{ e.count }} تقييم · متوسط {{ e.avg }}</p>{% else %}<p class="text-slate-500">لا تقييمات بعد.</p>{% endfor %}</div>
+        <div><p class="font-semibold">حسب القسم</p>
+          {% for name, e in report.csat.by_department.items() %}<p class="text-slate-600">• {{ name }} — {{ e.count }} تقييم · متوسط {{ e.avg }}</p>{% else %}<p class="text-slate-500">لا تقييمات بعد.</p>{% endfor %}</div>
+      </div>
+    </div>
+  </details>
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">📣 بث مجزأ آمن لقائمة الموافقة — {{ 'يعمل' if company.whatsapp_broadcast_enabled and not company.whatsapp_broadcast_superadmin_disabled else 'موقوف' }}</summary>
+    <div class="space-y-4 pt-3">
+      <p class="text-sm text-slate-600">البث يُرسل <strong>للموافقين على الرسائل التسويقية فقط (opt-in)</strong>، على دفعات صغيرة وحد يومي، وبيقف تلقائيًا لو زادت نسبة الإيقاف/الشكاوى عن حدّك. تقدر تختبر قالبين A/B.</p>
+      {% if company.whatsapp_broadcast_superadmin_disabled %}
+      <p class="text-sm text-rose-700 font-semibold">البث موقوف لشركتك من إدارة المنصة — الصندوق اليدوي يعمل كالمعتاد.</p>
+      {% endif %}
+      <form method="POST" action="{{ url_for('whatsapp_reports.broadcast_toggle') }}" data-wa-ajax>
+        <button class="btn btn-secondary min-h-[48px] px-5">{{ 'إيقاف البث عند الشركة' if company.whatsapp_broadcast_enabled else 'تفعيل البث عند الشركة' }}</button>
+      </form>
+      {% if templates %}
+      <form method="POST" action="{{ url_for('whatsapp_reports.broadcast_create') }}" data-wa-ajax class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <label class="block md:col-span-2"><span class="text-sm font-semibold">اسم الحملة</span>
+          <input type="text" name="name" required class="input w-full min-h-[52px]" placeholder="مثال: عرض رمضان للعملاء الموافقين"></label>
+        <label class="block"><span class="text-sm font-semibold">القالب المعتمد (A)</span>
+          <select name="template_a_id" required class="input w-full min-h-[52px]">
+            {% for t in templates %}<option value="{{ t.id }}">{{ t.name }} — {{ t.category_label_ar }}</option>{% endfor %}
+          </select></label>
+        <label class="block"><span class="text-sm font-semibold">قالب B لاختبار A/B (اختياري)</span>
+          <select name="template_b_id" class="input w-full min-h-[52px]">
+            <option value="">بدون اختبار — قالب واحد</option>
+            {% for t in templates %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+          </select></label>
+        <details class="md:col-span-2">
+          <summary class="text-sm font-semibold cursor-pointer py-2">متقدم: تقسيم وحدود أمان</summary>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
+            <label class="block"><span class="text-sm font-semibold">وسم معين</span><input type="text" name="segment_tag" class="input w-full min-h-[48px]"></label>
+            <label class="block"><span class="text-sm font-semibold">قسم معين</span><input type="text" name="segment_department" class="input w-full min-h-[48px]"></label>
+            <label class="block"><span class="text-sm font-semibold">مصدر معين</span><input type="text" name="segment_source" class="input w-full min-h-[48px]"></label>
+            <label class="block"><span class="text-sm font-semibold">حجم الدفعة كل مرة</span><input type="number" name="batch_size" value="20" min="1" class="input w-full min-h-[48px]"></label>
+            <label class="block"><span class="text-sm font-semibold">حد يومي</span><input type="number" name="daily_cap" value="100" min="1" class="input w-full min-h-[48px]"></label>
+            <label class="block"><span class="text-sm font-semibold">إيقاف تلقائي عند إيقاف/شكاوى %</span><input type="number" name="stop_rate_pct" value="5" min="1" max="100" class="input w-full min-h-[48px]"></label>
+            <label class="block md:col-span-3"><span class="text-sm font-semibold">قيم متغيرات القالب (بفواصل، إن وجدت)</span><input type="text" name="params" class="input w-full min-h-[48px]"></label>
+          </div>
+        </details>
+        <div class="md:col-span-2"><button class="btn btn-primary w-full min-h-[52px] px-6">تجهيز الحملة مسودة (لن تُرسل بعد)</button></div>
+      </form>
+      {% else %}
+      <p class="text-sm text-slate-600">لا قوالب معتمدة بعد — <a class="font-bold underline" href="{{ url_for('whatsapp_inbox.templates') }}">قدّم قالبًا للاعتماد أولًا</a>.</p>
+      {% endif %}
+      {% for entry in broadcasts %}
+      {% set b = entry.broadcast %}{% set s = entry.stats %}
+      <div class="border rounded-lg p-3 text-sm space-y-2">
+        <p><strong>{{ b.name }}</strong> · {{ b.status_label_ar }} · {{ s.total }} عميل موافق
+          {% if b.template_b %}· A/B: {% for v, e in s.by_variant.items() %}{{ v }} أُرسل {{ e.sent }}/{{ e.total }} · {% endfor %}{% endif %}</p>
+        <p class="text-slate-600">{% for status, c in s.by_status.items() %}{{ status }}: {{ c }} · {% endfor %}
+          {% if s.bad %}إيقاف/شكاوى {{ s.bad }} ({{ s.bad_rate_pct }}%){% endif %}
+          {% if b.stop_reason %}· {{ b.stop_reason }}{% endif %}</p>
+        {% if b.status in ('draft', 'paused') %}
+        <form method="POST" action="{{ url_for('whatsapp_reports.broadcast_start', broadcast_id=b.id) }}" data-wa-ajax class="flex flex-col sm:flex-row gap-2">
+          <input type="text" name="reason" required class="input flex-1 min-h-[52px]" placeholder="سبب الحملة (يُوثَّق مع الإرسال)">
+          <label class="inline-flex items-center gap-2 min-h-[52px] cursor-pointer">
+            <input type="checkbox" name="confirm" value="1" required class="w-5 h-5 accent-emerald-600">
+            <span class="text-sm font-semibold">أؤكد البدء لقائمة الموافقة</span></label>
+          <button class="btn btn-primary min-h-[52px] px-6">بدء البث على دفعات</button>
+        </form>
+        {% elif b.status == 'running' %}
+        <form method="POST" action="{{ url_for('whatsapp_reports.broadcast_stop', broadcast_id=b.id) }}" data-wa-ajax
+              onsubmit="return confirm('إيقاف الحملة دي؟ لن يُرسل منها شيء آخر.')">
+          <button class="btn btn-secondary min-h-[48px] px-5">إيقاف الحملة</button>
+        </form>
+        {% endif %}
+      </div>
+      {% else %}
+      <p class="text-sm text-slate-500">لا حملات بث بعد.</p>
+      {% endfor %}
+    </div>
+  </details>
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">🛍️ كتالوج المنتجات وطلبات واتساب — {{ report.orders.count }} طلب في الفترة</summary>
+    <div class="space-y-3 pt-3 text-sm">
+      <p class="text-slate-600">ابعت الكتالوج من داخل أي محادثة (قسم «كتالوج وطلب ونموذج» فيها) — اختيار العميل بيعمل طلب مسودة هنا، وتحويله لفاتورة مسودة بيحتاج تأكيدك.</p>
+      {% if catalog %}
+      <p class="font-semibold">منتجات المخزون النشطة:</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {% for entry in catalog %}
+        <p class="border rounded-lg p-3">• {{ entry.product.name }} — {{ entry.price }} {{ report.currency }}{% if entry.stock is not none %} · مخزون {{ entry.stock }}{% endif %}</p>
+        {% endfor %}
+      </div>
+      {% else %}<p class="text-slate-500">لا منتجات نشطة في المخزون بعد.</p>{% endif %}
+      {% for o in orders %}
+      <div class="border rounded-lg p-3 space-y-2">
+        <p><strong>طلب #{{ o.id }}</strong> · {{ o.status_label_ar }} · {{ o.total }} {{ o.currency }}
+          · <a class="font-bold underline" href="{{ url_for('whatsapp_inbox.detail', conv_id=o.conversation_id) }}">المحادثة</a></p>
+        <p class="text-slate-600">{% for i in o.items() %}• {{ i.name }} × {{ i.qty }} = {{ i.line_total }} {% endfor %}</p>
+        {% if o.status == 'draft' %}
+        <form method="POST" action="{{ url_for('whatsapp_reports.order_convert', order_id=o.id) }}" data-wa-ajax class="flex flex-wrap items-center gap-2">
+          <label class="inline-flex items-center gap-2 min-h-[52px] cursor-pointer">
+            <input type="checkbox" name="confirm" value="1" required class="w-5 h-5 accent-emerald-600">
+            <span class="text-sm font-semibold">أؤكد تجهيز فاتورة مسودة (لا إرسال ولا ترحيل)</span></label>
+          <button class="btn btn-primary min-h-[52px] px-6">تحويل لفاتورة مسودة</button>
+        </form>
+        {% endif %}
+      </div>
+      {% else %}<p class="text-slate-500">لا طلبات واتساب بعد.</p>{% endfor %}
+    </div>
+  </details>
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">🧩 نماذج WhatsApp Flows (حجز/طلب داخل واتساب)</summary>
+    <div class="space-y-3 pt-3">
+      <p class="text-sm text-slate-600">جهّز النموذج هنا، وبعد نشره في Meta حط رقم النموذج (Flow ID) فيبقى جاهزًا للإرسال من المحادثة. مرصود لا ينشر في Meta من نفسه — الخطوات موثقة في <code>docs/whatsapp-flows.md</code>.</p>
+      <form method="POST" action="{{ url_for('whatsapp_reports.flow_create') }}" data-wa-ajax class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <label class="block"><span class="text-sm font-semibold">اسم النموذج</span>
+          <input type="text" name="name" required class="input w-full min-h-[52px]" placeholder="مثال: حجز موعد"></label>
+        <label class="block"><span class="text-sm font-semibold">النوع</span>
+          <select name="kind" class="input w-full min-h-[52px]">
+            <option value="booking">حجز موعد</option>
+            <option value="order">طلب منتج/خدمة</option>
+            <option value="survey">استبيان قصير</option>
+          </select></label>
+        <label class="block md:col-span-2"><span class="text-sm font-semibold">حقول النموذج (حقل في كل سطر)</span>
+          <textarea name="fields" rows="3" required class="input w-full" placeholder="الاسم&#10;الموعد المطلوب&#10;ملاحظات"></textarea></label>
+        <label class="block"><span class="text-sm font-semibold">نص الرسالة مع النموذج</span>
+          <input type="text" name="body_text" class="input w-full min-h-[52px]"></label>
+        <label class="block"><span class="text-sm font-semibold">رقم النموذج في Meta (بعد النشر، اختياري)</span>
+          <input type="text" name="meta_flow_id" class="input w-full min-h-[52px]" dir="ltr"></label>
+        <div class="md:col-span-2"><button class="btn btn-primary w-full min-h-[52px] px-6">حفظ النموذج</button></div>
+      </form>
+      {% for f in flows %}
+      <p class="text-sm border rounded-lg p-3">• <strong>{{ f.name }}</strong> — {{ f.kind_label_ar }} · {{ f.status_label_ar }}{% if f.meta_flow_id %} · <span dir="ltr">{{ f.meta_flow_id }}</span>{% endif %}</p>
+      {% else %}<p class="text-sm text-slate-500">لا نماذج بعد.</p>{% endfor %}
+    </div>
+  </details>
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">🪪 هوية العميل الموحدة (رقم + يوزر نيم + أنظمة خارجية)</summary>
+    <div class="space-y-2 pt-3 text-sm">
+      <p class="text-slate-600">كل عميل له ملف واحد يجمع رقمه ويوزر نيمه ومعرّفاته في أنظمتك الخارجية، عشان ما يبقاش عميل محتمل مكرر.</p>
+      {% for entry in identities %}
+      <div class="border rounded-lg p-3">
+        <p><strong>{{ entry.profile.name_label }}</strong> · {{ entry.conversations }} محادثة</p>
+        <p class="text-slate-600">{% for link in entry.links %}• {{ link.kind_label_ar }}: <span dir="ltr">{{ link.value }}</span> {% else %}لا معرّفات مربوطة بعد{% endfor %}</p>
+      </div>
+      {% else %}<p class="text-slate-500">لا ملفات هوية بعد — بتتجهّز تلقائيًا مع أول رسالة واردة.</p>{% endfor %}
+    </div>
+  </details>
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">متقدم: أسعار التكلفة التقديرية لكل محادثة/رسالة قالب</summary>
+    <form method="POST" action="{{ url_for('whatsapp_reports.cost_rates') }}" data-wa-ajax class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3">
+      {% for category, label in cost_categories.items() %}
+      <label class="block"><span class="text-sm font-semibold">{{ label }} ({{ report.currency }})</span>
+        <input type="number" step="0.0001" min="0" name="rate_{{ category }}"
+               value="{{ report.cost.rates.get(category, '') }}" class="input w-full min-h-[52px]" dir="ltr"></label>
+      {% endfor %}
+      <div class="md:col-span-2"><button class="btn btn-primary w-full min-h-[52px] px-6">حفظ الأسعار التقديرية</button></div>
+      <p class="text-xs text-slate-500 md:col-span-2">حط أسعارك التقريبية من حساب Meta بتاعك — التقارير تقدير للإدارة، مش فاتورة.</p>
+    </form>
+  </details>
+</div>
+<script>
+document.querySelectorAll('form[data-wa-ajax]').forEach(function(f){
+  f.addEventListener('submit',function(ev){
+    ev.preventDefault();
+    fetch(f.action,{method:'POST',body:new FormData(f),
+      headers:{'X-Requested-With':'fetch','Accept':'application/json'}})
+    .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})
+    .then(function(res){
+      if(!res.ok||res.d.ok===false){alert(res.d.error||'تعذّر التنفيذ — حاول مجددًا.');return;}
+      location.reload();})
+    .catch(function(){f.submit();});
+  });
+});
+</script>
+{% endblock %}
