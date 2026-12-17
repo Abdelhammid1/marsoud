@@ -110,12 +110,13 @@ _MODULES: tuple = (
            blueprint_prefixes=("journals", "accounts", "accounting_ops",
                                 "assets", "payment_methods", "partners",
                                 "party_ledger", "treasury",
-                                "cost_centers", "accounting_period"),
+                                "cost_centers", "accounting_period",
+                                "budgets"),
            permission_prefixes=("journals.", "accounts.",
                                 "accounting_ops.", "payment_methods.",
                                 "partners.", "assets.",
                                 "party_ledger.", "ops.", "treasury.",
-                                "cost_centers.")),
+                                "cost_centers.", "budgets.")),
     Module("sales", "المبيعات", "Sales",
            "الفواتير والمنتجات والعملاء والفواتير المتكررة",
            CATEGORY_SALES, "💵",
@@ -275,6 +276,13 @@ _FEATURES: tuple = (
     Feature("cost_centers_index", "accounting", "مراكز التكلفة",
              endpoints=("cost_centers.index",),
              permissions=("cost_centers.view",), icon="🎯"),
+    # MARSOUD-BUDGETS-VARIANCE-01 — monthly budgets + variance; rides
+    # the accounting module (in every PLAN_SEED plan). Reached from
+    # the reports hub / cost-centres page — finance nav is at the
+    # 6-link cap, so no sidebar link.
+    Feature("budgets_index", "accounting", "الموازنات والانحراف",
+             endpoints=("budgets.index",),
+             permissions=("budgets.view",), icon="🎯"),
     # MARSOUD-LOYALTY-POINTS-01 — settings live on the company edit
     # page. Feature entry exists so super-admin plan-bundling can
     # toggle the whole loyalty program per plan.

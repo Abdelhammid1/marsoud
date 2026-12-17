@@ -1,0 +1,266 @@
+{% extends "base.html" %}
+{% block page_title %}الموازنات وتقارير الانحراف{% endblock %}
+{% block content %}
+{# MARSOUD-BUDGETS-VARIANCE-01 (Abdelhamid 2026-12-17) — monthly
+   budget per cost centre + planned/actual/variance/consumption/YTD.
+   Approval + approved edits pass confirm+reason guard (server-side
+   too). Amounts are base currency (journal *_base). #}
+{% set budget = report.budget %}
+<div class="card p-6 mb-4">
+  <div class="flex items-end gap-3 flex-wrap">
+    <form method="GET" class="flex items-end gap-3 flex-wrap">
+      <div>
+        <label class="block text-xs font-semibold text-slate-700 mb-1">السنة</label>
+        <input type="number" name="year" value="{{ year }}" min="2000" max="2100" class="input" style="width:7rem">
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-700 mb-1">الشهر</label>
+        <input type="number" name="month" value="{{ month }}" min="1" max="12" class="input" style="width:6rem">
+      </div>
+      <button type="submit" class="btn-primary">عرض</button>
+    </form>
+    <div class="flex gap-2" style="margin-inline-start:auto">
+      <a href="{{ url_for('reports.export', report_type='budget-variance', fmt='pdf', year=year, month=month) }}" class="btn-secondary">PDF</a>
+      <a href="{{ url_for('reports.export', report_type='budget-variance', fmt='excel', year=year, month=month) }}" class="btn-secondary">Excel</a>
+      <a href="{{ url_for('reports.cost_centers_report') }}" class="btn-secondary">🎯 أرباح/خسائر مراكز التكلفة</a>
+    </div>
+  </div>
+  <p class="text-sm text-slate-500 mt-3">
+    موازنة شهرية لكل مركز تكلفة (اختياريًا لكل حساب) بالعملة الأساسية
+    ({{ active_company.base_currency|currency_ar }}) — الفعلي من سطور القيود
+    بأعمدة العملة الأساسية فقط. الانحراف = المخطط − الفعلي.
+    {% if budget %}حالة موازنة {{ "%02d"|format(month) }}/{{ year }}:
+      <strong>{{ budget.status_label_ar }}</strong>
+      {% if budget.approved_at %}· اعتُمدت {{ budget.approved_at.strftime('%Y-%m-%d') }}{% endif %}
+    {% else %}لا توجد موازنة لهذا الشهر بعد — الفعلي يظهر بمخطط صفر.{% endif %}
+  </p>
+  {% if not enabled %}
+  <div class="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 p-3 mt-2">
+    الموازنات موقوفة لهذه الشركة من إدارة المنصة — العرض متاح والتعديل والتنبيهات موقوفة.
+  </div>
+  {% endif %}
+  {% if budgets_list %}
+  <p class="text-xs text-slate-500 mt-2">موازنات موجودة:
+    {% for b in budgets_list %}
+    <a href="{{ url_for('budgets.index', year=b.year, month=b.month) }}">{{ b.period_label_ar }} ({{ b.status_label_ar }})</a>{% if not loop.last %} · {% endif %}
+    {% endfor %}
+  </p>
+  {% endif %}
+</div>
+
+{% if report.unclassified.expense > 0.01 or report.unclassified.revenue > 0.01 %}
+<div class="mb-4 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 p-4">
+  <div class="font-bold mb-1">⚠ غير مُصنّف على مركز تكلفة هذا الشهر</div>
+  <div class="text-sm">
+    مصروفات غير مصنّفة: <strong class="font-mono">{{ report.unclassified.expense|money }}</strong>
+    · إيرادات غير مصنّفة: <strong class="font-mono">{{ report.unclassified.revenue|money }}</strong>
+    · <a href="{{ url_for('budgets.drill_down', year=year, month=month, line_type='EXPENSE') }}">تفاصيل المصروفات</a>
+    · <a href="{{ url_for('budgets.drill_down', year=year, month=month, line_type='REVENUE') }}">تفاصيل الإيرادات</a>
+  </div>
+  <div class="text-xs mt-1 text-amber-700">رواتب الموظفين بلا قسم مرتبط بمركز تكلفة تظهر هنا حتى يُربط قسمهم بمركز.</div>
+</div>
+{% endif %}
+
+<div class="card p-6 mb-4" style="overflow-x:auto">
+  <h3 class="font-bold text-navy-900 mb-3">مخطط / فعلي / انحراف — {{ "%02d"|format(month) }}/{{ year }} + منذ بداية السنة (YTD)</h3>
+  <table class="data-table">
+    <thead><tr>
+      <th>مركز التكلفة</th><th>الحساب</th><th>النوع</th>
+      <th class="text-right">المخطط</th><th class="text-right">الفعلي</th>
+      <th class="text-right">الانحراف</th><th class="text-right">نسبة الاستهلاك</th>
+      <th class="text-right">مخطط YTD</th><th class="text-right">فعلي YTD</th>
+      <th class="text-right">انحراف YTD</th><th></th>
+    </tr></thead>
+    <tbody>
+    {% for r in report.rows %}
+      <tr>
+        <td><span class="font-mono text-xs">{{ r.code }}</span> {{ r.name }}
+          {% if not r.has_budget %}<span class="text-xs text-amber-700">(بلا موازنة)</span>{% endif %}</td>
+        <td>{% if r.account_id %}<span class="font-mono text-xs">{{ r.account_code }}</span> {{ r.account_name }}{% else %}إجمالي المركز{% endif %}</td>
+        <td>{{ 'مصروف' if r.line_type == 'EXPENSE' else 'إيراد' }}</td>
+        <td class="text-right font-mono">{{ r.planned|money }}</td>
+        <td class="text-right font-mono">{{ r.actual|money }}</td>
+        <td class="text-right font-mono {% if r.variance < 0 %}text-red-600{% else %}text-emerald-700{% endif %}">{{ r.variance|money }}</td>
+        <td class="text-right font-mono">{% if r.consumption_pct is not none %}<span class="{% if r.consumption_pct >= threshold_pct %}text-red-600 font-bold{% endif %}">{{ r.consumption_pct }}%</span>{% else %}—{% endif %}</td>
+        <td class="text-right font-mono">{{ r.ytd_planned|money }}</td>
+        <td class="text-right font-mono">{{ r.ytd_actual|money }}</td>
+        <td class="text-right font-mono {% if r.ytd_variance < 0 %}text-red-600{% else %}text-emerald-700{% endif %}">{{ r.ytd_variance|money }}</td>
+        <td><a href="{{ url_for('budgets.drill_down', year=year, month=month, cost_center_id=r.cost_center_id, account_id=r.account_id or '', line_type=r.line_type) }}">تفاصيل</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="11" class="text-center text-slate-400 py-6">لا موازنة ولا حركة مصنّفة في هذا الشهر.</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="font-bold" style="border-top:2px solid #0A2540">
+        <td colspan="3">إجمالي المصروفات (مصنّف)</td>
+        <td class="text-right font-mono">{{ report.totals.expense.planned|money }}</td>
+        <td class="text-right font-mono">{{ report.totals.expense.classified_actual|money }}</td>
+        <td class="text-right font-mono">{{ report.totals.expense.variance|money }}</td>
+        <td class="text-right font-mono">{% if report.totals.expense.consumption_pct is not none %}{{ report.totals.expense.consumption_pct }}%{% else %}—{% endif %}</td>
+        <td colspan="4" class="text-xs text-slate-500">+ غير مصنّف {{ report.totals.expense.unclassified_actual|money }} = إجمالي الشركة {{ report.totals.expense.actual|money }}</td>
+      </tr>
+      <tr class="font-bold">
+        <td colspan="3">إجمالي الإيرادات (مصنّف)</td>
+        <td class="text-right font-mono">{{ report.totals.revenue.planned|money }}</td>
+        <td class="text-right font-mono">{{ report.totals.revenue.classified_actual|money }}</td>
+        <td class="text-right font-mono">{{ report.totals.revenue.variance|money }}</td>
+        <td class="text-right font-mono">{% if report.totals.revenue.consumption_pct is not none %}{{ report.totals.revenue.consumption_pct }}%{% else %}—{% endif %}</td>
+        <td colspan="4" class="text-xs text-slate-500">+ غير مصنّف {{ report.totals.revenue.unclassified_actual|money }} = إجمالي الشركة {{ report.totals.revenue.actual|money }}</td>
+      </tr>
+    </tfoot>
+  </table>
+</div>
+
+{% if can_manage and enabled %}
+<div class="card p-6 mb-4">
+  <h3 class="font-bold text-navy-900 mb-3">إدارة الموازنة</h3>
+  {% if not budget %}
+  <form method="POST" action="{{ url_for('budgets.create') }}" class="flex items-end gap-3 flex-wrap">
+    <input type="hidden" name="year" value="{{ year }}">
+    <input type="hidden" name="month" value="{{ month }}">
+    <button type="submit" class="btn-primary">إنشاء موازنة {{ "%02d"|format(month) }}/{{ year }} (مسودة)</button>
+  </form>
+  {% else %}
+  <form method="POST" action="{{ url_for('budgets.line_upsert', budget_id=budget.id) }}" class="flex items-end gap-3 flex-wrap mb-4">
+    <div>
+      <label class="block text-xs font-semibold mb-1">مركز التكلفة</label>
+      <select name="cost_center_id" class="input" required>
+        {% for cc in centres %}<option value="{{ cc.id }}">{{ cc.code }} — {{ cc.name_ar or cc.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs font-semibold mb-1">الحساب (اختياري)</label>
+      <select name="account_id" class="input">
+        <option value="">إجمالي المركز</option>
+        {% for a in accounts %}<option value="{{ a.id }}">{{ a.code }} — {{ a.name_ar or a.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs font-semibold mb-1">النوع</label>
+      <select name="line_type" class="input">
+        <option value="EXPENSE">مصروف</option>
+        <option value="REVENUE">إيراد</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs font-semibold mb-1">المبلغ المخطط</label>
+      <input type="number" name="planned_amount" step="0.01" min="0" required class="input" style="width:9rem">
+    </div>
+    {% if budget.is_approved %}
+    <div>
+      <label class="block text-xs font-semibold mb-1">سبب تعديل موازنة معتمدة (موثق)</label>
+      <input type="text" name="reason" required class="input">
+    </div>
+    <label class="flex items-center gap-2 text-sm">
+      <input type="checkbox" name="confirm_guard" value="1" required>
+      أؤكد تعديل موازنة معتمدة
+    </label>
+    {% endif %}
+    <button type="submit" class="btn-primary">إضافة بند</button>
+  </form>
+
+  {% if budget.lines %}
+  <table class="data-table mb-4">
+    <thead><tr><th>المركز</th><th>الحساب</th><th>النوع</th><th class="text-right">المخطط</th><th>تعديل</th><th>حذف</th></tr></thead>
+    <tbody>
+    {% for ln in budget.lines %}
+      <tr>
+        <td>{{ ln.cost_center.code }} — {{ ln.cost_center.name_ar or ln.cost_center.name }}</td>
+        <td>{% if ln.account %}{{ ln.account.code }} — {{ ln.account.name_ar or ln.account.name }}{% else %}إجمالي المركز{% endif %}</td>
+        <td>{{ ln.line_type_label_ar }}</td>
+        <td class="text-right font-mono">{{ ln.planned_amount|money }}</td>
+        <td>
+          <form method="POST" action="{{ url_for('budgets.line_upsert', budget_id=budget.id) }}" class="flex items-center gap-2 flex-wrap">
+            <input type="hidden" name="line_id" value="{{ ln.id }}">
+            <input type="hidden" name="cost_center_id" value="{{ ln.cost_center_id }}">
+            <input type="hidden" name="account_id" value="{{ ln.account_id or '' }}">
+            <input type="hidden" name="line_type" value="{{ ln.line_type }}">
+            <input type="number" name="planned_amount" step="0.01" min="0" value="{{ ln.planned_amount }}" class="input" style="width:8rem">
+            {% if budget.is_approved %}
+            <input type="text" name="reason" placeholder="سبب موثق" required class="input" style="width:9rem">
+            <label class="text-xs"><input type="checkbox" name="confirm_guard" value="1" required> تأكيد</label>
+            {% endif %}
+            <button type="submit" class="btn-secondary text-xs">حفظ</button>
+          </form>
+        </td>
+        <td>
+          <form method="POST" action="{{ url_for('budgets.line_delete', budget_id=budget.id, line_id=ln.id) }}"
+                onsubmit="return confirm('حذف بند الموازنة؟')">
+            {% if budget.is_approved %}
+            <input type="text" name="reason" placeholder="سبب موثق" required class="input" style="width:9rem">
+            <label class="text-xs"><input type="checkbox" name="confirm_guard" value="1" required> تأكيد</label>
+            {% endif %}
+            <button type="submit" class="btn-secondary text-xs">حذف</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  <div class="flex gap-4 flex-wrap">
+    {% if not budget.is_approved %}
+    <form method="POST" action="{{ url_for('budgets.approve', budget_id=budget.id) }}" class="flex items-end gap-2 flex-wrap">
+      <div>
+        <label class="block text-xs font-semibold mb-1">سبب الاعتماد (موثق)</label>
+        <input type="text" name="reason" required class="input">
+      </div>
+      <label class="flex items-center gap-2 text-sm">
+        <input type="checkbox" name="confirm_guard" value="1" required>
+        أؤكد اعتماد الموازنة
+      </label>
+      <button type="submit" class="btn-primary">اعتماد الموازنة</button>
+    </form>
+    {% else %}
+    <form method="POST" action="{{ url_for('budgets.reopen', budget_id=budget.id) }}" class="flex items-end gap-2 flex-wrap">
+      <div>
+        <label class="block text-xs font-semibold mb-1">سبب إعادة الفتح (موثق)</label>
+        <input type="text" name="reason" required class="input">
+      </div>
+      <label class="flex items-center gap-2 text-sm">
+        <input type="checkbox" name="confirm_guard" value="1" required>
+        أؤكد إعادة فتح موازنة معتمدة
+      </label>
+      <button type="submit" class="btn-secondary">إعادة فتح كمسودة</button>
+    </form>
+    {% endif %}
+    <form method="POST" action="{{ url_for('budgets.copy_month', budget_id=budget.id) }}" class="flex items-end gap-2 flex-wrap">
+      <div><label class="block text-xs font-semibold mb-1">نسخ إلى سنة</label>
+        <input type="number" name="year" value="{{ year }}" class="input" style="width:7rem"></div>
+      <div><label class="block text-xs font-semibold mb-1">شهر</label>
+        <input type="number" name="month" value="{{ month % 12 + 1 }}" min="1" max="12" class="input" style="width:6rem"></div>
+      <button type="submit" class="btn-secondary">نسخ الشهر (مسودة)</button>
+    </form>
+  </div>
+  {% endif %}
+
+  <form method="POST" action="{{ url_for('budgets.copy_year') }}" class="flex items-end gap-2 flex-wrap mt-4">
+    <div><label class="block text-xs font-semibold mb-1">نسخ سنة كاملة من</label>
+      <input type="number" name="source_year" value="{{ year }}" class="input" style="width:7rem"></div>
+    <div><label class="block text-xs font-semibold mb-1">إلى</label>
+      <input type="number" name="target_year" value="{{ year + 1 }}" class="input" style="width:7rem"></div>
+    <button type="submit" class="btn-secondary">نسخ السنة (مسودات، الموجود يُتخطى)</button>
+  </form>
+
+  <form method="POST" action="{{ url_for('budgets.settings') }}" class="flex items-end gap-2 flex-wrap mt-4">
+    <input type="hidden" name="year" value="{{ year }}">
+    <input type="hidden" name="month" value="{{ month }}">
+    <div><label class="block text-xs font-semibold mb-1">حد تنبيه التجاوز (% من المخطط)</label>
+      <input type="number" name="budget_alert_threshold_pct" value="{{ threshold_pct }}" min="1" max="500" class="input" style="width:7rem"></div>
+    <button type="submit" class="btn-secondary">حفظ حد التنبيه</button>
+    <span class="text-xs text-slate-500">جرس داخلي للمالك/المدير/المحاسب عند بلوغ الحد في موازنة معتمدة — بلا إيميل أو واتساب.</span>
+  </form>
+
+  {% if budget and budget.events %}
+  <h4 class="font-bold mt-5 mb-2">سجل موثق</h4>
+  <ul class="text-sm text-slate-600">
+    {% for ev in budget.events %}
+    <li>{{ ev.created_at.strftime('%Y-%m-%d %H:%M') }} — {{ ev.action }}{% if ev.reason %}: {{ ev.reason }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

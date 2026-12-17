@@ -2020,6 +2020,111 @@ def _export_fixed_assets_pdf_legacy(company, rows_data, t, period):
                      col_widths=[3, 2.5, 2, 1.2, 2.5, 2.5, 2.5, 2.8])
 
 
+
+# ─── Budgets variance + cost-centre P&L (MARSOUD-BUDGETS-VARIANCE-01) ──
+def export_budget_variance(company, fmt, year=None, month=None):
+    """Planned/actual/variance/consumption + YTD, base currency.
+    PDF via WeasyPrint template with ReportLab fallback."""
+    from datetime import date as _date
+    from app.services.budgets import variance_report
+    today = _date.today()
+    year = int(year or today.year)
+    month = int(month or today.month)
+    data = variance_report(company.id, year, month)
+    period = f"{month:02d}/{year}"
+    headers = ["الكود", "مركز التكلفة", "الحساب", "النوع", "المخطط",
+               "الفعلي", "الانحراف", "نسبة الاستهلاك %",
+               "مخطط YTD", "فعلي YTD", "انحراف YTD"]
+    rows = []
+    for r in data["rows"]:
+        rows.append([
+            r["code"], r["name"],
+            (f"{r['account_code']} {r['account_name']}"
+             if r["account_id"] else "إجمالي المركز"),
+            "مصروف" if r["line_type"] == "EXPENSE" else "إيراد",
+            r["planned"], r["actual"], r["variance"],
+            r["consumption_pct"] if r["consumption_pct"] is not None else "",
+            r["ytd_planned"], r["ytd_actual"], r["ytd_variance"],
+        ])
+    rows.append(["", "غير مصنّف — مصروفات", "", "مصروف", 0,
+                 data["unclassified"]["expense"],
+                 -data["unclassified"]["expense"], "",
+                 0, data["unclassified"]["ytd_expense"],
+                 -data["unclassified"]["ytd_expense"]])
+    rows.append(["", "غير مصنّف — إيرادات", "", "إيراد", 0,
+                 data["unclassified"]["revenue"],
+                 -data["unclassified"]["revenue"], "",
+                 0, data["unclassified"]["ytd_revenue"],
+                 -data["unclassified"]["ytd_revenue"]])
+    if fmt == "pdf":
+        try:
+            buf = _weasyprint_render(
+                "pdfs/budget_variance.html",
+                company=company, data=data,
+                currency_ar=currency_name_ar(company.base_currency),
+                company_logo_data_uri=_company_logo_data_uri(company),
+            )
+        except Exception as e:  # noqa: BLE001
+            _export_logger.error(
+                "[PDF-FALLBACK] Budget variance: WeasyPrint failed "
+                "(%s: %s) — rendering the OLD ReportLab layout.",
+                type(e).__name__, str(e)[:200])
+            pdf_rows = [[str(c) if not isinstance(c, (int, float))
+                         else f"{c:,.2f}" for c in row] for row in rows]
+            buf = _list_pdf(
+                company, "Budget Variance", period,
+                [(h, "right") for h in headers], pdf_rows)
+        return buf, f"budget-variance-{year}-{month:02d}.pdf", \
+            "application/pdf"
+    return _list_excel(
+        company, "Budget Variance", period, headers, rows), \
+        f"budget-variance-{year}-{month:02d}.xlsx", XLSX_MIME
+
+
+def export_cost_centers(company, fmt, start, end):
+    """Cost-centre P&L (base currency) incl. unclassified rows."""
+    from app.services.budgets import cost_center_pl_report
+    data = cost_center_pl_report(company.id, start, end)
+    period = f"{start} → {end}"
+    headers = ["الكود", "مركز التكلفة", "الإيرادات", "المصاريف", "صافي"]
+    rows = [[r["code"], r["name"], r["revenue"], r["expense"], r["net"]]
+            for r in data["rows"]]
+    t = data["totals"]
+    rows.append(["", "غير مصنّف", t["unclassified_revenue"],
+                 t["unclassified_expense"],
+                 round(t["unclassified_revenue"]
+                       - t["unclassified_expense"], 2)])
+    totals = ["", "إجمالي الشركة", t["total_company_revenue"],
+              t["total_company_expense"],
+              round(t["total_company_revenue"]
+                    - t["total_company_expense"], 2)]
+    if fmt == "pdf":
+        try:
+            buf = _weasyprint_render(
+                "pdfs/cost_centers.html",
+                company=company, data=data, start_date=start,
+                end_date=end,
+                currency_ar=currency_name_ar(company.base_currency),
+                company_logo_data_uri=_company_logo_data_uri(company),
+            )
+        except Exception as e:  # noqa: BLE001
+            _export_logger.error(
+                "[PDF-FALLBACK] Cost centres: WeasyPrint failed "
+                "(%s: %s) — rendering the OLD ReportLab layout.",
+                type(e).__name__, str(e)[:200])
+            pdf_rows = [[str(c) if not isinstance(c, (int, float))
+                         else f"{c:,.2f}" for c in row] for row in rows]
+            buf = _list_pdf(
+                company, "P&L by Cost Center", period,
+                [(h, "right") for h in headers], pdf_rows,
+                [str(c) if not isinstance(c, (int, float))
+                 else f"{c:,.2f}" for c in totals])
+        return buf, f"cost-centers-{start}-{end}.pdf", "application/pdf"
+    return _list_excel(
+        company, "P&L by Cost Center", period, headers, rows,
+        totals), f"cost-centers-{start}-{end}.xlsx", XLSX_MIME
+
+
 # ─── Dispatcher ─────────────────────────────────────────────────────────
 def export_report(company, report_type, fmt, start, end, **kwargs):
     """Dispatch to the right export function. fmt = 'pdf' or 'excel'."""
@@ -2043,6 +2148,12 @@ def export_report(company, report_type, fmt, start, end, **kwargs):
         return export_cash_flow(company, fmt, start, end)
     if report_type == "cashflow-forecast":
         return export_cashflow_forecast(company, fmt)
+    if report_type == "budget-variance":
+        return export_budget_variance(
+            company, fmt, year=kwargs.get("year"),
+            month=kwargs.get("month"))
+    if report_type == "cost-centers":
+        return export_cost_centers(company, fmt, start, end)
     if report_type == "income-summary":
         return export_income_summary(company, fmt, start, end)
     if report_type == "expenses-summary":

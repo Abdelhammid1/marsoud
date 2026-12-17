@@ -155,6 +155,9 @@ PERMISSION_CATALOG = {
     # MARSOUD-COST-CENTERS-01
     "cost_centers.manage":  ("المالية والمحاسبة", "مراكز التكلفة: إدارة كاملة", "edit"),
     "cost_centers.view":    ("المالية والمحاسبة", "مراكز التكلفة: عرض", "view"),
+    # MARSOUD-BUDGETS-VARIANCE-01
+    "budgets.manage":       ("المالية والمحاسبة", "الموازنات: إنشاء واعتماد وتعديل", "edit"),
+    "budgets.view":         ("المالية والمحاسبة", "الموازنات وتقارير الانحراف: عرض", "view"),
     # MARSOUD-LOYALTY-POINTS-01
     "loyalty.manage":       ("المالية والمحاسبة", "نقاط الولاء: إدارة الإعدادات والتعديل اليدوي", "edit"),
     "loyalty.redeem":       ("المالية والمحاسبة", "نقاط الولاء: صرف نقاط على فاتورة", "add"),

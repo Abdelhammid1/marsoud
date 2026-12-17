@@ -1,0 +1,62 @@
+{# MARSOUD-BUDGETS-VARIANCE-01 (Abdelhamid 2026-12-17) — budget
+   variance PDF. Context: company, data (variance_report),
+   currency_ar, company_logo_data_uri. #}
+{% extends "pdfs/_shell.html" %}
+{% import "pdfs/_report_macros.html" as rpt %}
+{% block title %}Budget Variance — {{ company.display_name if company else 'Marsoud' }}{% endblock %}
+{% block doc_title %}الموازنة والانحراف — {{ "%02d"|format(data.month) }}/{{ data.year }}{% endblock %}
+{% block status_badge %}
+<div class="status-badge-wrap">
+  <span class="status-badge" style="color:#0A2540;background:#F1F5F9">
+    {{ 'معتمدة' if data.budget_status == 'APPROVED' else 'مسودة' if data.budget_status else 'بلا موازنة' }} · {{ currency_ar or '' }}
+  </span>
+</div>
+{% endblock %}
+{% block footer_year %}{{ data.year }}{% endblock %}
+{% block content %}
+<table class="items">
+  <thead>
+    <tr><th>مركز التكلفة</th><th>الحساب</th><th>النوع</th>
+        <th class="num">المخطط</th><th class="num">الفعلي</th>
+        <th class="num">الانحراف</th><th class="num">الاستهلاك</th>
+        <th class="num">مخطط YTD</th><th class="num">فعلي YTD</th>
+        <th class="num">انحراف YTD</th></tr>
+  </thead>
+  <tbody>
+    {% for r in data.rows %}
+    <tr>
+      <td>{{ r.code }} {{ r.name }}</td>
+      <td>{% if r.account_id %}{{ r.account_code }} {{ r.account_name }}{% else %}إجمالي المركز{% endif %}</td>
+      <td>{{ 'مصروف' if r.line_type == 'EXPENSE' else 'إيراد' }}</td>
+      <td class="num mono">{{ r.planned|money }}</td>
+      <td class="num mono">{{ r.actual|money }}</td>
+      <td class="num mono">{{ r.variance|money }}</td>
+      <td class="num mono">{% if r.consumption_pct is not none %}{{ r.consumption_pct }}%{% else %}—{% endif %}</td>
+      <td class="num mono">{{ r.ytd_planned|money }}</td>
+      <td class="num mono">{{ r.ytd_actual|money }}</td>
+      <td class="num mono">{{ r.ytd_variance|money }}</td>
+    </tr>
+    {% endfor %}
+    <tr>
+      <td>غير مصنّف</td><td>—</td><td>مصروف</td>
+      <td class="num mono">0.00</td>
+      <td class="num mono">{{ data.unclassified.expense|money }}</td>
+      <td class="num mono">{{ (-data.unclassified.expense)|money }}</td>
+      <td class="num mono">—</td>
+      <td class="num mono">0.00</td>
+      <td class="num mono">{{ data.unclassified.ytd_expense|money }}</td>
+      <td class="num mono">{{ (-data.unclassified.ytd_expense)|money }}</td>
+    </tr>
+    <tr>
+      <td>غير مصنّف</td><td>—</td><td>إيراد</td>
+      <td class="num mono">0.00</td>
+      <td class="num mono">{{ data.unclassified.revenue|money }}</td>
+      <td class="num mono">{{ (-data.unclassified.revenue)|money }}</td>
+      <td class="num mono">—</td>
+      <td class="num mono">0.00</td>
+      <td class="num mono">{{ data.unclassified.ytd_revenue|money }}</td>
+      <td class="num mono">{{ (-data.unclassified.ytd_revenue)|money }}</td>
+    </tr>
+  </tbody>
+</table>
+{% endblock %}

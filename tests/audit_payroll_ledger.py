@@ -146,10 +146,14 @@ def _():
     accrual = db.session.get(JournalEntry, _STATE["accrual_id"])
     lines = JournalLine.query.filter_by(entry_id=accrual.id).all()
     by_code = {db.session.get(Account, l.account_id).code: l for l in lines}
-    # Expect 5210 debit total_net = 3000+3000+3000 = 9000
+    # Expect 5210 debit total_net = 3000+3000+3000 = 9000.
+    # MARSOUD-BUDGETS-VARIANCE-01: 5210 is split per employee onto
+    # cost centres, so sum the lines instead of taking one.
     assert "5210" in by_code
-    assert abs(float(by_code["5210"].debit) - 9000) < 0.01, \
-        f"5210 debit {by_code['5210'].debit}"
+    debit_5210 = sum(
+        float(l.debit or 0) for l in lines
+        if db.session.get(Account, l.account_id).code == "5210")
+    assert abs(debit_5210 - 9000) < 0.01, f"5210 debit {debit_5210}"
     # Each employee sub credited their full net (3000)
     for key in ("A", "B", "C"):
         emp = db.session.get(Employee, _STATE["emps"][key])

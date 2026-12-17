@@ -120,6 +120,13 @@ class Company(db.Model):
         db.Boolean, default=True, nullable=False)
     cashflow_forecast_superadmin_disabled = db.Column(
         db.Boolean, default=False, nullable=False)
+    # MARSOUD-BUDGETS-VARIANCE-01 (Abdelhamid 2026-12-17) — budget
+    # overrun bell threshold (% of planned consumed, company-tunable)
+    # + superadmin kill switch the company cannot override.
+    budget_alert_threshold_pct = db.Column(
+        db.Integer, default=90, nullable=False)
+    budgets_superadmin_disabled = db.Column(
+        db.Boolean, default=False, nullable=False)
     weekend_days = db.Column(db.String(20))  # CSV of Python weekday ints, "4,5" = Fri,Sat
     timezone = db.Column(db.String(50), default="Asia/Riyadh")
     parent_id = db.Column(db.Integer, db.ForeignKey("companies.id"))  # sub-company hierarchy
