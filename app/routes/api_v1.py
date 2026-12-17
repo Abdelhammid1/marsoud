@@ -441,6 +441,21 @@ def me():
         allowed, reason = can_access(endpoint, current_user,
                                      g.active_company)
         access[key] = {"allowed": bool(allowed), "reason": reason}
+    # MARSOUD-MOBILE-APPROVALS-REPORTS-01 — approvals/reports are
+    # multi-module surfaces: visible when ANY of their gated
+    # types/sections is allowed (each item re-checks server-side).
+    _appr = _approvals_access_map()
+    access["approvals"] = {
+        "allowed": any(v["allowed"] for v in _appr.values()),
+        "reason": None if any(v["allowed"] for v in _appr.values())
+        else "permission",
+    }
+    _rep = _reports_access()
+    access["reports"] = {
+        "allowed": any(v["allowed"] for v in _rep.values()),
+        "reason": None if any(v["allowed"] for v in _rep.values())
+        else "permission",
+    }
     return jsonify({
         "user": _user_brief(current_user),
         "company": {"id": g.active_company.id,
@@ -2128,6 +2143,999 @@ def contract_sprint_deliver(contract_id, sprint_id):
     return _contract_action_response(
         contract, sprint,
         "تم تسليم السبرنت وبدأت مهلة مراجعة العميل.")
+
+
+# ─── Approvals inbox + basic reports (mobile) ───────────────────
+# MARSOUD-MOBILE-APPROVALS-REPORTS-01 (Abdelhamid 2026-12-17) —
+# batch 4: manager approvals + basic reports. Thin JSON surface
+# over the SAME web services, no parallel logic:
+#   approvals — leave + late-permission (services/leave.py,
+#   services/violation.py, hr_required roles owner/admin/
+#   hr_manager exactly like web), advance requests
+#   (services/advances.py, advances.manage), cash + item custody
+#   requests (services/cash_custody.py / item_custody.py,
+#   custody.manage), purchase orders awaiting approval
+#   (services/purchase_orders.py, purchase_orders.approve).
+#   No expense/quotation approval exists on web today, so none is
+#   invented here. The web system does not forbid self-approval,
+#   so mobile mirrors web and only flags is_own_request.
+#   Every decision needs confirm:true (manual-action guard) and
+#   a documented reason is mandatory on rejection.
+#   reports — read-only period indicators reusing
+#   services/reports.py (income_statement, aging_report) and
+#   services/cashflow_forecast.build_forecast, plus invoice/
+#   payment, lead and task aggregates scoped exactly like their
+#   web lists (lead own-scope, task visibility). Each section is
+#   gated by can_access() on its own web endpoint, so role
+#   permission + plan module/sub-item + overrides all apply.
+_APPROVAL_TYPES = {
+    "leave": {
+        "label_ar": "طلب إجازة",
+        "endpoint": "hr.leave_requests",
+    },
+    "permission": {
+        "label_ar": "طلب استئذان",
+        # hr.permission_requests is not in the feature registry;
+        # gate on the sibling HR leave surface (same hr module +
+        # sub-item) plus the hr_required role check below.
+        "endpoint": "hr.leave_requests",
+    },
+    "advance": {
+        "label_ar": "طلب سلفة",
+        "endpoint": "advances.index",
+    },
+    "cash_custody": {
+        "label_ar": "طلب عهدة نقدية",
+        "endpoint": "custody.index",
+    },
+    "item_custody": {
+        "label_ar": "طلب عهدة عينية",
+        "endpoint": "item_custody.index",
+    },
+    "purchase_order": {
+        "label_ar": "طلب شراء",
+        "endpoint": "purchase_orders.index",
+    },
+}
+
+
+def _approval_type_access(type_key):
+    """(allowed, reason) — can this user DECIDE this type?
+    Mirrors the web gate for each surface exactly."""
+    from app.services.access import can_access
+    meta = _APPROVAL_TYPES[type_key]
+    allowed, reason = can_access(meta["endpoint"], current_user,
+                                 g.active_company)
+    if not allowed:
+        return False, reason
+    if type_key in ("leave", "permission"):
+        # Web: @hr_required — owner/admin/hr_manager only.
+        if not _role_in(("owner", "admin", "hr_manager")):
+            return False, "permission"
+    elif type_key == "advance":
+        if not has_permission("advances.manage"):
+            return False, "permission"
+    elif type_key in ("cash_custody", "item_custody"):
+        if not has_permission("custody.manage"):
+            return False, "permission"
+    elif type_key == "purchase_order":
+        if not has_permission("purchase_orders.approve"):
+            return False, "permission"
+    return True, None
+
+
+def _approvals_access_map():
+    out = {}
+    for key, meta in _APPROVAL_TYPES.items():
+        allowed, reason = _approval_type_access(key)
+        out[key] = {"label_ar": meta["label_ar"],
+                    "allowed": bool(allowed), "reason": reason}
+    return out
+
+
+def _pending_approvals(type_key):
+    """Pending rows of one type, company-scoped, oldest first
+    (the manager's queue: what waited longest comes first)."""
+    cid = g.active_company.id
+    if type_key == "leave":
+        from app.models import LeaveRequest, LeaveRequestStatus
+        return (LeaveRequest.query.filter_by(
+            company_id=cid, status=LeaveRequestStatus.PENDING)
+            .order_by(LeaveRequest.created_at.asc()).all())
+    if type_key == "permission":
+        from app.models import LatePermissionRequest, PermissionStatus
+        return (LatePermissionRequest.query.filter_by(
+            company_id=cid, status=PermissionStatus.PENDING)
+            .order_by(LatePermissionRequest.created_at.asc()).all())
+    if type_key == "advance":
+        from app.models import AdvanceRequest, AdvanceRequestStatus
+        return (AdvanceRequest.query.filter_by(
+            company_id=cid, status=AdvanceRequestStatus.PENDING)
+            .order_by(AdvanceRequest.created_at.asc()).all())
+    if type_key == "cash_custody":
+        from app.models import CashCustodyRequest, CustodyRequestStatus
+        return (CashCustodyRequest.query.filter_by(
+            company_id=cid, status=CustodyRequestStatus.PENDING)
+            .order_by(CashCustodyRequest.created_at.asc()).all())
+    if type_key == "item_custody":
+        from app.models import (ItemCustodyRequest,
+                                ItemCustodyRequestStatus)
+        return (ItemCustodyRequest.query.filter_by(
+            company_id=cid, status=ItemCustodyRequestStatus.PENDING)
+            .order_by(ItemCustodyRequest.created_at.asc()).all())
+    from app.models import PurchaseOrder, PurchaseOrderStatus
+    return (PurchaseOrder.query.filter_by(
+        company_id=cid, status=PurchaseOrderStatus.REQUESTED)
+        .filter(PurchaseOrder.deleted_at.is_(None))
+        .order_by(PurchaseOrder.created_at.asc()).all())
+
+
+def _approval_row(type_key, req_id):
+    cid = g.active_company.id
+    if type_key == "leave":
+        from app.models import LeaveRequest
+        model = LeaveRequest
+    elif type_key == "permission":
+        from app.models import LatePermissionRequest
+        model = LatePermissionRequest
+    elif type_key == "advance":
+        from app.models import AdvanceRequest
+        model = AdvanceRequest
+    elif type_key == "cash_custody":
+        from app.models import CashCustodyRequest
+        model = CashCustodyRequest
+    elif type_key == "item_custody":
+        from app.models import ItemCustodyRequest
+        model = ItemCustodyRequest
+    else:
+        from app.models import PurchaseOrder
+        model = PurchaseOrder
+    row = model.query.filter_by(id=req_id, company_id=cid).first()
+    if row is not None and type_key == "purchase_order" \
+            and row.deleted_at is not None:
+        return None
+    return row
+
+
+_APPROVAL_STATUS_AR = {
+    "PENDING": "بانتظار قرارك",
+    "REQUESTED": "بانتظار الاعتماد",
+    "APPROVED": "معتمد",
+    "REJECTED": "مرفوض",
+    "CANCELLED": "ملغى",
+}
+
+
+def _approval_brief(type_key, row, detail=False):
+    meta = _APPROVAL_TYPES[type_key]
+    status = row.status.value if row.status else None
+    brief = {
+        "type": type_key,
+        "type_label_ar": meta["label_ar"],
+        "id": row.id,
+        "status": status,
+        "status_label_ar": _APPROVAL_STATUS_AR.get(status, status),
+        "created_at": _iso(row.created_at),
+        "currency": g.active_company.base_currency,
+        "amount": None,
+        "is_own_request": False,
+        "can_decide": status in ("PENDING", "REQUESTED"),
+    }
+    rows = []
+
+    def add(label, value):
+        if value is not None and str(value).strip() != "":
+            rows.append({"label_ar": label, "value": str(value)})
+
+    if type_key == "leave":
+        brief["title"] = f"إجازة {row.employee.name}"
+        brief["requester_name"] = row.employee.name
+        brief["subtitle"] = (
+            f"{row.leave_type.name} · "
+            f"{row.start_date.isoformat()} إلى "
+            f"{row.end_date.isoformat()} · "
+            f"{float(row.days_count or 0):g} يوم")
+        brief["is_own_request"] = row.created_by == current_user.id
+        add("الموظف", row.employee.name)
+        add("نوع الإجازة", row.leave_type.name)
+        add("من", row.start_date.isoformat())
+        add("إلى", row.end_date.isoformat())
+        add("عدد الأيام", f"{float(row.days_count or 0):g}")
+        add("مدفوعة", "نعم" if row.leave_type.is_paid else "لا")
+        add("سبب الطلب", row.reason)
+    elif type_key == "permission":
+        brief["title"] = f"استئذان {row.employee.name}"
+        brief["requester_name"] = row.employee.name
+        brief["subtitle"] = (
+            f"{row.request_date.isoformat()} · "
+            f"{float(row.hours_count or 0):g} ساعة")
+        brief["is_own_request"] = row.created_by == current_user.id
+        add("الموظف", row.employee.name)
+        add("التاريخ", row.request_date.isoformat())
+        add("عدد الساعات", f"{float(row.hours_count or 0):g}")
+        add("من الساعة",
+            row.start_time.strftime("%H:%M") if row.start_time else None)
+        add("إلى الساعة",
+            row.end_time.strftime("%H:%M") if row.end_time else None)
+        add("سبب الطلب", row.reason)
+    elif type_key == "advance":
+        brief["title"] = f"سلفة {row.employee.name}"
+        brief["requester_name"] = row.employee.name
+        brief["amount"] = float(row.amount or 0)
+        brief["subtitle"] = f"المبلغ المطلوب {brief['amount']:.2f}"
+        brief["is_own_request"] = row.created_by == current_user.id
+        add("الموظف", row.employee.name)
+        add("المبلغ المطلوب", f"{brief['amount']:.2f}")
+        add("سبب الطلب", row.reason)
+    elif type_key == "cash_custody":
+        brief["title"] = f"عهدة نقدية — {row.holder_name}"
+        brief["requester_name"] = row.holder_name
+        brief["amount"] = float(row.amount or 0)
+        brief["subtitle"] = (
+            f"المبلغ المطلوب {brief['amount']:.2f} · {row.purpose}")
+        brief["is_own_request"] = row.created_by == current_user.id
+        add("المستلم", row.holder_name)
+        add("المبلغ المطلوب", f"{brief['amount']:.2f}")
+        add("الغرض", row.purpose)
+        add("مطلوبة قبل",
+            row.needed_by_date.isoformat()
+            if row.needed_by_date else None)
+    elif type_key == "item_custody":
+        brief["title"] = f"عهدة عينية — {row.item.name}"
+        brief["requester_name"] = row.holder_name
+        brief["subtitle"] = f"المستلم {row.holder_name} · {row.purpose}"
+        brief["is_own_request"] = row.created_by == current_user.id
+        add("العنصر", row.item.name)
+        add("الرقم التسلسلي", row.item.serial_number)
+        add("المستلم", row.holder_name)
+        add("الغرض", row.purpose)
+    else:  # purchase_order
+        brief["title"] = f"طلب شراء {row.number}"
+        brief["requester_name"] = (
+            row.requested_by.full_name if row.requested_by else None)
+        brief["amount"] = float(row.total or 0)
+        brief["currency"] = row.currency
+        brief["subtitle"] = (
+            f"{row.vendor.name if row.vendor else '—'} · "
+            f"الإجمالي {brief['amount']:.2f} {row.currency}")
+        brief["is_own_request"] = (
+            row.requested_by_id == current_user.id)
+        add("رقم الطلب", row.number)
+        add("المورد", row.vendor.name if row.vendor else None)
+        add("طلبها", brief["requester_name"])
+        add("تاريخ الطلب",
+            row.issue_date.isoformat() if row.issue_date else None)
+        add("الاستلام المتوقع",
+            row.expected_date.isoformat() if row.expected_date else None)
+        add("قبل الضريبة", f"{float(row.subtotal or 0):.2f}")
+        add("الضريبة", f"{float(row.tax_amount or 0):.2f}")
+        add("الإجمالي", f"{brief['amount']:.2f} {row.currency}")
+        add("ملاحظات", row.notes)
+        if detail:
+            brief["items"] = [{
+                "description": i.description,
+                "quantity": float(i.quantity or 0),
+                "unit_price": float(i.unit_price or 0),
+                "line_total": float(i.line_total or 0),
+            } for i in row.items]
+    if detail:
+        brief["detail_rows"] = rows
+        if type_key in ("advance", "cash_custody"):
+            brief["payment_methods"] = [{
+                "id": pm.id,
+                "name": pm.name_ar or pm.name,
+                "is_default": bool(pm.is_default),
+            } for pm in PaymentMethod.query.filter_by(
+                company_id=g.active_company.id, is_active=True)
+                .order_by(PaymentMethod.is_default.desc(),
+                          PaymentMethod.name).all()]
+    return brief
+
+
+@bp.route("/approvals", methods=["GET"])
+def approvals_list():
+    access = _approvals_access_map()
+    if not any(v["allowed"] for v in access.values()):
+        return _err("approvals access denied", 403, reason="permission",
+                    types=access)
+    type_filter = (request.args.get("type") or "all").strip()
+    if type_filter != "all" and type_filter not in _APPROVAL_TYPES:
+        return _err("unknown type", 400)
+    q = (request.args.get("q") or "").strip()
+    counts = {}
+    items = []
+    for key in _APPROVAL_TYPES:
+        if not access[key]["allowed"]:
+            counts[key] = 0
+            continue
+        rows = _pending_approvals(key)
+        counts[key] = len(rows)
+        if type_filter in ("all", key):
+            items.extend(_approval_brief(key, r) for r in rows)
+    if q:
+        items = [i for i in items
+                 if q in (i["title"] or "")
+                 or q in (i["subtitle"] or "")
+                 or q in (i["requester_name"] or "")]
+    items.sort(key=lambda i: i["created_at"] or "")
+    for key in access:
+        access[key]["count"] = counts[key]
+    return jsonify({
+        "count": len(items),
+        "total": sum(counts.values()),
+        "counts": counts,
+        "types": access,
+        "currency": g.active_company.base_currency,
+        "approvals": items,
+    })
+
+
+@bp.route("/approvals/<type_key>/<int:req_id>", methods=["GET"])
+def approval_detail(type_key, req_id):
+    if type_key not in _APPROVAL_TYPES:
+        return _err("unknown type", 404)
+    allowed, reason = _approval_type_access(type_key)
+    if not allowed:
+        return _err("approvals access denied", 403, reason=reason)
+    row = _approval_row(type_key, req_id)
+    if row is None:
+        return _err("approval not found", 404)
+    return jsonify({"approval": _approval_brief(type_key, row,
+                                                detail=True)})
+
+
+def _parse_iso_date(raw):
+    if not raw:
+        return None
+    try:
+        return datetime.strptime(str(raw).strip(), "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+@bp.route("/approvals/<type_key>/<int:req_id>/decision",
+          methods=["POST"])
+def approval_decision(type_key, req_id):
+    if type_key not in _APPROVAL_TYPES:
+        return _err("unknown type", 404)
+    allowed, reason = _approval_type_access(type_key)
+    if not allowed:
+        return _err("approvals access denied", 403, reason=reason)
+    row = _approval_row(type_key, req_id)
+    if row is None:
+        return _err("approval not found", 404)
+    body = request.get_json(silent=True) or {}
+    decision = (body.get("decision") or "").strip()
+    if decision not in ("approve", "reject"):
+        return _err("decision must be approve/reject", 400)
+    brief = _approval_brief(type_key, row)
+    verb = "اعتماد" if decision == "approve" else "رفض"
+    summary = f"{verb} {brief['type_label_ar']} — {brief['title']}"
+    if decision == "approve" and type_key == "advance":
+        summary += " وصرف السلفة وترحيل قيدها"
+    if decision == "approve" and type_key == "cash_custody":
+        summary += " وصرف العهدة وترحيل قيدها"
+    if body.get("confirm") is not True:
+        return _err("يلزم تأكيد صريح قبل تنفيذ هذا القرار", 400,
+                    code="confirmation_required", summary=summary)
+    note = (body.get("reason") or "").strip()
+    if decision == "reject" and not note:
+        return _err("سبب الرفض مطلوب — اكتبه ليصل لصاحب الطلب", 400,
+                    code="reason_required")
+    if not brief["can_decide"]:
+        return _err("هذا الطلب محسوم بالفعل "
+                    f"({brief['status_label_ar']})", 422,
+                    code="already_decided")
+    result = {}
+    try:
+        if type_key == "leave":
+            from app.services.leave import (
+                approve_leave_request, reject_leave_request,
+                LeaveError)
+            try:
+                if decision == "approve":
+                    _req, n = approve_leave_request(
+                        row, reviewer_id=current_user.id,
+                        review_note=note or None)
+                    result = {"attendance_exceptions": n}
+                    message = (f"تم اعتماد الإجازة — أُنشئ {n} "
+                               "استثناء حضور.")
+                else:
+                    reject_leave_request(
+                        row, reviewer_id=current_user.id,
+                        review_note=note)
+                    message = "تم رفض طلب الإجازة."
+            except LeaveError as e:
+                db.session.rollback()
+                return _err(str(e), 422)
+        elif type_key == "permission":
+            from app.services.violation import (
+                approve_permission_request, reject_permission_request,
+                ViolationError)
+            try:
+                if decision == "approve":
+                    approve_permission_request(
+                        row, reviewer_id=current_user.id,
+                        review_note=note or None)
+                    message = "تم اعتماد طلب الاستئذان."
+                else:
+                    reject_permission_request(
+                        row, reviewer_id=current_user.id,
+                        review_note=note)
+                    message = "تم رفض طلب الاستئذان."
+            except ViolationError as e:
+                db.session.rollback()
+                return _err(str(e), 422)
+        elif type_key == "advance":
+            from app.services.advances import (
+                approve_advance_request, reject_advance_request,
+                AdvanceError)
+            try:
+                if decision == "approve":
+                    try:
+                        months = int(body.get("months") or 1)
+                    except (TypeError, ValueError):
+                        return _err("months must be an integer", 400)
+                    adv = approve_advance_request(
+                        row, reviewer_id=current_user.id,
+                        months=months,
+                        disbursed_on=(
+                            _parse_iso_date(body.get("disbursed_on"))
+                            or date.today()),
+                        payment_method_id=(
+                            body.get("payment_method_id") or None),
+                        review_note=note or None)
+                    result = {
+                        "advance_id": adv.id,
+                        "monthly_installment":
+                            float(adv.monthly_installment or 0),
+                        "months": adv.months,
+                    }
+                    message = (
+                        "تم اعتماد السلفة وصرفها — القسط الشهري "
+                        f"{float(adv.monthly_installment):.2f}.")
+                else:
+                    reject_advance_request(
+                        row, reviewer_id=current_user.id,
+                        review_note=note)
+                    message = "تم رفض طلب السلفة."
+            except AdvanceError as e:
+                db.session.rollback()
+                return _err(str(e), 422)
+        elif type_key == "cash_custody":
+            from app.services.cash_custody import (
+                approve_custody_request, reject_custody_request,
+                CustodyError)
+            try:
+                if decision == "approve":
+                    amount = body.get("amount")
+                    custody = approve_custody_request(
+                        row, reviewer_id=current_user.id,
+                        issued_on=(
+                            _parse_iso_date(body.get("issued_on"))
+                            or date.today()),
+                        settlement_due_date=_parse_iso_date(
+                            body.get("settlement_due_date")),
+                        payment_method_id=(
+                            body.get("payment_method_id") or None),
+                        review_note=note or None,
+                        amount=(amount if amount not in (None, "")
+                                else None))
+                    result = {
+                        "custody_id": custody.id,
+                        "amount_issued":
+                            float(custody.amount_issued or 0),
+                    }
+                    message = (
+                        "تم اعتماد الطلب وصرف العهدة — "
+                        f"{float(custody.amount_issued):.2f} "
+                        f"لـ {custody.holder_name}.")
+                else:
+                    reject_custody_request(
+                        row, reviewer_id=current_user.id,
+                        review_note=note)
+                    message = "تم رفض طلب العهدة النقدية."
+            except CustodyError as e:
+                db.session.rollback()
+                return _err(str(e), 422)
+        elif type_key == "item_custody":
+            from app.services.item_custody import (
+                approve_item_request, reject_item_request,
+                ItemCustodyError)
+            try:
+                if decision == "approve":
+                    custody = approve_item_request(
+                        row, reviewer_id=current_user.id,
+                        handed_over_on=(
+                            _parse_iso_date(body.get("handed_over_on"))
+                            or date.today()),
+                        condition_at_handover=(
+                            (body.get("condition_at_handover")
+                             or "").strip() or None),
+                        review_note=note or None)
+                    result = {"custody_id": custody.id}
+                    message = "تم اعتماد الطلب وتسليم العنصر."
+                else:
+                    reject_item_request(
+                        row, reviewer_id=current_user.id,
+                        review_note=note)
+                    message = "تم رفض طلب العهدة العينية."
+            except ItemCustodyError as e:
+                db.session.rollback()
+                return _err(str(e), 422)
+        else:  # purchase_order
+            from app.services.purchase_orders import (
+                approve_po, reject_po, PurchaseOrderError)
+            try:
+                if decision == "approve":
+                    approve_po(row, actor_id=current_user.id)
+                    message = "تم اعتماد أمر الشراء."
+                else:
+                    reject_po(row, reason=note,
+                              actor_id=current_user.id)
+                    message = "تم رفض طلب الشراء."
+            except PurchaseOrderError as e:
+                db.session.rollback()
+                return _err(str(e), 422)
+    except Exception:
+        db.session.rollback()
+        raise
+    db.session.refresh(row)
+    return jsonify({
+        "ok": True,
+        "message": message,
+        "result": result,
+        "approval": _approval_brief(type_key, row, detail=True),
+    })
+
+
+# ─── Basic reports (read-only) ──────────────────────────────────
+_REPORT_PERIODS = {
+    "month": "هذا الشهر",
+    "last30": "آخر 30 يومًا",
+    "quarter": "هذا الربع",
+    "year": "هذا العام",
+    "custom": "فترة مخصصة",
+}
+
+
+def _report_period():
+    """(key, start, end) or an error response tuple marker."""
+    key = (request.args.get("period") or "month").strip()
+    if key not in _REPORT_PERIODS:
+        return None
+    today = date.today()
+    if key == "month":
+        start = today.replace(day=1)
+    elif key == "last30":
+        start = today - timedelta(days=29)
+    elif key == "quarter":
+        start = today.replace(
+            month=((today.month - 1) // 3) * 3 + 1, day=1)
+    elif key == "year":
+        start = today.replace(month=1, day=1)
+    else:
+        start = _parse_iso_date(request.args.get("from"))
+        end = _parse_iso_date(request.args.get("to"))
+        if not start or not end or end < start:
+            return None
+        return key, start, end
+    return key, start, today
+
+
+def _reports_access():
+    from app.services.access import can_access
+    out = {}
+    for key, endpoint in (
+            ("financial", "reports.index"),
+            ("cashflow", "reports.cashflow_forecast"),
+            ("leads", "leads.index"),
+            ("tasks", "tasks.index")):
+        allowed, reason = can_access(endpoint, current_user,
+                                     g.active_company)
+        out[key] = {"allowed": bool(allowed), "reason": reason}
+    if out["cashflow"]["allowed"]:
+        from app.services.cashflow_forecast import forecast_enabled
+        if not forecast_enabled(g.active_company):
+            out["cashflow"] = {"allowed": False, "reason": "disabled"}
+    return out
+
+
+def _period_invoices(start, end):
+    return Invoice.query.filter(
+        Invoice.company_id == g.active_company.id,
+        Invoice.issue_date >= start,
+        Invoice.issue_date <= end,
+        Invoice.status.notin_((InvoiceStatus.DRAFT,
+                               InvoiceStatus.CANCELLED,
+                               InvoiceStatus.VOIDED)),
+    ).order_by(Invoice.issue_date.desc(), Invoice.id.desc()).all()
+
+
+def _period_payments(start, end):
+    from app.models import Payment
+    return Payment.query.filter(
+        Payment.company_id == g.active_company.id,
+        Payment.payment_date >= start,
+        Payment.payment_date <= end,
+    ).order_by(Payment.payment_date.desc(), Payment.id.desc()).all()
+
+
+def _scoped_leads_query():
+    """Same visibility as the web leads list: leads.view_all (or
+    the legacy manager roles) sees all, everyone else own +
+    created."""
+    from app.models import Lead
+    q = Lead.query.filter_by(
+        company_id=g.active_company.id).filter(
+            Lead.deleted_at.is_(None))
+    full = has_permission("leads.view_all") or _role_in(
+        ("owner", "admin", "sales_manager"))
+    if not full:
+        q = q.filter(or_(
+            Lead.assigned_to_id == current_user.id,
+            Lead.created_by_id == current_user.id))
+    return q
+
+
+def _scoped_tasks_query():
+    return visible_tasks_query(
+        g.active_company.id, current_user.id,
+        _full_task_visibility(), _pm_project_ids())
+
+
+@bp.route("/reports/summary", methods=["GET"])
+def reports_summary():
+    period = _report_period()
+    if period is None:
+        return _err("unknown or invalid period", 400)
+    key, start, end = period
+    access = _reports_access()
+    if not any(v["allowed"] for v in access.values()):
+        return _err("reports access denied", 403, reason="permission",
+                    sections=access)
+    cid = g.active_company.id
+    out = {
+        "period": {
+            "key": key,
+            "label_ar": _REPORT_PERIODS[key],
+            "from": start.isoformat(),
+            "to": end.isoformat(),
+            "options": [{"key": k, "label_ar": v}
+                        for k, v in _REPORT_PERIODS.items()],
+        },
+        "currency": g.active_company.base_currency,
+        "sections": access,
+    }
+    if access["financial"]["allowed"]:
+        from app.services.reports import income_statement, aging_report
+        invoices = _period_invoices(start, end)
+        payments = _period_payments(start, end)
+        # aging_report is the web receivables truth, drafts
+        # included in "current" exactly as on web — mobile does
+        # not fork the definition.
+        aging = aging_report(cid)
+        totals = aging["totals"]
+        overdue_invoices = [
+            i for i in Invoice.query.filter_by(company_id=cid).all()
+            if i.status not in (InvoiceStatus.PAID,
+                                InvoiceStatus.CANCELLED,
+                                InvoiceStatus.REFUNDED,
+                                InvoiceStatus.VOIDED,
+                                InvoiceStatus.WRITTEN_OFF,
+                                InvoiceStatus.DRAFT)
+            and float(i.balance or 0) > 0.01
+            and i.due_date and i.due_date < date.today()]
+        stmt = income_statement(cid, start_date=start, end_date=end)
+        out["sales_collection"] = {
+            "invoices_count": len(invoices),
+            "invoices_total": round(sum(
+                float(i.total or 0) for i in invoices), 2),
+            "collected_count": len(payments),
+            "collected_total": round(sum(
+                float(p.amount or 0) for p in payments), 2),
+            "outstanding_total": round(totals["total"], 2),
+            "overdue_total": round(
+                totals["total"] - totals["current"], 2),
+            "overdue_count": len(overdue_invoices),
+        }
+        out["income"] = {
+            "revenue": round(stmt["total_revenue"], 2),
+            "expenses": round(stmt["total_expense"], 2),
+            "net": round(stmt["net_income"], 2),
+        }
+        out["receivables"] = {
+            "total": round(totals["total"], 2),
+            "current": round(totals["current"], 2),
+            "overdue": round(totals["total"] - totals["current"], 2),
+            "d30": round(totals["d30"], 2),
+            "d60": round(totals["d60"], 2),
+            "d90": round(totals["d90"], 2),
+            "d90plus": round(totals["d90plus"], 2),
+            "customers_count": len(aging["rows"]),
+        }
+    if access["cashflow"]["allowed"]:
+        from app.services.cashflow_forecast import build_forecast
+        forecast = build_forecast(g.active_company)
+        base = forecast["currencies"][forecast["base_currency"]]
+        out["cashflow"] = {
+            "currency": forecast["base_currency"],
+            "opening": base["opening"],
+            "in_total": base["totals"]["in"],
+            "out_total": base["totals"]["out"],
+            "closing": base["totals"]["closing"],
+            "first_negative_label_ar": (
+                base["first_negative"]["label_ar"]
+                if base["first_negative"] else None),
+            "weeks": forecast["weeks"],
+            "buckets": [{
+                "label_ar": b["label_ar"],
+                "start": (b["start"].isoformat()
+                          if b["start"] else None),
+                "end": b["end"].isoformat() if b["end"] else None,
+                "is_overdue": b["is_overdue"],
+                "in": b["in"], "out": b["out"],
+                "net": b["net"], "closing": b["closing"],
+                "events_count": len(b["events"]),
+            } for b in base["buckets"][:5]],
+        }
+    if access["leads"]["allowed"]:
+        from app.models import Lead, LeadStatus
+        created = _scoped_leads_query().filter(
+            Lead.created_at >= datetime.combine(start, datetime.min.time()),
+            Lead.created_at < datetime.combine(
+                end + timedelta(days=1), datetime.min.time())).all()
+        converted = _scoped_leads_query().filter(
+            Lead.converted_at.isnot(None),
+            Lead.converted_at >= datetime.combine(
+                start, datetime.min.time()),
+            Lead.converted_at < datetime.combine(
+                end + timedelta(days=1), datetime.min.time())).count()
+        by_status = {}
+        for lead in created:
+            by_status[lead.status.value] = \
+                by_status.get(lead.status.value, 0) + 1
+        open_leads = [l for l in _scoped_leads_query().all()
+                      if l.is_open]
+        out["leads"] = {
+            "created_count": len(created),
+            "won_count": by_status.get(LeadStatus.WON.value, 0),
+            "lost_count": by_status.get(LeadStatus.LOST.value, 0),
+            "converted_count": converted,
+            "conversion_rate_pct": (
+                round(converted * 100.0 / len(created), 1)
+                if created else 0.0),
+            "open_count": len(open_leads),
+            "open_expected_value": round(sum(
+                float(l.expected_value or 0) for l in open_leads), 2),
+            "by_status": [{
+                "status": s.value, "label_ar": s.label_ar,
+                "count": by_status.get(s.value, 0),
+            } for s in LeadStatus],
+        }
+    if access["tasks"]["allowed"]:
+        base_q = _scoped_tasks_query().filter(
+            Task.archived_at.is_(None))
+        created_count = base_q.filter(
+            Task.created_at >= datetime.combine(
+                start, datetime.min.time()),
+            Task.created_at < datetime.combine(
+                end + timedelta(days=1), datetime.min.time())).count()
+        completed_count = base_q.filter(
+            Task.completed_at.isnot(None),
+            Task.completed_at >= datetime.combine(
+                start, datetime.min.time()),
+            Task.completed_at < datetime.combine(
+                end + timedelta(days=1), datetime.min.time())).count()
+        open_q = base_q.filter(Task.status != TaskStatus.DONE)
+        out["tasks"] = {
+            "created_count": created_count,
+            "completed_count": completed_count,
+            "completion_rate_pct": (
+                round(completed_count * 100.0 / created_count, 1)
+                if created_count else 0.0),
+            "open_count": open_q.count(),
+            "overdue_count": open_q.filter(
+                Task.deadline.isnot(None),
+                Task.deadline < date.today()).count(),
+            "in_progress_count": base_q.filter(
+                Task.status == TaskStatus.IN_PROGRESS).count(),
+        }
+    return jsonify(out)
+
+
+_REPORT_ITEM_SECTIONS = {
+    "invoices": "financial",
+    "payments": "financial",
+    "receivables": "financial",
+    "income": "financial",
+    "cashflow": "cashflow",
+    "leads": "leads",
+    "tasks": "tasks",
+}
+
+
+@bp.route("/reports/<section>/items", methods=["GET"])
+def reports_items(section):
+    if section not in _REPORT_ITEM_SECTIONS:
+        return _err("unknown section", 404)
+    period = _report_period()
+    if period is None:
+        return _err("unknown or invalid period", 400)
+    _key, start, end = period
+    access = _reports_access()
+    gate = _REPORT_ITEM_SECTIONS[section]
+    if not access[gate]["allowed"]:
+        return _err("reports access denied", 403,
+                    reason=access[gate]["reason"])
+    cid = g.active_company.id
+    kind = (request.args.get("kind") or "").strip()
+    items = []
+    if section == "invoices":
+        rows = _period_invoices(start, end)
+        if kind == "overdue":
+            rows = [i for i in Invoice.query.filter_by(
+                        company_id=cid).all()
+                    if i.status not in (InvoiceStatus.PAID,
+                                        InvoiceStatus.CANCELLED,
+                                        InvoiceStatus.REFUNDED,
+                                        InvoiceStatus.VOIDED,
+                                        InvoiceStatus.WRITTEN_OFF,
+                                        InvoiceStatus.DRAFT)
+                    and float(i.balance or 0) > 0.01
+                    and i.due_date and i.due_date < date.today()]
+            rows.sort(key=lambda i: i.due_date)
+        items = [{
+            "id": i.id,
+            "title": f"فاتورة {i.number}",
+            "subtitle": (
+                f"{i.customer.name if i.customer else '—'} · "
+                f"المتبقي {float(i.balance or 0):.2f} · "
+                f"الاستحقاق {i.due_date.isoformat()}"),
+            "amount": float(i.total or 0),
+            "date": i.issue_date.isoformat() if i.issue_date else None,
+            "route": f"/invoices/{i.id}",
+        } for i in rows[:100]]
+    elif section == "payments":
+        items = [{
+            "id": p.id,
+            "title": f"تحصيل {float(p.amount or 0):.2f}",
+            "subtitle": (
+                f"فاتورة {p.invoice.number if p.invoice else '—'}"
+                + (f" · {p.invoice.customer.name}"
+                   if p.invoice and p.invoice.customer else "")),
+            "amount": float(p.amount or 0),
+            "date": (p.payment_date.isoformat()
+                     if p.payment_date else None),
+            "route": (f"/invoices/{p.invoice_id}"
+                      if p.invoice_id else None),
+        } for p in _period_payments(start, end)[:100]]
+    elif section == "receivables":
+        from app.services.reports import aging_report
+        aging = aging_report(cid)
+        items = [{
+            "id": r["customer_id"],
+            "title": r["customer"],
+            "subtitle": (
+                f"متأخر {r['total'] - r['current']:.2f} · "
+                f"حالي {r['current']:.2f}"),
+            "amount": round(r["total"], 2),
+            "date": None,
+            "route": f"/customers/{r['customer_id']}",
+        } for r in sorted(aging["rows"],
+                          key=lambda r: -r["total"])[:100]]
+    elif section == "income":
+        from app.services.reports import income_statement
+        stmt = income_statement(cid, start_date=start, end_date=end)
+        items = (
+            [{"id": None, "title": r["name"],
+              "subtitle": "إيراد في الفترة",
+              "amount": round(r["balance"], 2),
+              "date": None, "route": None}
+             for r in stmt["revenue"]]
+            + [{"id": None, "title": r["name"],
+                "subtitle": "مصروف في الفترة",
+                "amount": round(r["balance"], 2),
+                "date": None, "route": None}
+               for r in stmt["expenses"]])
+    elif section == "cashflow":
+        from app.services.cashflow_forecast import build_forecast
+        forecast = build_forecast(g.active_company)
+        items = [{
+            "id": None,
+            "title": e["label"],
+            "subtitle": ("داخل" if e["direction"] == "in"
+                         else "خارج")
+                        + f" · {e['currency']}",
+            "amount": e["amount"],
+            "date": e["date"].isoformat() if e["date"] else None,
+            "route": None,
+        } for e in forecast["events"][:100]]
+    elif section == "leads":
+        from app.models import Lead, LeadStatus
+        q = _scoped_leads_query()
+        if kind == "open":
+            rows = [l for l in q.order_by(
+                        Lead.created_at.desc()).all() if l.is_open]
+        elif kind in ("won", "lost", "converted"):
+            if kind == "converted":
+                q = q.filter(
+                    Lead.converted_at.isnot(None),
+                    Lead.converted_at >= datetime.combine(
+                        start, datetime.min.time()),
+                    Lead.converted_at < datetime.combine(
+                        end + timedelta(days=1), datetime.min.time()))
+            else:
+                q = q.filter(
+                    Lead.status == (LeadStatus.WON if kind == "won"
+                                    else LeadStatus.LOST),
+                    Lead.created_at >= datetime.combine(
+                        start, datetime.min.time()),
+                    Lead.created_at < datetime.combine(
+                        end + timedelta(days=1), datetime.min.time()))
+            rows = q.order_by(Lead.created_at.desc()).all()
+        else:
+            rows = q.filter(
+                Lead.created_at >= datetime.combine(
+                    start, datetime.min.time()),
+                Lead.created_at < datetime.combine(
+                    end + timedelta(days=1), datetime.min.time())
+            ).order_by(Lead.created_at.desc()).all()
+        items = [{
+            "id": l.id,
+            "title": l.client_name,
+            "subtitle": (
+                f"{l.status.label_ar}"
+                + (f" · {l.assigned_to.full_name}"
+                   if l.assigned_to else "")),
+            "amount": (float(l.expected_value)
+                       if l.expected_value is not None else None),
+            "date": (l.created_at.date().isoformat()
+                     if l.created_at else None),
+            "route": f"/leads/{l.id}",
+        } for l in rows[:100]]
+    else:  # tasks
+        q = _scoped_tasks_query().filter(Task.archived_at.is_(None))
+        if kind == "completed":
+            q = q.filter(
+                Task.completed_at.isnot(None),
+                Task.completed_at >= datetime.combine(
+                    start, datetime.min.time()),
+                Task.completed_at < datetime.combine(
+                    end + timedelta(days=1), datetime.min.time()))
+        elif kind == "created":
+            q = q.filter(
+                Task.created_at >= datetime.combine(
+                    start, datetime.min.time()),
+                Task.created_at < datetime.combine(
+                    end + timedelta(days=1), datetime.min.time()))
+        elif kind == "overdue":
+            q = q.filter(Task.status != TaskStatus.DONE,
+                         Task.deadline.isnot(None),
+                         Task.deadline < date.today())
+        else:  # open
+            q = q.filter(Task.status != TaskStatus.DONE)
+        rows = q.order_by(Task.deadline.asc().nullslast(),
+                          Task.created_at.desc()).limit(100).all()
+        items = [{
+            "id": t.id,
+            "title": t.title,
+            "subtitle": (
+                f"{t.status.label_ar if t.status else '—'}"
+                + (f" · الموعد {t.deadline.isoformat()}"
+                   if t.deadline else "")),
+            "amount": None,
+            "date": (t.deadline.isoformat() if t.deadline else None),
+            "route": f"/tasks/{t.id}",
+        } for t in rows]
+    return jsonify({
+        "section": section,
+        "kind": kind or None,
+        "count": len(items),
+        "currency": g.active_company.base_currency,
+        "period": {"from": start.isoformat(), "to": end.isoformat()},
+        "items": items,
+    })
 
 
 @bp.route("/projects", methods=["GET"])

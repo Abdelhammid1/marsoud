@@ -1,0 +1,654 @@
+// MARSOUD-MOBILE-APPROVALS-REPORTS-01 — manager approvals
+// (batch 4). Unified inbox of what actually waits for THIS
+// manager's decision, per server permission + plan: leave,
+// late-permission, advance, cash custody, item custody and
+// purchase-order requests. Approved prototype identity:
+// emerald/navy, Cairo, Material icons only (no emoji). Every
+// card opens its real detail; approve/reject always go through
+// an explicit confirmation dialog and rejection requires a
+// documented reason — the server enforces both.
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../app/theme.dart';
+import '../../data/api_client.dart';
+import '../../data/approvals_reports_repository.dart';
+import '../../widgets/module_card.dart';
+import '../../widgets/section_card.dart';
+
+Map<String, dynamic> _map(Object? v) =>
+    (v as Map?)?.cast<String, dynamic>() ?? const {};
+
+List<Map<String, dynamic>> _maps(Object? v) =>
+    ((v as List?) ?? const []).cast<Map<String, dynamic>>();
+
+String _money(Object? v, Object? currency) {
+  if (v == null) return '';
+  final n = (v as num).toDouble();
+  final text =
+      n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsFixed(2);
+  return '$text ${(currency ?? '').toString()}'.trim();
+}
+
+IconData _typeIcon(String type) {
+  switch (type) {
+    case 'leave':
+      return Icons.beach_access_outlined;
+    case 'permission':
+      return Icons.schedule_outlined;
+    case 'advance':
+      return Icons.payments_outlined;
+    case 'cash_custody':
+      return Icons.account_balance_wallet_outlined;
+    case 'item_custody':
+      return Icons.inventory_2_outlined;
+    case 'purchase_order':
+      return Icons.shopping_cart_outlined;
+    default:
+      return Icons.fact_check_outlined;
+  }
+}
+
+Widget _title(String text, String sub) => Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(text,
+              style: const TextStyle(
+                color: BrandColors.navy900,
+                fontSize: 21,
+                fontWeight: FontWeight.w800,
+              )),
+          const SizedBox(height: 4),
+          Text(sub,
+              style: const TextStyle(
+                color: BrandColors.slate500,
+                fontSize: 12.5,
+                height: 1.6,
+              )),
+        ],
+      ),
+    );
+
+// ─── Inbox ───────────────────────────────────────────────────────
+class ApprovalsScreen extends ConsumerStatefulWidget {
+  const ApprovalsScreen({super.key});
+  @override
+  ConsumerState<ApprovalsScreen> createState() => _ApprovalsState();
+}
+
+class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
+  String _type = 'all';
+  String _q = '';
+  bool _loading = true;
+  Object? _error;
+  Map<String, dynamic> _data = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final data = await ref
+          .read(approvalsReportsRepoProvider)
+          .approvals(type: _type, q: _q);
+      if (!mounted) return;
+      setState(() {
+        _data = data;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final types = _map(_data['types']);
+    final items = _maps(_data['approvals']);
+    final total = (_data['total'] as num?)?.toInt() ?? 0;
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
+        children: [
+          _title('الموافقات',
+              'كل ما ينتظر قرارك فعلًا حسب صلاحيتك: إجازات واستئذان وسلف وعهد وطلبات شراء.'),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [BrandColors.navy900, BrandColors.navy700],
+              ),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.fact_check_outlined,
+                    color: Colors.white, size: 30),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('$total طلب بانتظار قرارك',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w900,
+                          )),
+                      const Text(
+                          'الأقدم أولًا — افتح أي طلب لترى تفاصيله وتقرر.',
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 12,
+                            height: 1.6,
+                          )),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            decoration: const InputDecoration(
+              hintText: 'ابحث باسم الموظف أو الطلب',
+              prefixIcon: Icon(Icons.search),
+            ),
+            textInputAction: TextInputAction.search,
+            onSubmitted: (v) {
+              _q = v.trim();
+              _load();
+            },
+          ),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChoiceChip(
+                  label: Text('الكل ($total)'),
+                  selected: _type == 'all',
+                  onSelected: (_) {
+                    _type = 'all';
+                    _load();
+                  },
+                ),
+                for (final entry in types.entries)
+                  if (_map(entry.value)['allowed'] == true) ...[
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: Text(
+                          '${_map(entry.value)['label_ar']} (${_map(entry.value)['count'] ?? 0})'),
+                      selected: _type == entry.key,
+                      onSelected: (_) {
+                        _type = entry.key;
+                        _load();
+                      },
+                    ),
+                  ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 36),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_error != null)
+            SectionCard(
+              icon: Icons.lock_outline,
+              title: 'الموافقات غير متاحة لحسابك الآن',
+              subtitle: _error is ApiException &&
+                      (_error as ApiException).status == 403
+                  ? 'صلاحيتك أو باقة شركتك لا تشمل اعتماد الطلبات. طلباتك الشخصية من «طلباتي»، واطلب تفعيل الصلاحية من مدير الشركة إن كنت تعتمد طلبات فريقك.'
+                  : 'تعذّر تحميل الموافقات. اسحب للأسفل للمحاولة مرة أخرى.',
+              child: ModuleCard(
+                icon: Icons.mail_outline,
+                title: 'طلباتي',
+                subtitle: 'إجازة وإذن وسلفة — طلباتك أنت',
+                onTap: () => context.go('/requests'),
+              ),
+            )
+          else if (items.isEmpty)
+            const SectionCard(
+              icon: Icons.task_alt_outlined,
+              title: 'لا شيء ينتظر قرارك',
+              subtitle:
+                  'صندوقك فارغ الآن. عندما يقدّم موظف طلب إجازة أو سلفة أو عهدة، أو يصلك طلب شراء للاعتماد، سيظهر هنا فورًا.',
+              child: SizedBox.shrink(),
+            )
+          else
+            for (final item in items) ...[
+              ModuleCard(
+                icon: _typeIcon((item['type'] ?? '').toString()),
+                title: (item['title'] ?? '').toString(),
+                subtitle: [
+                  (item['type_label_ar'] ?? '').toString(),
+                  (item['subtitle'] ?? '').toString(),
+                  if (item['is_own_request'] == true) 'طلبك أنت',
+                ].where((s) => s.isNotEmpty).join(' · '),
+                badge: item['amount'] == null
+                    ? null
+                    : _money(item['amount'], item['currency']),
+                onTap: () async {
+                  await context.push(
+                      '/approvals/${item['type']}/${item['id']}');
+                  if (mounted) _load();
+                },
+              ),
+              const SizedBox(height: 10),
+            ],
+          const DeveloperFooter(),
+        ],
+      ),
+    );
+  }
+}
+
+// ─── Detail + decision ───────────────────────────────────────────
+class ApprovalDetailScreen extends ConsumerStatefulWidget {
+  final String type;
+  final int approvalId;
+  const ApprovalDetailScreen({
+    super.key,
+    required this.type,
+    required this.approvalId,
+  });
+  @override
+  ConsumerState<ApprovalDetailScreen> createState() =>
+      _ApprovalDetailState();
+}
+
+class _ApprovalDetailState
+    extends ConsumerState<ApprovalDetailScreen> {
+  bool _loading = true;
+  bool _busy = false;
+  Object? _error;
+  Map<String, dynamic> _approval = const {};
+  int _months = 1;
+  int? _paymentMethodId;
+  final _amountCtrl = TextEditingController();
+  final _conditionCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    _conditionCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final data = await ref
+          .read(approvalsReportsRepoProvider)
+          .approval(widget.type, widget.approvalId);
+      if (!mounted) return;
+      final approval = _map(data['approval']);
+      final methods = _maps(approval['payment_methods']);
+      setState(() {
+        _approval = approval;
+        _loading = false;
+        _paymentMethodId = methods.isEmpty
+            ? null
+            : (methods.firstWhere(
+                    (m) => m['is_default'] == true,
+                    orElse: () => methods.first)['id'] as num)
+                .toInt();
+        if (approval['amount'] != null) {
+          _amountCtrl.text =
+              (approval['amount'] as num).toStringAsFixed(2);
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _decide(String decision) async {
+    final title = (_approval['title'] ?? '').toString();
+    final typeLabel = (_approval['type_label_ar'] ?? '').toString();
+    String? reason;
+    if (decision == 'reject') {
+      final ctrl = TextEditingController();
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('رفض $typeLabel'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('سيُرفض «$title» ويصل السبب لصاحب الطلب.'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'سبب الرفض (إلزامي)',
+                  hintText: 'اكتب سببًا واضحًا يساعد صاحب الطلب',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('تراجع'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (ctrl.text.trim().isEmpty) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(
+                        content: Text('سبب الرفض مطلوب قبل التنفيذ.')),
+                  );
+                  return;
+                }
+                Navigator.of(ctx).pop(true);
+              },
+              child: const Text('تأكيد الرفض'),
+            ),
+          ],
+        ),
+      );
+      reason = ctrl.text.trim();
+      ctrl.dispose();
+      if (ok != true) return;
+    } else {
+      final extra = switch (widget.type) {
+        'advance' =>
+          ' وسيُصرف المبلغ ويُخصم على $_months ${_months == 1 ? 'شهر' : 'شهور'} من الراتب.',
+        'cash_custody' => ' وستُصرف العهدة ويُرحّل قيدها.',
+        'item_custody' => ' وسيُسلّم العنصر لصاحب الطلب.',
+        'purchase_order' => ' وسيصبح أمر شراء معتمدًا.',
+        _ => '',
+      };
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('اعتماد $typeLabel'),
+          content: Text('سيُعتمد «$title».$extra'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('تراجع'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('تأكيد الاعتماد'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    setState(() => _busy = true);
+    try {
+      final result = await ref
+          .read(approvalsReportsRepoProvider)
+          .decide(
+            widget.type,
+            widget.approvalId,
+            decision: decision,
+            reason: reason,
+            months: widget.type == 'advance' && decision == 'approve'
+                ? _months
+                : null,
+            paymentMethodId: decision == 'approve'
+                ? _paymentMethodId
+                : null,
+            amount: widget.type == 'cash_custody' &&
+                    decision == 'approve'
+                ? double.tryParse(_amountCtrl.text.trim())
+                : null,
+            conditionAtHandover:
+                widget.type == 'item_custody' &&
+                        decision == 'approve'
+                    ? _conditionCtrl.text
+                    : null,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text((result['message'] ?? 'تم.').toString())),
+      );
+      context.pop();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e is ApiException && e.message.isNotEmpty
+              ? e.message
+              : 'تعذّر تنفيذ القرار. حاول مرة أخرى.'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
+        children: [
+          _title('الطلب', 'تعذّر تحميل تفاصيل الطلب.'),
+          ModuleCard(
+            icon: Icons.fact_check_outlined,
+            title: 'رجوع إلى الموافقات',
+            subtitle: 'كل ما ينتظر قرارك',
+            onTap: () => context.go('/approvals'),
+          ),
+        ],
+      );
+    }
+    final rows = _maps(_approval['detail_rows']);
+    final items = _maps(_approval['items']);
+    final methods = _maps(_approval['payment_methods']);
+    final canDecide = _approval['can_decide'] == true;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
+      children: [
+        _title(
+          (_approval['title'] ?? 'طلب').toString(),
+          '${_approval['type_label_ar']} · ${_approval['status_label_ar']}'
+          '${_approval['is_own_request'] == true ? ' · هذا طلبك أنت' : ''}',
+        ),
+        SectionCard(
+          icon: _typeIcon(widget.type),
+          title: 'تفاصيل الطلب',
+          child: Column(
+            children: [
+              for (final row in rows)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 120,
+                        child: Text((row['label_ar'] ?? '').toString(),
+                            style: const TextStyle(
+                              color: BrandColors.slate500,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            )),
+                      ),
+                      Expanded(
+                        child: Text((row['value'] ?? '').toString(),
+                            style: const TextStyle(
+                              color: BrandColors.navy900,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              height: 1.6,
+                            )),
+                      ),
+                    ],
+                  ),
+                ),
+              if (items.isNotEmpty) ...[
+                const Divider(),
+                for (final item in items)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.inventory_2_outlined,
+                        color: BrandColors.emerald700),
+                    title: Text((item['description'] ?? '').toString()),
+                    subtitle: Text(
+                        'الكمية ${item['quantity']} × ${item['unit_price']}'),
+                    trailing: Text(_money(
+                        item['line_total'], _approval['currency'])),
+                  ),
+              ],
+            ],
+          ),
+        ),
+        if (canDecide) ...[
+          const SizedBox(height: 14),
+          if (widget.type == 'advance')
+            SectionCard(
+              icon: Icons.calendar_month_outlined,
+              title: 'شروط الصرف',
+              subtitle:
+                  'يُخصم القسط الشهري من الراتب حتى سداد السلفة كاملة.',
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(child: Text('عدد شهور الخصم')),
+                      IconButton(
+                        icon: const Icon(Icons.remove_circle_outline),
+                        onPressed: _months > 1
+                            ? () => setState(() => _months--)
+                            : null,
+                      ),
+                      Text('$_months',
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w900,
+                            color: BrandColors.navy900,
+                          )),
+                      IconButton(
+                        icon: const Icon(Icons.add_circle_outline),
+                        onPressed: _months < 24
+                            ? () => setState(() => _months++)
+                            : null,
+                      ),
+                    ],
+                  ),
+                  if (_approval['amount'] != null)
+                    Text(
+                      'القسط الشهري تقريبًا ${_money((_approval['amount'] as num) / _months, _approval['currency'])}',
+                      style: const TextStyle(
+                          color: BrandColors.slate500, fontSize: 12.5),
+                    ),
+                ],
+              ),
+            ),
+          if (widget.type == 'cash_custody')
+            SectionCard(
+              icon: Icons.account_balance_wallet_outlined,
+              title: 'مبلغ الصرف',
+              subtitle:
+                  'يمكنك اعتماد مبلغ مختلف عن المطلوب؛ يبقى المبلغ الأصلي محفوظًا في الطلب.',
+              child: TextField(
+                controller: _amountCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'المبلغ المعتمد للصرف',
+                ),
+              ),
+            ),
+          if (widget.type == 'item_custody')
+            SectionCard(
+              icon: Icons.handshake_outlined,
+              title: 'حالة العنصر عند التسليم',
+              child: TextField(
+                controller: _conditionCtrl,
+                decoration: const InputDecoration(
+                  hintText: 'مثال: سليم مع الشاحن والحقيبة',
+                ),
+              ),
+            ),
+          if (methods.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            SectionCard(
+              icon: Icons.payments_outlined,
+              title: 'طريقة الصرف',
+              child: DropdownButtonFormField<int>(
+                initialValue: _paymentMethodId,
+                items: [
+                  for (final m in methods)
+                    DropdownMenuItem<int>(
+                      value: (m['id'] as num).toInt(),
+                      child: Text((m['name'] ?? '').toString()),
+                    ),
+                ],
+                onChanged: (v) =>
+                    setState(() => _paymentMethodId = v),
+              ),
+            ),
+          ],
+          const SizedBox(height: 18),
+          FilledButton.icon(
+            onPressed: _busy ? null : () => _decide('approve'),
+            icon: const Icon(Icons.check_circle_outline),
+            label: const Text('اعتماد الطلب'),
+            style: FilledButton.styleFrom(
+              backgroundColor: BrandColors.emerald600,
+              minimumSize: const Size.fromHeight(52),
+            ),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => _decide('reject'),
+            icon: const Icon(Icons.cancel_outlined),
+            label: const Text('رفض بسبب'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: BrandColors.red700,
+              minimumSize: const Size.fromHeight(52),
+            ),
+          ),
+        ] else ...[
+          const SizedBox(height: 14),
+          const SectionCard(
+            icon: Icons.task_alt_outlined,
+            title: 'هذا الطلب محسوم',
+            subtitle: 'لا يحتاج قرارًا آخر؛ يظهر هنا للمراجعة فقط.',
+            child: SizedBox.shrink(),
+          ),
+        ],
+        const DeveloperFooter(),
+      ],
+    );
+  }
+}
