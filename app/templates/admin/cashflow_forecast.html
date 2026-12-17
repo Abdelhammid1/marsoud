@@ -1,0 +1,47 @@
+{% extends "admin/base.html" %}
+{% block page_title %}توقع التدفق النقدي — إدارة المنصة{% endblock %}
+{% block content %}
+{# MARSOUD-CASHFLOW-FORECAST-01 (Abdelhamid 2026-12-17) #}
+<h2>🔮 توقع التدفق النقدي — 13 أسبوعًا</h2>
+<p>كل شركة ترى توقعها من مركز التقارير؛ هنا رؤية عبر الشركات (رصيد افتتاحي
+  وأقرب رصيد إقفال سالب متوقع بالعملة الأساسية) ومفتاح إيقاف منصّي لكل شركة
+  لا تستطيع الشركة تجاوزه. التوقع قراءة فقط ولا يرحّل قيودًا.</p>
+<div class="card p-6 mb-4">
+  <p>شركات: {{ stats.companies }} · التوقع فعال في: {{ stats.active }} ·
+     شركات برصيد سالب متوقع: {{ stats.negative }}</p>
+</div>
+<div class="card p-6">
+  <table class="data-table">
+    <thead><tr>
+      <th>الشركة</th><th>الحالة</th><th>يوم صرف الرواتب</th>
+      <th>رصيد افتتاحي</th><th>أقرب رصيد سالب متوقع</th><th>مفتاح المنصة</th>
+    </tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td>{{ r.company.name }} (#{{ r.company.id }})</td>
+        <td>{% if r.superadmin_disabled %}<strong class="text-rose-600">موقوف من المنصة</strong>
+            {% elif r.company_enabled %}مفعّل{% else %}موقوف من الشركة{% endif %}</td>
+        <td>{{ r.payroll_payday_day }}</td>
+        <td class="font-mono">{% if r.opening is not none %}{{ "{:,.2f}".format(r.opening) }} {{ r.company.base_currency|currency_ar }}{% else %}—{% endif %}</td>
+        <td>{% if r.first_negative %}
+              <strong class="text-rose-600">{{ r.first_negative.label_ar }}
+              {% if r.first_negative.start %}({{ r.first_negative.start }}){% endif %}:
+              {{ "{:,.2f}".format(r.first_negative.closing) }}</strong>
+            {% elif r.enabled %}لا يوجد{% else %}—{% endif %}</td>
+        <td>
+          <form method="POST" action="{{ url_for('superadmin.cashflow_forecast_toggle', company_id=r.company.id) }}"
+                onsubmit="return confirm('{{ 'إعادة السماح بتوقع التدفق النقدي ل' if r.superadmin_disabled else 'إيقاف توقع التدفق النقدي ل' }}شركة {{ r.company.name }} من المنصة؟')">
+            <button class="btn-secondary text-xs">
+              {{ '▶️ إعادة سماح' if r.superadmin_disabled else '⏸️ إيقاف منصّي' }}
+            </button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6">لا شركات.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

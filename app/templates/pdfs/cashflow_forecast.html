@@ -1,0 +1,71 @@
+{# MARSOUD-CASHFLOW-FORECAST-01 (Abdelhamid 2026-12-17) — 13-week
+   cash-flow forecast PDF (WeasyPrint, pdfs/_shell.html pattern).
+   Context: company, data (build_forecast), currency_ar,
+   company_logo_data_uri. Currencies are separate sections, never
+   summed together. #}
+{% extends "pdfs/_shell.html" %}
+{% import "pdfs/_report_macros.html" as rpt %}
+
+{% block title %}Cash Flow Forecast — {{ company.display_name if company else 'Marsoud' }}{% endblock %}
+{% block doc_title %}توقع التدفق النقدي — 13 أسبوعًا{% endblock %}
+
+{% block status_badge %}
+<div class="status-badge-wrap">
+  <span class="status-badge" style="color:#0A2540;background:#F1F5F9">
+    من {{ ar_date(data.today) }} إلى {{ ar_date(data.horizon_end) }}
+  </span>
+</div>
+{% endblock %}
+
+{% block footer_year %}{{ data.horizon_end.year }}{% endblock %}
+
+{% block content %}
+<table class="kv">
+  <tr><td class="k">العملة الأساسية</td><td class="c">:</td>
+      <td class="v">{{ currency_ar or '' }}</td></tr>
+  <tr><td class="k">الرصيد الافتتاحي (نقدية وبنوك)</td><td class="c">:</td>
+      <td class="v mono">{{ data.opening|money }}</td></tr>
+  <tr><td class="k">يوم صرف الرواتب</td><td class="c">:</td>
+      <td class="v mono">{{ data.payroll_payday_day }}</td></tr>
+</table>
+
+{% for code, cur in data.currencies.items() %}
+<div class="section-title">{{ code|currency_ar }}{% if not cur.has_opening %} — بلا رصيد افتتاحي (صافي حركة تراكمي){% endif %}</div>
+<table class="items">
+  <thead>
+    <tr><th>الفترة</th><th class="num">داخل</th><th class="num">خارج</th>
+        <th class="num">الصافي</th><th class="num">رصيد الإقفال المتوقع</th></tr>
+  </thead>
+  <tbody>
+    {% for b in cur.buckets %}
+    <tr>
+      <td>{{ b.label_ar }}{% if b.start %} ({{ ar_date(b.start) }} → {{ ar_date(b.end) }}){% endif %}</td>
+      <td class="num">{{ b['in']|money }}</td>
+      <td class="num">{{ b['out']|money }}</td>
+      <td class="num">{{ b.net|money }}</td>
+      <td class="num" style="font-weight:700{% if b.closing < 0 %};color:#DC2626{% endif %}">{{ b.closing|money }}</td>
+    </tr>
+    {% endfor %}
+    <tr>
+      <td style="font-weight:800;border-top:2px solid #0A2540">الإجمالي</td>
+      <td class="num" style="font-weight:800;border-top:2px solid #0A2540">{{ cur.totals['in']|money }}</td>
+      <td class="num" style="font-weight:800;border-top:2px solid #0A2540">{{ cur.totals['out']|money }}</td>
+      <td class="num" style="border-top:2px solid #0A2540"></td>
+      <td class="num" style="font-weight:800;border-top:2px solid #0A2540">{{ cur.totals.closing|money }}</td>
+    </tr>
+  </tbody>
+</table>
+{% if cur.first_negative %}
+<p style="color:#DC2626;font-weight:700">⚠ رصيد سالب متوقع في {{ cur.first_negative.label_ar }}: {{ cur.first_negative.closing|money }} {{ code|currency_ar }}</p>
+{% endif %}
+{% endfor %}
+
+<p style="color:#64748B;font-size:11px">
+  توقع قراءة فقط بلا ازدواج (أقساط بدل رصيد فاتورتها، دفعة عقد خلف فاتورتها،
+  متكررة محوّلة لفاتورة فعلية مرة واحدة). العملات منفصلة بلا تحويل.
+  {% set base = data.currencies[data.base_currency] %}
+  {% if base.totals.recognition_pending_in %}
+  منها {{ base.totals.recognition_pending_in|money }} {{ currency_ar }} فواتير بانتظار أول دفعة (بلا ذمم دفترية بعد).
+  {% endif %}
+</p>
+{% endblock %}

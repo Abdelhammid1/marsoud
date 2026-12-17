@@ -295,6 +295,12 @@ _FEATURES: tuple = (
     Feature("reports_index", "reports", "التقارير المالية",
              endpoints=("reports.index",),
              permissions=("reports.view",), icon="📑"),
+    # MARSOUD-CASHFLOW-FORECAST-01 — 13-week forecast; rides the
+    # reports module, reached from the reports hub (finance nav is
+    # at the 6-link cap, so no sidebar link).
+    Feature("cashflow_forecast", "reports", "توقع التدفق النقدي",
+             endpoints=("reports.cashflow_forecast",),
+             permissions=("reports.view",), icon="🔮"),
     Feature("party_ledger_index", "accounting", "كشف حساب طرف",
              endpoints=("party_ledger.index",),
              permissions=("party_ledger.view",), icon="📒"),

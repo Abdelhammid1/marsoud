@@ -355,6 +355,17 @@ def edit(company_id):
                       "أولًا. التغيير يطبق على الفواتير المرسلة "
                       "الجديدة فقط ولا يمس المرسلة سابقًا.", "warning")
 
+        # MARSOUD-CASHFLOW-FORECAST-01 — payroll payday + forecast
+        # on/off (superadmin kill switch is not editable here).
+        if request.form.get("cashflow_config_present") == "1":
+            try:
+                payday = int(request.form.get("payroll_payday_day") or 28)
+            except (TypeError, ValueError):
+                payday = 28
+            company.payroll_payday_day = min(max(payday, 1), 31)
+            company.cashflow_forecast_enabled = (
+                request.form.get("cashflow_forecast_enabled") == "1")
+
         db.session.commit()
         flash("تم الحفظ", "success")
         return redirect(url_for("companies.index"))

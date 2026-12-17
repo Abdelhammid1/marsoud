@@ -133,6 +133,9 @@ from app.models.loyalty import LoyaltyPointTransaction, LoyaltyReason
 from app.models.open_item import (
     OpenItem, OpenItemSettlement, OpenItemStatus, SETTLEABLE_STATUSES,
 )
+from app.models.cashflow import (
+    CashflowManualItem, CASHFLOW_IN, CASHFLOW_OUT, CASHFLOW_DIRECTIONS,
+)
 from app.models.advances import (
     AdvanceRequest, AdvanceRequestStatus,
     EmployeeAdvance, AdvanceStatus, AdvanceSource, AdvanceRepayment,

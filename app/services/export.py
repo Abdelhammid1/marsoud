@@ -1629,6 +1629,54 @@ def _export_cash_flow_pdf_legacy(company, data, start, end):
                      rows, totals, col_widths=[10, 6])
 
 
+# ─── Cash-flow forecast (MARSOUD-CASHFLOW-FORECAST-01) ─────────────────
+def export_cashflow_forecast(company, fmt):
+    """13-week forecast — PDF (WeasyPrint + legacy fallback) or Excel.
+    Currencies stay separate rows/sections, never summed."""
+    from app.services.cashflow_forecast import build_forecast
+    data = build_forecast(company)
+    period = f"{data['today']} → {data['horizon_end']}"
+    if fmt == "pdf":
+        try:
+            buf = _weasyprint_render(
+                "pdfs/cashflow_forecast.html",
+                company=company, data=data,
+                currency_ar=currency_name_ar(company.base_currency),
+                company_logo_data_uri=_company_logo_data_uri(company),
+            )
+        except Exception as e:  # noqa: BLE001
+            _export_logger.error(
+                "[PDF-FALLBACK] Cashflow forecast: WeasyPrint failed "
+                "(%s: %s) — rendering the OLD ReportLab layout.",
+                type(e).__name__, str(e)[:200])
+            rows = []
+            for code, cur in data["currencies"].items():
+                for b in cur["buckets"]:
+                    rows.append([
+                        code, b["label_ar"],
+                        f"{b['in']:,.2f}", f"{b['out']:,.2f}",
+                        f"{b['closing']:,.2f}"])
+            buf = _list_pdf(
+                company, "Cash Flow Forecast (13 weeks)", period,
+                [("Currency", "left"), ("Period", "left"),
+                 ("In", "right"), ("Out", "right"),
+                 ("Closing", "right")],
+                rows, col_widths=[3, 6, 3, 3, 3])
+        return buf, f"cashflow-forecast-{data['today']}.pdf", "application/pdf"
+    rows = []
+    for code, cur in data["currencies"].items():
+        rows.append([code, "الرصيد الافتتاحي", "", "",
+                     cur["opening"] if cur["has_opening"] else ""])
+        for b in cur["buckets"]:
+            label = b["label_ar"] + (
+                f" ({b['start']} → {b['end']})" if b["start"] else "")
+            rows.append([code, label, b["in"], b["out"], b["closing"]])
+    return _list_excel(
+        company, "Cash Flow Forecast (13 weeks)", period,
+        ["العملة", "الفترة", "داخل", "خارج", "رصيد الإقفال المتوقع"],
+        rows), f"cashflow-forecast-{data['today']}.xlsx", XLSX_MIME
+
+
 # ─── Expenses Summary ───────────────────────────────────────────────────
 def export_expenses_summary(company, fmt, start, end):
     """Expenses Summary — PDF or Excel (MARSOUD-TKT-PDFS-03-EXTRA-REPORTS
@@ -1993,6 +2041,8 @@ def export_report(company, report_type, fmt, start, end, **kwargs):
         return export_income_statement_excel(company, start, end), f"income-statement-{start}-{end}.xlsx", XLSX_MIME
     if report_type == "cash-flow":
         return export_cash_flow(company, fmt, start, end)
+    if report_type == "cashflow-forecast":
+        return export_cashflow_forecast(company, fmt)
     if report_type == "income-summary":
         return export_income_summary(company, fmt, start, end)
     if report_type == "expenses-summary":

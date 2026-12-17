@@ -2178,6 +2178,51 @@ def leads_automation_toggle(company_id):
     return redirect(url_for("superadmin.leads_automation_index"))
 
 
+# ─── MARSOUD-CASHFLOW-FORECAST-01 (Abdelhamid 2026-12-17) ───────
+# Superadmin layer: cross-company forecast visibility (opening +
+# nearest projected negative closing) and a platform kill switch
+# per company the company cannot override.
+@bp.route("/cashflow-forecast")
+@login_required
+@superadmin_required
+def cashflow_forecast_index():
+    from app.services.cashflow_forecast import superadmin_overview
+    rows = superadmin_overview()
+    stats = {
+        "companies": len(rows),
+        "active": sum(1 for r in rows if r["enabled"]),
+        "negative": sum(1 for r in rows if r["first_negative"]),
+    }
+    return render_template("admin/cashflow_forecast.html",
+                           rows=rows, stats=stats)
+
+
+@bp.route("/cashflow-forecast/<int:company_id>/toggle",
+          methods=["POST"])
+@login_required
+@superadmin_required
+def cashflow_forecast_toggle(company_id):
+    from app.models import Company
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.cashflow_forecast_index"))
+    company.cashflow_forecast_superadmin_disabled = not bool(
+        company.cashflow_forecast_superadmin_disabled)
+    db.session.commit()
+    log_platform_action(
+        "cashflow_forecast_toggle", target_company_id=company_id,
+        actor_id=current_user.id,
+        details=("disabled" if
+                 company.cashflow_forecast_superadmin_disabled
+                 else "enabled"))
+    flash(f"توقع التدفق النقدي لشركة {company.name}: "
+          + ("موقوف من المنصة" if
+             company.cashflow_forecast_superadmin_disabled else "مسموح"),
+          "success")
+    return redirect(url_for("superadmin.cashflow_forecast_index"))
+
+
 @bp.route("/feature-flags", methods=["GET", "POST"])
 @login_required
 @superadmin_required

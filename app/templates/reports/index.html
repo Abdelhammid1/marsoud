@@ -31,6 +31,7 @@
   ('balance', 'الميزانية العمومية', 'Balance Sheet', 'Assets = Liabilities + Equity', '⚖️'),
   ('income', 'قائمة الدخل', 'Income Statement', 'Revenue − Expenses', '📈'),
   ('cashflow', 'التدفقات النقدية', 'Cash Flow Statement', 'Operating + Investing + Financing', '💵'),
+  ('cashflow_forecast', 'توقع التدفق النقدي — 13 أسبوعًا', 'Cash Flow Forecast', 'داخل/خارج متوقع برصيد إقفال أسبوعي', '🔮'),
   ('trial_balance', 'ميزان المراجعة', 'Trial Balance', 'Σ Debits = Σ Credits', '📋'),
 ] %}
 {# MARSOUD-COMPANY-BRANCHES-01 — consolidated tiles only when the current
@@ -65,6 +66,7 @@
    user to the dashboard. #}
 {% set report_perm = {
   'trial_balance': 'reports.view',
+  'cashflow_forecast': 'reports.view',
   'sales_commissions': 'reports.view',
   'vendor_sub_categories': 'vendor_bills.create',
   'metric_logs': 'users.manage',
@@ -76,6 +78,7 @@
   'balance': 'ميزانية المركز المالي اصول التزامات',
   'income': 'ارباح خسائر دخل ايرادات مصروفات',
   'cashflow': 'سيولة نقدية خزينة',
+  'cashflow_forecast': 'توقع مستقبل سيولة نقدية 13 اسبوع forecast',
   'trial_balance': 'ميزان مراجعه ارصدة حسابات',
   'vat': 'ضريبة ضرائب القيمة المضافة tax',
   'payroll': 'مرتبات رواتب موظفين',
