@@ -6,6 +6,9 @@
 // WhatsApp is real since MARSOUD-MOBILE-WHATSAPP-01
 // (features/whatsapp/). Contracts are real since
 // MARSOUD-MOBILE-CONTRACTS-01 (features/contracts/).
+// Approvals + basic reports are real since
+// MARSOUD-MOBILE-APPROVALS-REPORTS-01 (features/approvals/,
+// features/reports/).
 // «المزيد» lists every Marsoud module; each card opens a live
 // screen or its guided module screen — never a dead card.
 import 'package:flutter/material.dart';
@@ -339,11 +342,17 @@ const _modules = <String, _ModuleInfo>{
       ('العملاء', 'عملاء العقود وأرصدتهم', Icons.people_outline, '/customers'),
     ],
   ),
-  'reports': _ModuleInfo('التقارير', 'تقارير مالية وتشغيلية وتدفق نقدي وموازنات.', Icons.bar_chart_outlined,
-      'التقارير تعمل على الويب الآن، وملخصات الموبايل في دفعة الإدارة والموافقات.', [
-    ('الرئيسية', 'مؤشرات يومك الحالية', Icons.home_outlined, '/dashboard'),
-    ('العملاء', 'أرصدة العملاء', Icons.people_outline, '/customers'),
-  ]),
+  'reports': _ModuleInfo(
+    'التقارير',
+    'مبيعات وتحصيل وذمم وتدفق نقدي وليدز ومهام بفلتر فترة.',
+    Icons.bar_chart_outlined,
+    'التقارير الأساسية متاحة على الموبايل الآن، وكل رقم يفتح قائمته.',
+    [
+      ('التقارير', 'مؤشرات الفترة وقوائمها', Icons.bar_chart_outlined, '/reports'),
+      ('الموافقات', 'ما ينتظر قرار المدير', Icons.fact_check_outlined, '/approvals'),
+      ('الفواتير والتحصيل', 'فواتير ودفعات وذمم', Icons.receipt_long_outlined, '/invoices'),
+    ],
+  ),
   'treasury': _ModuleInfo('الخزينة والمحاسبة', 'قيود وخزينة وإقفال فترة وموازنات.', Icons.account_balance_outlined,
       'المحاسبة تعمل على الويب الآن، وقراءات الموبايل في دفعة الإدارة.', [
     ('حسابي', 'عهدك وطلباتك', Icons.account_balance_wallet_outlined, '/home'),
@@ -355,7 +364,8 @@ const _modules = <String, _ModuleInfo>{
     ('الدعم الفني', 'اطلب مساعدة', Icons.support_agent_outlined, '/support'),
   ]),
   'hr': _ModuleInfo('الموارد البشرية', 'موظفون وحضور وإجازات ورواتب وموافقات مدير.', Icons.badge_outlined,
-      'حضورك وطلباتك متاحة الآن، وموافقات المدير في دفعة الإدارة.', [
+      'حضورك وطلباتك متاحة الآن، وموافقات المدير متاحة على الموبايل.', [
+    ('الموافقات', 'إجازة واستئذان وسلف وعهد وطلبات شراء', Icons.fact_check_outlined, '/approvals'),
     ('حسابي', 'حضور وطلبات وتقارير يومية', Icons.person_outline, '/home'),
     ('طلباتي', 'إجازة وإذن وسلفة', Icons.mail_outline, '/requests'),
     ('جدولي', 'مناوباتك القادمة', Icons.calendar_month_outlined, '/schedule'),
@@ -462,8 +472,10 @@ class MoreScreen extends ConsumerWidget {
       head('المالية'),
       card(Icons.receipt_long_outlined, 'الفواتير والتحصيل',
           'فواتير ودفعات وذمم عملاء', '/invoices'),
+      card(Icons.fact_check_outlined, 'الموافقات',
+          'إجازة وسلف وعهد وطلبات شراء تنتظر قرارك', '/approvals'),
       card(Icons.bar_chart_outlined, 'التقارير',
-          'مالية وتدفق نقدي وموازنات', '/module/reports'),
+          'مبيعات وتحصيل وذمم وتدفق وليدز ومهام', '/reports'),
       card(Icons.account_balance_outlined, 'الخزينة والمحاسبة',
           'قيود وإقفال فترة', '/module/treasury'),
       card(Icons.inventory_2_outlined, 'المخزون والمشتريات',
