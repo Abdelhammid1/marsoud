@@ -10,18 +10,18 @@
   <p>شركات تستخدم الوحدة: {{ stats.companies_using }} · عقود: {{ stats.contracts }}
      (نشطة {{ stats.active }}) · سبرنتات: {{ stats.sprints }} ·
      دفعات مستحقة: {{ stats.due_payments }} · متأخرة: {{ stats.overdue_payments }} · فواتير مولّدة: {{ stats.invoices_generated }} · روابط بوابة: {{ stats.portal_links }} ·
-     إيميلات عميل مرسلة: {{ stats.emails_sent }} (log-only: {{ stats.emails_log_only }})</p>
+     إيميلات عميل مرسلة: {{ stats.emails_sent }} (log-only: {{ stats.emails_log_only }}) · إجراءات يدوية موثقة بالحارس: {{ stats.manual_overrides }}</p>
 </div>
 <div class="card p-6">
   <table class="data-table">
-    <thead><tr><th>الشركة</th><th>عقود</th><th>نشطة</th><th>سبرنتات</th><th>مقبولة</th><th>دفعات مستحقة</th><th>متأخرة</th><th>فواتير</th><th>بوابة</th><th>إيميلات</th></tr></thead>
+    <thead><tr><th>الشركة</th><th>عقود</th><th>نشطة</th><th>سبرنتات</th><th>مقبولة</th><th>دفعات مستحقة</th><th>متأخرة</th><th>فواتير</th><th>بوابة</th><th>إيميلات</th><th>يدوي موثق</th></tr></thead>
     <tbody>
     {% for r in rows %}
       <tr><td>{{ r.company.name if r.company else '—' }} (#{{ r.company.id if r.company }})</td>
           <td>{{ r.total }}</td><td>{{ r.active }}</td><td>{{ r.sprints }}</td>
-          <td>{{ r.accepted_sprints }}</td><td>{{ r.due_payments }}</td><td>{{ r.overdue_payments }}</td><td>{{ r.invoices }}</td><td>{{ r.portal_links }}</td><td>{{ r.emails }}</td></tr>
+          <td>{{ r.accepted_sprints }}</td><td>{{ r.due_payments }}</td><td>{{ r.overdue_payments }}</td><td>{{ r.invoices }}</td><td>{{ r.portal_links }}</td><td>{{ r.emails }}</td><td>{{ r.manual_overrides }}</td></tr>
     {% else %}
-      <tr><td colspan="10">لا عقود بعد في أي شركة.</td></tr>
+      <tr><td colspan="11">لا عقود بعد في أي شركة.</td></tr>
     {% endfor %}
     </tbody>
   </table>

@@ -156,6 +156,10 @@ def _detail_context(c, new_portal_url=None):
         overall_done=done, overall_total=total,
         timeline=svc.timeline_rows(c), next_action=svc.next_action(c),
         payment_sprints={p.id: svc.payment_sprints(p) for p in c.payments},
+        payment_origin={p.id: svc.payment_origin(c, p) for p in c.payments},
+        payment_trigger={p.id: svc.payment_trigger_met(c, p)
+                         for p in c.payments},
+        payment_auto_label=svc.payment_auto_label,
         portal_tokens=ContractPortalToken.query.filter_by(
             contract_id=c.id, company_id=_cid())
         .order_by(ContractPortalToken.created_at.desc()).all(),
@@ -183,6 +187,19 @@ def detail(contract_id):
 def _wants_ajax():
     return (request.headers.get("X-Requested-With") == "XMLHttpRequest"
             or "application/json" in (request.headers.get("Accept") or ""))
+
+
+def _guard(reason_required=False, what="هذا الإجراء"):
+    """MARSOUD-CONTRACTS-GUARD-01 — server-side manual-action guard:
+    external/financial actions need explicit confirmation (and a
+    documented reason when overriding the natural trigger)."""
+    if request.form.get("confirm_guard") != "1":
+        raise svc.ContractError(
+            f"{what} إجراء يدوي له أثر خارجي/مالي ويحتاج تأكيدًا صريحًا")
+    reason = (request.form.get("guard_reason") or "").strip()
+    if reason_required and not reason:
+        raise svc.ContractError(f"{what} يحتاج سببًا موثقًا")
+    return reason
 
 
 def _action(contract_id, fn, success, extra=None):
@@ -215,8 +232,10 @@ def _action(contract_id, fn, success, extra=None):
 @login_required
 @require_permission("contracts.manage")
 def activate(contract_id):
-    return _action(contract_id,
-                   lambda c: svc.activate_contract(c, current_user.id),
+    def fn(c):
+        _guard(what="تفعيل العقد")
+        svc.activate_contract(c, current_user.id)
+    return _action(contract_id, fn,
                    "تم تفعيل العقد وحساب الجدول الأساسي.")
 
 
@@ -225,6 +244,7 @@ def activate(contract_id):
 @require_permission("contracts.manage")
 def pause(contract_id):
     def fn(c):
+        _guard(what="إيقاف العقد")
         c.status = ContractStatus.PAUSED
         svc.log_event(c, "contract_paused", "أُوقف العقد مؤقتًا.")
     return _action(contract_id, fn, "تم إيقاف العقد مؤقتًا.")
@@ -235,12 +255,19 @@ def pause(contract_id):
 @require_permission("contracts.manage")
 def delete(contract_id):
     def fn(c):
+        _guard(reason_required=True, what="حذف العقد")
         c.deleted_at = datetime.utcnow()
         c.deleted_by_id = current_user.id
-        c.deletion_reason = request.form.get("reason") or None
+        c.deletion_reason = (request.form.get("guard_reason")
+                             or request.form.get("reason") or None)
         svc.log_event(c, "contract_deleted", "حُذف العقد حذفًا ناعمًا.")
     c = _contract_or_404(contract_id)
-    fn(c)
+    try:
+        fn(c)
+    except svc.ContractError as e:
+        db.session.rollback()
+        flash(str(e), "danger")
+        return redirect(url_for("contracts.detail", contract_id=c.id))
     db.session.commit()
     flash("تم حذف العقد.", "success")
     return redirect(url_for("contracts.index"))
@@ -269,9 +296,10 @@ def sprint_new(contract_id):
 @login_required
 @require_permission("contracts.manage")
 def sprint_start(contract_id, sprint_id):
-    return _action(contract_id,
-                   lambda c: svc.start_sprint(c, _sprint_or_404(c, sprint_id)),
-                   "بدأ السبرنت.")
+    def fn(c):
+        _guard(what="بدء السبرنت")
+        svc.start_sprint(c, _sprint_or_404(c, sprint_id))
+    return _action(contract_id, fn, "بدأ السبرنت.")
 
 
 @bp.route("/<hid:contract_id>/sprints/<hid:sprint_id>/deliver",
@@ -282,6 +310,7 @@ def sprint_deliver(contract_id, sprint_id):
     force = bool(request.form.get("force"))
     reason = (request.form.get("force_reason") or "").strip()
     def fn(c):
+        _guard(what="تسليم السبرنت للعميل")
         s = _sprint_or_404(c, sprint_id)
         if force and not reason:
             raise svc.ContractError(
@@ -299,6 +328,7 @@ def sprint_deliver(contract_id, sprint_id):
 @require_permission("contracts.manage")
 def sprint_reply(contract_id, sprint_id):
     def fn(c):
+        _guard(what="تسجيل رد العميل")
         s = _sprint_or_404(c, sprint_id)
         svc.record_client_reply(
             c, s, request.form.get("reply_type") or "issues",
@@ -404,23 +434,15 @@ def payment_new(contract_id):
 @require_permission("contracts.manage")
 def payment_status(contract_id, payment_id):
     def fn(c):
-        p = ContractPayment.query.filter_by(
-            id=payment_id, contract_id=c.id, company_id=_cid()).first()
-        if p is None:
-            abort(404)
-        target = request.form.get("status")
-        p.status = PaymentStatus(target)
-        if p.status == PaymentStatus.PAID:
-            p.paid_at = datetime.utcnow()
-        if p.status == PaymentStatus.DUE and not p.due_date:
-            p.due_date = date.today()
-        svc.log_event(c, "payment_status",
-                      f"دفعة «{p.title}» أصبحت {p.status.label_ar}.",
-                      sprint=p.sprint)
-        if p.status == PaymentStatus.DUE:
-            svc.notify_client(c, "payment_due", f"استحقت دفعة: {p.title}",
-                              [f"المبلغ: {svc.money_ar(p.amount, c.currency)}"],
-                              sprint=p.sprint)
+        p = _payment_or_404(c, payment_id)
+        try:
+            target = PaymentStatus(request.form.get("status"))
+        except ValueError:
+            raise svc.ContractError("حالة دفعة غير صالحة")
+        svc.manual_payment_status(
+            c, p, target,
+            confirm=request.form.get("confirm_guard") == "1",
+            reason=(request.form.get("guard_reason") or ""))
     return _action(contract_id, fn, "تم تحديث الدفعة.")
 
 
@@ -446,6 +468,7 @@ def change_request_new(contract_id):
 @require_permission("contracts.manage")
 def change_request_decide(contract_id, cr_id):
     def fn(c):
+        _guard(what="حسم طلب التغيير")
         cr = ContractChangeRequest.query.filter_by(
             id=cr_id, contract_id=c.id, company_id=_cid()).first()
         if cr is None:
@@ -460,7 +483,10 @@ def change_request_decide(contract_id, cr_id):
 @login_required
 @require_permission("contracts.manage")
 def weekly_digest(contract_id):
-    return _action(contract_id, lambda c: svc.weekly_progress_digest(c),
+    def fn(c):
+        _guard(what="إرسال ملخص التقدم للعميل")
+        svc.weekly_progress_digest(c)
+    return _action(contract_id, fn,
                    "تم إرسال ملخص التقدم للعميل (أو تسجيله).")
 
 
@@ -565,6 +591,7 @@ def sprint_task_delete(contract_id, task_id):
 @require_permission("contracts.manage")
 def resume(contract_id):
     def fn(c):
+        _guard(what="استئناف العقد")
         c.status = ContractStatus.ACTIVE
         svc.log_event(c, "contract_activated", "استُؤنف تنفيذ العقد.")
     return _action(contract_id, fn, "تم استئناف العقد.")
@@ -584,12 +611,22 @@ def _payment_or_404(contract, payment_id):
 @require_permission("contracts.manage")
 def payment_invoice_generate(contract_id, payment_id):
     def fn(c):
+        reason = _guard(what="توليد فاتورة الدفعة")
         p = _payment_or_404(c, payment_id)
         if p.status == PaymentStatus.SCHEDULED:
-            svc.mark_payment_due(c, p, date.today(),
-                                 reason="استحقاق يدوي", sprint=p.sprint)
+            met, warning = svc.payment_trigger_met(c, p)
+            if not met and not reason:
+                raise svc.ContractError(
+                    f"{warning} — توليد الفاتورة قبل تحقق المحفز "
+                    f"يحتاج سببًا موثقًا")
+            svc.mark_payment_due(
+                c, p, date.today(),
+                reason="استحقاق يدوي" + (f": {reason}" if reason else ""),
+                sprint=p.sprint, origin="manual",
+                override_reason=reason or None)
         else:
-            svc.generate_invoice_for_payment(c, p, current_user.id)
+            svc.generate_invoice_for_payment(c, p, current_user.id,
+                                             origin="manual")
     return _action(contract_id, fn, "تم توليد فاتورة الدفعة (مسودة).")
 
 
@@ -599,6 +636,7 @@ def payment_invoice_generate(contract_id, payment_id):
 @require_permission("contracts.manage")
 def payment_invoice_issue(contract_id, payment_id):
     def fn(c):
+        _guard(what="إصدار وإرسال الفاتورة")
         p = _payment_or_404(c, payment_id)
         try:
             svc.issue_payment_invoice(c, p, actor_id=current_user.id)
@@ -606,6 +644,20 @@ def payment_invoice_issue(contract_id, payment_id):
             raise svc.ContractError(f"تعذر إصدار الفاتورة: {e}")
     return _action(contract_id, fn,
                    "أُصدرت الفاتورة ورُحّلت وأُرسلت للعميل بالـ PDF.")
+
+
+@bp.route("/<hid:contract_id>/payments/<hid:payment_id>/revert",
+          methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def payment_revert(contract_id, payment_id):
+    def fn(c):
+        p = _payment_or_404(c, payment_id)
+        svc.revert_payment(
+            c, p, confirm=request.form.get("confirm_guard") == "1",
+            reason=(request.form.get("guard_reason") or ""))
+    return _action(contract_id, fn,
+                   "أُعيدت الدفعة إلى مجدولة وأُلغيت فاتورتها المسودة.")
 
 
 @bp.route("/<hid:contract_id>/settings", methods=["POST"])
@@ -616,6 +668,8 @@ def contract_settings(contract_id):
         terms = request.form.get("payment_terms_business_days", type=int)
         c.payment_terms_business_days = terms or None
         mode = request.form.get("invoice_mode") or "draft"
+        if mode == "auto_send" and c.invoice_mode != "auto_send":
+            _guard(what="تفعيل الإصدار والإرسال التلقائي للفواتير")
         c.invoice_mode = mode if mode in ("draft", "auto_send") else "draft"
         c.notify_client = bool(request.form.get("notify_client"))
         if request.form.get("currency"):
@@ -632,6 +686,13 @@ def contract_settings(contract_id):
 @require_permission("contracts.manage")
 def portal_link_new(contract_id):
     c = _contract_or_404(contract_id)
+    if request.form.get("email_client") and \
+            request.form.get("confirm_guard") != "1":
+        msg = "إرسال رابط البوابة للعميل بإيميل يحتاج تأكيدًا صريحًا"
+        if _wants_ajax():
+            return jsonify(ok=False, message=msg), 422
+        flash(msg, "danger")
+        return redirect(url_for("contracts.detail", contract_id=c.id))
     days = request.form.get("days", type=int) or 90
     row, raw = svc.create_portal_token(
         c, label=(request.form.get("label") or None), days=days,
@@ -663,6 +724,7 @@ def portal_link_new(contract_id):
 @require_permission("contracts.manage")
 def portal_link_revoke(contract_id, token_id):
     def fn(c):
+        _guard(what="إلغاء رابط بوابة العميل")
         row = ContractPortalToken.query.filter_by(
             id=token_id, contract_id=c.id, company_id=_cid()).first()
         if row is None:
