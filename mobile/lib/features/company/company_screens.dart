@@ -1,9 +1,11 @@
 // MARSOUD-MOBILE-FOUNDATION-CRM-01 — company surfaces foundation.
 //
 // CRM is visible and real in this batch: leads (existing) +
-// customers (new /api/v1/customers). WhatsApp / contracts /
-// invoices get honest guided screens (no fake data) that route
-// to the closest live work today, until their API batches land.
+// customers (new /api/v1/customers). Invoices + collection are
+// real since MARSOUD-MOBILE-INVOICES-01 (features/invoices/).
+// WhatsApp / contracts get honest guided screens (no fake data)
+// that route to the closest live work today, until their API
+// batches land.
 // «المزيد» lists every Marsoud module; each card opens a live
 // screen or its guided module screen — never a dead card.
 import 'package:flutter/material.dart';
@@ -303,8 +305,9 @@ class CustomerDetailScreen extends ConsumerWidget {
           ModuleCard(
             icon: Icons.receipt_long_outlined,
             title: 'فواتير العميل',
-            subtitle: 'حالة وحدة الفواتير على الموبايل',
-            onTap: () => context.go('/invoices'),
+            subtitle: 'فواتيره وحالة تحصيلها وترحيلها',
+            onTap: () =>
+                context.go('/invoices?customer_id=${c['id']}'),
           ),
         ]);
       },
@@ -344,17 +347,6 @@ const _modules = <String, _ModuleInfo>{
       ('المشاريع', 'مشاريع الشركة ومهامها', Icons.folder_outlined, '/projects'),
       ('مهامي', 'مهامك المفتوحة اليوم', Icons.check_circle_outline, '/tasks'),
       ('العملاء', 'عملاء العقود وأرصدتهم', Icons.people_outline, '/customers'),
-    ],
-  ),
-  'invoices': _ModuleInfo(
-    'الفواتير والتحصيل',
-    'فواتير مرسلة لا تُرحّل محاسبيًا إلا عند أول دفعة، ثم يبقى الباقي في ذمم العملاء.',
-    Icons.receipt_long_outlined,
-    'الفواتير تعمل على الويب الآن، وشاشات الموبايل في دفعة صاحب الشركة. أرصدة العملاء متاحة هنا:',
-    [
-      ('العملاء', 'أرصدة العملاء الحالية', Icons.people_outline, '/customers'),
-      ('حسابي', 'عهدك وطلباتك المالية', Icons.account_balance_wallet_outlined, '/home'),
-      ('الدعم الفني', 'اطلب مساعدة فريق مرصود', Icons.support_agent_outlined, '/support'),
     ],
   ),
   'reports': _ModuleInfo('التقارير', 'تقارير مالية وتشغيلية وتدفق نقدي وموازنات.', Icons.bar_chart_outlined,

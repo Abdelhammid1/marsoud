@@ -21,12 +21,13 @@ from flask import (
     Blueprint, jsonify, request, g, current_app, send_file, abort,
 )
 from flask_login import current_user
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
 from app import db
 from app.models import (
     Project, ProjectStatus, Task, TaskStatus, TaskPriority,
     TaskComment, TaskActivityLog, Document, User, Company, Customer,
+    Invoice, InvoiceStatus, PaymentMethod,
     task_assignees,
 )
 from app.services.tasks_extras import (
@@ -538,6 +539,404 @@ def customer_detail(customer_id):
     if not c:
         return _err("customer not found", 404)
     return jsonify({"customer": _customer_brief(c)})
+
+
+# ─── Invoices & collection (mobile) ──────────────────────────────
+# MARSOUD-MOBILE-INVOICES-01 (Abdelhamid 2026-12-17) — batch 1:
+# invoices + collection on mobile. Read list/detail and record a
+# payment, reusing the exact web payment path
+# (services.invoicing.record_payment) so the first-payment
+# recognition rule (MARSOUD-INVOICE-RECOGNITION-01, option A) and
+# every journal stay identical to web — no new accounting logic
+# here. Company isolation in every query; access via
+# can_access("invoices.index") (role permission + plan module/
+# sub-item + overrides, same decision as web), and recording a
+# payment additionally requires invoices.create, exactly like the
+# web pay route.
+_INVOICE_STATUS_AR = {
+    "DRAFT": "مسودة",
+    "SENT": "مرسلة — بانتظار الدفع",
+    "PARTIALLY_PAID": "مدفوعة جزئيًا",
+    "PAID": "مدفوعة بالكامل",
+    "OVERDUE": "متأخرة",
+    "CANCELLED": "ملغاة",
+    "REFUNDED": "مستردة",
+    "PARTIALLY_REFUNDED": "مستردة جزئيًا",
+    "VOIDED": "ملغاة",
+    "WRITTEN_OFF": "مشطوبة",
+}
+# Statuses record_payment refuses outright (mirrors its guard);
+# a never-sent DRAFT (no recognition basis captured) is refused
+# there too. Mobile never overrides these — see payment route.
+_INVOICE_TERMINAL = (
+    InvoiceStatus.VOIDED, InvoiceStatus.CANCELLED,
+    InvoiceStatus.REFUNDED, InvoiceStatus.WRITTEN_OFF,
+)
+_INVOICE_FILTERS = ("all", "pending_recognition", "partial",
+                    "overdue", "paid", "draft")
+
+
+def _invoices_access_or_error(write=False):
+    from app.services.access import can_access
+    allowed, reason = can_access("invoices.index", current_user,
+                                 g.active_company)
+    if not allowed:
+        return _err("invoices access denied", 403, reason=reason)
+    if write and not has_permission("invoices.create"):
+        return _err("invoices.create permission required", 403,
+                    reason="permission")
+    return None
+
+
+def _invoice_effective_remaining(inv):
+    """Collectible remainder, net of pre-recognition credit notes
+    (same math record_payment enforces, so the UI never promises
+    an amount the ledger path would refuse)."""
+    return round(
+        inv.balance
+        - (float(inv.pending_credit_amount or 0)
+           if not inv.recognized_at else 0.0), 2)
+
+
+def _invoice_can_record_payment(inv):
+    if inv.status in _INVOICE_TERMINAL:
+        return False
+    if inv.status == InvoiceStatus.DRAFT \
+            and not inv.recognition_basis:
+        return False
+    return _invoice_effective_remaining(inv) > 0.005
+
+
+def _invoice_brief(inv):
+    today = date.today()
+    is_overdue = (
+        inv.status == InvoiceStatus.OVERDUE
+        or (inv.status in (InvoiceStatus.SENT,
+                           InvoiceStatus.PARTIALLY_PAID)
+            and inv.due_date and inv.due_date < today))
+    pending = bool(inv.recognition_pending)
+    status_ar = _INVOICE_STATUS_AR.get(
+        inv.status.value if inv.status else "", "")
+    if pending and inv.status == InvoiceStatus.SENT:
+        # The headline state the owner asked to see first.
+        status_ar = "لم تُرحّل بعد — بانتظار أول دفعة"
+    return {
+        "id": inv.id,
+        "number": inv.number,
+        "customer_id": inv.customer_id,
+        "customer_name": inv.customer.name if inv.customer else None,
+        "status": inv.status.value if inv.status else None,
+        "status_label_ar": status_ar,
+        "recognition_basis": inv.recognition_basis,
+        "recognition_pending": pending,
+        "recognition_label_ar": inv.recognition_label_ar,
+        "recognized_at": _iso(inv.recognized_at),
+        "issue_date": inv.issue_date.isoformat()
+        if inv.issue_date else None,
+        "due_date": inv.due_date.isoformat() if inv.due_date else None,
+        "is_overdue": bool(is_overdue),
+        "days_overdue": (today - inv.due_date).days
+        if is_overdue and inv.due_date else 0,
+        "currency": inv.currency,
+        "subtotal": float(inv.subtotal or 0),
+        "tax_amount": float(inv.tax_amount or 0),
+        "total": float(inv.total or 0),
+        "paid_amount": float(inv.paid_amount or 0),
+        "remaining": _invoice_effective_remaining(inv),
+        "source": inv.source,
+        "can_record_payment": _invoice_can_record_payment(inv),
+        "created_at": _iso(inv.created_at),
+    }
+
+
+def _invoice_filter_query(query, key, today):
+    if key == "pending_recognition":
+        return query.filter(
+            Invoice.recognition_basis == "first_payment",
+            Invoice.recognized_at.is_(None),
+            Invoice.status.notin_([
+                InvoiceStatus.DRAFT, InvoiceStatus.VOIDED,
+                InvoiceStatus.CANCELLED, InvoiceStatus.REFUNDED]))
+    if key == "partial":
+        return query.filter(
+            Invoice.paid_amount > 0,
+            Invoice.status.in_([InvoiceStatus.PARTIALLY_PAID,
+                                InvoiceStatus.OVERDUE]))
+    if key == "overdue":
+        return query.filter(or_(
+            Invoice.status == InvoiceStatus.OVERDUE,
+            db.and_(
+                Invoice.status.in_([InvoiceStatus.SENT,
+                                    InvoiceStatus.PARTIALLY_PAID]),
+                Invoice.due_date < today)))
+    if key == "paid":
+        return query.filter(Invoice.status == InvoiceStatus.PAID)
+    if key == "draft":
+        return query.filter(Invoice.status == InvoiceStatus.DRAFT)
+    return query
+
+
+@bp.route("/invoices", methods=["GET"])
+def invoices_list():
+    denied = _invoices_access_or_error()
+    if denied:
+        return denied
+    key = (request.args.get("filter") or "all").strip()
+    if key not in _INVOICE_FILTERS:
+        return _err("unknown filter", 400,
+                    filters=list(_INVOICE_FILTERS))
+    try:
+        limit = min(max(int(request.args.get("limit", 50)), 1), 100)
+        offset = max(int(request.args.get("offset", 0)), 0)
+        customer_id = request.args.get("customer_id", type=int)
+    except (TypeError, ValueError):
+        return _err("limit/offset must be integers", 400)
+    # Same overdue sweep the web list runs, so mobile and web
+    # never disagree about what is متأخرة.
+    from app.services.invoicing import update_overdue_statuses
+    update_overdue_statuses(g.active_company.id)
+    today = date.today()
+    base = Invoice.query.filter(
+        Invoice.company_id == g.active_company.id)
+    if customer_id:
+        base = base.filter(Invoice.customer_id == customer_id)
+    q = (request.args.get("q") or "").strip()
+    if q:
+        like = f"%{q}%"
+        base = base.outerjoin(
+            Customer, Invoice.customer_id == Customer.id).filter(
+            or_(Invoice.number.ilike(like),
+                Customer.name.ilike(like)))
+    counts = {
+        k: _invoice_filter_query(base, k, today).count()
+        for k in _INVOICE_FILTERS
+    }
+    query = _invoice_filter_query(base, key, today)
+    total = query.count()
+    rows = (query.order_by(Invoice.due_date.asc(),
+                           Invoice.id.desc())
+            .offset(offset).limit(limit).all())
+    # Collection summary per currency (prototype card): still to
+    # collect / collected / overdue. Drafts and dead invoices
+    # (cancelled/voided/refunded/written-off) never inflate it.
+    summary = {}
+    agg = (db.session.query(
+        Invoice.currency, Invoice.status,
+        func.coalesce(func.sum(Invoice.total), 0),
+        func.coalesce(func.sum(Invoice.paid_amount), 0),
+        func.count(Invoice.id))
+        .filter(Invoice.company_id == g.active_company.id)
+        .group_by(Invoice.currency, Invoice.status).all())
+    for currency, status, tot, paid, _n in agg:
+        bucket = summary.setdefault(currency or "", {
+            "currency": currency, "outstanding": 0.0,
+            "collected": 0.0, "overdue": 0.0})
+        balance = float(tot or 0) - float(paid or 0)
+        if status in (InvoiceStatus.SENT,
+                      InvoiceStatus.PARTIALLY_PAID,
+                      InvoiceStatus.OVERDUE):
+            bucket["outstanding"] = round(
+                bucket["outstanding"] + balance, 2)
+            bucket["collected"] = round(
+                bucket["collected"] + float(paid or 0), 2)
+        elif status == InvoiceStatus.PAID:
+            bucket["collected"] = round(
+                bucket["collected"] + float(paid or 0), 2)
+        if status == InvoiceStatus.OVERDUE:
+            bucket["overdue"] = round(
+                bucket["overdue"] + balance, 2)
+    return jsonify({
+        "count": len(rows), "total": total,
+        "limit": limit, "offset": offset,
+        "filter": key, "filter_counts": counts,
+        "base_currency": g.active_company.base_currency,
+        "summary_by_currency": list(summary.values()),
+        "invoices": [_invoice_brief(i) for i in rows],
+    })
+
+
+@bp.route("/invoices/<int:invoice_id>", methods=["GET"])
+def invoice_detail(invoice_id):
+    denied = _invoices_access_or_error()
+    if denied:
+        return denied
+    inv = Invoice.query.filter_by(
+        id=invoice_id, company_id=g.active_company.id).first()
+    if not inv:
+        return _err("invoice not found", 404)
+    data = _invoice_brief(inv)
+    data.update({
+        "notes": inv.notes,
+        "tax_rate": float(inv.tax_rate or 0),
+        "invoice_discount_amount":
+            float(inv.invoice_discount_amount or 0),
+        "items": [{
+            "id": it.id,
+            "description": it.description,
+            "quantity": float(it.quantity or 0),
+            "unit_price": float(it.unit_price or 0),
+            "line_total": float(it.line_total or 0),
+        } for it in inv.items],
+        "payments": [{
+            "id": p.id,
+            "amount": float(p.amount or 0),
+            "payment_date": p.payment_date.isoformat()
+            if p.payment_date else None,
+            "method": (p.payment_method.name_ar
+                       or p.payment_method.name)
+            if p.payment_method else p.method,
+            "fx_rate": float(p.fx_rate) if p.fx_rate else None,
+            "created_at": _iso(p.created_at),
+        } for p in sorted(inv.payments,
+                          key=lambda p: (p.payment_date, p.id))],
+        "payment_methods": [{
+            "id": pm.id,
+            "name": pm.name_ar or pm.name,
+            "is_default": bool(pm.is_default),
+        } for pm in PaymentMethod.query.filter_by(
+            company_id=g.active_company.id, is_active=True)
+            .order_by(PaymentMethod.is_default.desc(),
+                      PaymentMethod.id.asc()).all()],
+        "is_foreign_currency": (inv.currency or "").upper() != (
+            g.active_company.base_currency or "").upper(),
+    })
+    return jsonify({"invoice": data})
+
+
+@bp.route("/invoices/<int:invoice_id>/payments", methods=["POST"])
+def invoice_record_payment(invoice_id):
+    """Record a collection from mobile, behind an explicit
+    confirmation guard. The ledger work is record_payment's,
+    unchanged: first money on a first_payment invoice recognises
+    revenue/VAT/COGS in one compound entry, later payments settle
+    AR. Overrides the ledger path forbids (paying a cancelled/
+    voided/refunded/written-off/never-sent-draft invoice, or more
+    than the collectible remainder) are refused safely — mobile
+    has no bypass. An override attempt must carry a documented
+    override_reason to even be recorded in the activity log, and
+    is still refused; without one it is refused as undocumented.
+    """
+    denied = _invoices_access_or_error(write=True)
+    if denied:
+        return denied
+    inv = Invoice.query.filter_by(
+        id=invoice_id, company_id=g.active_company.id).first()
+    if not inv:
+        return _err("invoice not found", 404)
+    body = request.get_json(silent=True) or {}
+    try:
+        amount = round(float(body.get("amount")), 2)
+    except (TypeError, ValueError):
+        return _err("amount is required and must be a number", 400)
+    if amount <= 0:
+        return _err("المبلغ يجب أن يكون أكبر من صفر", 400)
+    method = (body.get("method") or "cash").strip()
+    if method not in ("cash", "bank"):
+        return _err("method must be cash or bank", 400)
+    payment_method_id = body.get("payment_method_id")
+    if payment_method_id is not None:
+        try:
+            payment_method_id = int(payment_method_id)
+        except (TypeError, ValueError):
+            return _err("payment_method_id must be an integer", 400)
+    payment_date = None
+    if body.get("payment_date"):
+        try:
+            payment_date = datetime.strptime(
+                str(body["payment_date"]), "%Y-%m-%d").date()
+        except ValueError:
+            return _err("payment_date must be YYYY-MM-DD", 400)
+    exchange_rate = body.get("exchange_rate")
+    if exchange_rate is not None:
+        try:
+            exchange_rate = float(exchange_rate)
+        except (TypeError, ValueError):
+            return _err("exchange_rate must be a number", 400)
+
+    remaining = _invoice_effective_remaining(inv)
+    is_override = (
+        not _invoice_can_record_payment(inv)
+        or amount > remaining + 0.01)
+    if is_override:
+        reason = (body.get("override_reason") or "").strip()
+        if not reason:
+            return _err(
+                "هذا تجاوز لا يسمح به النظام (فاتورة ملغاة/مسودة "
+                "لم تُرسل/مدفوعة، أو مبلغ أكبر من المتبقي) ولا "
+                "يُقبل دون سبب موثق", 422,
+                code="override_reason_required",
+                remaining=remaining,
+                invoice_status=inv.status.value if inv.status else None)
+        # Documented, but still refused: there is no safe ledger
+        # path for it, and mobile must not invent one.
+        try:
+            from app.services.activity import log_action
+            log_action(
+                action_type="UPDATE", entity_type="invoice",
+                entity_id=inv.id,
+                entity_label=(
+                    f"محاولة تجاوز دفع موبايل مرفوضة على فاتورة "
+                    f"{inv.number} بمبلغ {amount:.2f}"),
+                company_id=inv.company_id,
+                extra_data={"invoice_id": inv.id, "amount": amount,
+                            "override_reason": reason,
+                            "source": "mobile"})
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+        return _err(
+            "النظام لا يسمح بهذا التجاوز حتى مع السبب الموثق؛ "
+            "سُجّل السبب ولم تُسجّل أي دفعة", 422,
+            code="override_not_allowed",
+            remaining=remaining,
+            invoice_status=inv.status.value if inv.status else None)
+
+    will_recognize = bool(inv.recognition_pending)
+    if body.get("confirm") is not True:
+        return _err(
+            "يلزم تأكيد صريح قبل تسجيل الدفعة", 400,
+            code="confirmation_required",
+            summary={
+                "invoice_number": inv.number,
+                "amount": amount,
+                "currency": inv.currency,
+                "remaining_before": remaining,
+                "remaining_after": round(remaining - amount, 2),
+                "will_recognize_on_first_payment": will_recognize,
+                "recognition_label_ar": inv.recognition_label_ar,
+            })
+
+    from app.services.invoicing import record_payment
+    from app.services.ledger import LedgerError
+    try:
+        payment = record_payment(
+            inv, amount,
+            payment_date=payment_date,
+            method=method,
+            payment_method_id=payment_method_id,
+            created_by=current_user.id,
+            # No surprise customer email from mobile: notify only
+            # when the user explicitly opts in on the confirm step.
+            notify=body.get("notify_customer") is True,
+            exchange_rate=exchange_rate,
+        )
+    except LedgerError as e:
+        db.session.rollback()
+        return _err(str(e), 422, code="payment_refused")
+    db.session.refresh(inv)
+    resp = jsonify({
+        "payment": {
+            "id": payment.id,
+            "amount": float(payment.amount or 0),
+            "payment_date": payment.payment_date.isoformat()
+            if payment.payment_date else None,
+            "method": payment.method,
+        },
+        "recognized_now": bool(will_recognize and inv.recognized_at),
+        "invoice": _invoice_brief(inv),
+    })
+    resp.status_code = 201
+    return resp
 
 
 @bp.route("/projects", methods=["GET"])

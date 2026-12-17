@@ -1,0 +1,795 @@
+// MARSOUD-MOBILE-INVOICES-01 — invoices & collection (batch 1).
+//
+// Approved prototype identity: emerald/navy, Cairo, summary card,
+// status chips, one clear primary action, guided empty states,
+// Material icons only (no emoji). Every card opens a real screen.
+// The recognition state is stated plainly: a sent invoice under
+// the first-payment rule shows «لم تُرحّل بعد — بانتظار أول دفعة»
+// until first money recognises it in the ledger.
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../app/theme.dart';
+import '../../data/api_client.dart';
+import '../../data/invoices_repository.dart';
+import '../../widgets/gradient_button.dart';
+import '../../widgets/module_card.dart';
+import '../../widgets/section_card.dart';
+
+String _money(Object? v, String? currency) {
+  final n = (v as num?)?.toDouble() ?? 0;
+  const labels = {
+    'SAR': 'ر.س',
+    'EGP': 'ج.م',
+    'AED': 'د.إ',
+    'USD': 'دولار',
+    'EUR': 'يورو',
+  };
+  final c = labels[currency] ?? (currency ?? '');
+  return '${n.toStringAsFixed(2)} $c'.trim();
+}
+
+({Color bg, Color fg}) _statusColors(Map<String, dynamic> inv) {
+  if (inv['recognition_pending'] == true &&
+      inv['status'] == 'SENT') {
+    return (bg: BrandColors.blue100, fg: BrandColors.blue700);
+  }
+  switch (inv['status']) {
+    case 'PAID':
+      return (bg: BrandColors.emerald100, fg: BrandColors.emerald700);
+    case 'OVERDUE':
+      return (bg: BrandColors.red50, fg: BrandColors.red700);
+    case 'PARTIALLY_PAID':
+      return (bg: BrandColors.amber50, fg: BrandColors.amber700);
+    default:
+      return (bg: BrandColors.slate100, fg: BrandColors.slate500);
+  }
+}
+
+Widget _statusChip(Map<String, dynamic> inv) {
+  final colors = _statusColors(inv);
+  var label = (inv['status_label_ar'] ?? '').toString();
+  final days = (inv['days_overdue'] as num?)?.toInt() ?? 0;
+  if (inv['status'] == 'OVERDUE' && days > 0) {
+    label = 'متأخرة $days يوم';
+  }
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+    decoration: BoxDecoration(
+      color: colors.bg,
+      borderRadius: BorderRadius.circular(999),
+    ),
+    child: Text(label,
+        style: TextStyle(
+          color: colors.fg,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
+        )),
+  );
+}
+
+Widget _title(String text, String sub) => Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(text,
+              style: const TextStyle(
+                color: BrandColors.navy900,
+                fontSize: 21,
+                fontWeight: FontWeight.w800,
+              )),
+          const SizedBox(height: 4),
+          Text(sub,
+              style: const TextStyle(
+                color: BrandColors.slate500,
+                fontSize: 12.5,
+                height: 1.6,
+              )),
+        ],
+      ),
+    );
+
+// ─── List ────────────────────────────────────────────────────────
+const _filters = <(String, String)>[
+  ('all', 'الكل'),
+  ('pending_recognition', 'لم تُرحّل بعد'),
+  ('partial', 'مدفوعة جزئيًا'),
+  ('overdue', 'متأخرة'),
+  ('paid', 'مدفوعة'),
+  ('draft', 'مسودة'),
+];
+
+class InvoicesScreen extends ConsumerStatefulWidget {
+  final int? customerId;
+  const InvoicesScreen({super.key, this.customerId});
+  @override
+  ConsumerState<InvoicesScreen> createState() => _InvoicesState();
+}
+
+class _InvoicesState extends ConsumerState<InvoicesScreen> {
+  String _filter = 'all';
+  String _q = '';
+  bool _loading = true;
+  Object? _error;
+  Map<String, dynamic> _data = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final data = await ref.read(invoicesRepoProvider).invoices(
+            filter: _filter,
+            q: _q,
+            customerId: widget.customerId,
+          );
+      if (!mounted) return;
+      setState(() {
+        _data = data;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
+  Widget _summaryCard() {
+    final rows = ((_data['summary_by_currency'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>();
+    if (rows.isEmpty) return const SizedBox.shrink();
+    final base = (_data['base_currency'] ?? '').toString();
+    final s = rows.firstWhere(
+      (r) => r['currency'] == base,
+      orElse: () => rows.first,
+    );
+    final currency = (s['currency'] ?? '').toString();
+    Widget cell(String label, Object? value) => Expanded(
+          child: Column(
+            children: [
+              Text(_money(value, currency),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  )),
+              const SizedBox(height: 2),
+              Text(label,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 11.5,
+                  )),
+            ],
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: [BrandColors.navy900, BrandColors.navy700],
+        ),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: [
+          cell('مستحق التحصيل', s['outstanding']),
+          cell('تم تحصيله', s['collected']),
+          cell('متأخر', s['overdue']),
+        ],
+      ),
+    );
+  }
+
+  Widget _invoiceCard(Map<String, dynamic> inv) {
+    final currency = (inv['currency'] ?? '').toString();
+    final paid = (inv['paid_amount'] as num?)?.toDouble() ?? 0;
+    final remaining = (inv['remaining'] as num?)?.toDouble() ?? 0;
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: () => context.push('/invoices/${inv['id']}'),
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            border: Border.all(color: BrandColors.slate200),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                            (inv['customer_name'] ?? 'زبون نقدي')
+                                .toString(),
+                            style: const TextStyle(
+                              color: BrandColors.navy900,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                            )),
+                        const SizedBox(height: 2),
+                        Text(
+                            '${inv['number']} · الاستحقاق: '
+                            '${inv['due_date'] ?? '—'}',
+                            style: const TextStyle(
+                              color: BrandColors.slate400,
+                              fontSize: 11.5,
+                            )),
+                      ],
+                    ),
+                  ),
+                  _statusChip(inv),
+                ],
+              ),
+              const SizedBox(height: 10),
+              const Divider(height: 1),
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    paid > 0 && remaining > 0
+                        ? 'تم دفع ${_money(paid, currency)} من '
+                            '${_money(inv['total'], currency)}'
+                        : 'الإجمالي ${_money(inv['total'], currency)}',
+                    style: const TextStyle(
+                      color: BrandColors.slate500,
+                      fontSize: 12,
+                    ),
+                  ),
+                  Text(
+                    remaining > 0
+                        ? '${_money(remaining, currency)} متبقي'
+                        : _money(inv['total'], currency),
+                    style: const TextStyle(
+                      color: BrandColors.navy900,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final counts =
+        ((_data['filter_counts'] as Map?) ?? const {}).cast<String, dynamic>();
+    final rows = ((_data['invoices'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>();
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
+        children: [
+          _title('الفواتير',
+              'متابعة الإصدار والتحصيل والترحيل. الفاتورة المرسلة لا تُرحّل محاسبيًا إلا عند أول دفعة.'),
+          if (_error == null && !_loading) ...[
+            _summaryCard(),
+            const SizedBox(height: 14),
+          ],
+          TextField(
+            decoration: const InputDecoration(
+              hintText: 'ابحث برقم الفاتورة أو اسم العميل',
+              prefixIcon: Icon(Icons.search),
+            ),
+            onSubmitted: (v) {
+              _q = v.trim();
+              _load();
+            },
+            textInputAction: TextInputAction.search,
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 36,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final f in _filters) ...[
+                  ChoiceChip(
+                    label: Text(counts[f.$1] == null
+                        ? f.$2
+                        : '${f.$2} (${counts[f.$1]})'),
+                    selected: _filter == f.$1,
+                    selectedColor: BrandColors.emerald600,
+                    labelStyle: TextStyle(
+                      color: _filter == f.$1
+                          ? Colors.white
+                          : BrandColors.slate500,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12.5,
+                    ),
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: BrandColors.slate200),
+                    showCheckmark: false,
+                    onSelected: (_) {
+                      _filter = f.$1;
+                      _load();
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 36),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_error != null)
+            SectionCard(
+              icon: Icons.lock_outline,
+              title: 'الفواتير غير متاحة لحسابك الآن',
+              subtitle: _error is ApiException &&
+                      (_error as ApiException).status == 403
+                  ? 'صلاحيتك أو باقة شركتك لا تشمل الفواتير. اطلب تفعيلها من مدير الشركة.'
+                  : 'تعذّر تحميل الفواتير. اسحب للأسفل للمحاولة مرة أخرى.',
+              child: ModuleCard(
+                icon: Icons.people_outline,
+                title: 'العملاء',
+                subtitle: 'أرصدة عملائك الحالية',
+                onTap: () => context.go('/customers'),
+              ),
+            )
+          else if (rows.isEmpty)
+            SectionCard(
+              icon: Icons.receipt_long_outlined,
+              title: 'لا توجد فواتير هنا بعد',
+              subtitle: _filter == 'all'
+                  ? 'عند إصدار فاتورة من الويب ستظهر هنا فورًا، وتتابع تحصيلها من التطبيق.'
+                  : 'لا توجد فواتير بهذه الحالة الآن. جرّب فلترًا آخر.',
+              child: ModuleCard(
+                icon: Icons.people_outline,
+                title: 'العملاء',
+                subtitle: 'عملاء شركتك وأرصدتهم',
+                onTap: () => context.go('/customers'),
+              ),
+            )
+          else
+            for (final inv in rows) ...[
+              _invoiceCard(inv),
+              const SizedBox(height: 10),
+            ],
+          const DeveloperFooter(),
+        ],
+      ),
+    );
+  }
+}
+
+// ─── Detail + record payment ─────────────────────────────────────
+class InvoiceDetailScreen extends ConsumerStatefulWidget {
+  final int invoiceId;
+  const InvoiceDetailScreen({super.key, required this.invoiceId});
+  @override
+  ConsumerState<InvoiceDetailScreen> createState() =>
+      _InvoiceDetailState();
+}
+
+class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
+  bool _loading = true;
+  Object? _error;
+  Map<String, dynamic> _inv = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final data =
+          await ref.read(invoicesRepoProvider).invoice(widget.invoiceId);
+      if (!mounted) return;
+      setState(() {
+        _inv = (data['invoice'] as Map).cast<String, dynamic>();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
+  Widget _row(String label, String value, {bool bold = false}) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label,
+                style: const TextStyle(
+                  color: BrandColors.slate500,
+                  fontSize: 12.5,
+                )),
+            Text(value,
+                style: TextStyle(
+                  color: BrandColors.navy900,
+                  fontSize: bold ? 15 : 13,
+                  fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+                )),
+          ],
+        ),
+      );
+
+  Future<void> _recordPayment() async {
+    final currency = (_inv['currency'] ?? '').toString();
+    final remaining = (_inv['remaining'] as num?)?.toDouble() ?? 0;
+    final methods = ((_inv['payment_methods'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>();
+    final amountCtrl =
+        TextEditingController(text: remaining.toStringAsFixed(2));
+    final fxCtrl = TextEditingController();
+    var method = 'cash';
+    int? paymentMethodId;
+    var notify = false;
+    final foreign = _inv['is_foreign_currency'] == true;
+    final pending = _inv['recognition_pending'] == true;
+
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(
+              18, 18, 18, MediaQuery.of(sheetContext).viewInsets.bottom + 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('تسجيل دفعة — فاتورة ${_inv['number']}',
+                  style: const TextStyle(
+                    color: BrandColors.navy900,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  )),
+              const SizedBox(height: 6),
+              Text(
+                pending
+                    ? 'هذه أول دفعة: عند تسجيلها تُرحّل الفاتورة كاملة محاسبيًا (إيراد وضريبة وتكلفة)، ويبقى المتبقي في ذمم العميل.'
+                    : 'المتبقي على العميل ${_money(remaining, currency)}.',
+                style: const TextStyle(
+                  color: BrandColors.slate500,
+                  fontSize: 12.5,
+                  height: 1.6,
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: amountCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'المبلغ المستلم ($currency)',
+                  prefixIcon: const Icon(Icons.payments_outlined),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (methods.isNotEmpty)
+                DropdownButtonFormField<int>(
+                  decoration: const InputDecoration(
+                    labelText: 'طريقة الدفع',
+                    prefixIcon: Icon(Icons.account_balance_wallet_outlined),
+                  ),
+                  items: [
+                    for (final m in methods)
+                      DropdownMenuItem<int>(
+                        value: (m['id'] as num).toInt(),
+                        child: Text((m['name'] ?? '').toString()),
+                      ),
+                  ],
+                  onChanged: (v) => setSheet(() => paymentMethodId = v),
+                )
+              else
+                Row(
+                  children: [
+                    ChoiceChip(
+                      label: const Text('نقدي'),
+                      selected: method == 'cash',
+                      selectedColor: BrandColors.emerald600,
+                      labelStyle: TextStyle(
+                          color: method == 'cash'
+                              ? Colors.white
+                              : BrandColors.slate500,
+                          fontWeight: FontWeight.w700),
+                      showCheckmark: false,
+                      onSelected: (_) => setSheet(() => method = 'cash'),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('تحويل بنكي'),
+                      selected: method == 'bank',
+                      selectedColor: BrandColors.emerald600,
+                      labelStyle: TextStyle(
+                          color: method == 'bank'
+                              ? Colors.white
+                              : BrandColors.slate500,
+                          fontWeight: FontWeight.w700),
+                      showCheckmark: false,
+                      onSelected: (_) => setSheet(() => method = 'bank'),
+                    ),
+                  ],
+                ),
+              if (foreign) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: fxCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'سعر الصرف عند التحصيل',
+                    prefixIcon: Icon(Icons.currency_exchange_outlined),
+                  ),
+                ),
+              ],
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('إرسال إشعار للعميل بالبريد',
+                    style: TextStyle(fontSize: 13)),
+                value: notify,
+                activeThumbColor: BrandColors.emerald600,
+                onChanged: (v) => setSheet(() => notify = v),
+              ),
+              const SizedBox(height: 8),
+              GradientButton(
+                label: 'مراجعة وتأكيد الدفعة',
+                icon: Icons.check_circle_outline,
+                onPressed: () => Navigator.of(sheetContext).pop(true),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
+    if (amount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('المبلغ يجب أن يكون أكبر من صفر.')),
+      );
+      return;
+    }
+    if (amount > remaining + 0.01) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(
+                'المبلغ أكبر من المتبقي (${_money(remaining, currency)}) ولا يسمح النظام بتجاوزه.')),
+      );
+      return;
+    }
+    final fx = foreign ? double.tryParse(fxCtrl.text.trim()) : null;
+    if (foreign && (fx == null || fx <= 0)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('سعر الصرف مطلوب لتحصيل فاتورة بعملة أجنبية.')),
+      );
+      return;
+    }
+
+    // Explicit confirmation guard — nothing is sent before this.
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('تأكيد تسجيل الدفعة'),
+        content: Text(
+          'تسجيل ${_money(amount, currency)} على فاتورة '
+          '${_inv['number']} لعميل ${_inv['customer_name'] ?? ''}؟\n'
+          'المتبقي بعدها: ${_money(remaining - amount, currency)}.'
+          '${pending ? '\nهذه أول دفعة، وستُرحّل الفاتورة كاملة محاسبيًا عند التسجيل.' : ''}',
+          style: const TextStyle(height: 1.7),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('رجوع'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('تأكيد التسجيل'),
+          ),
+        ],
+      ),
+    );
+    if (go != true || !mounted) return;
+
+    try {
+      final result = await ref.read(invoicesRepoProvider).recordPayment(
+            widget.invoiceId,
+            amount: amount,
+            method: method,
+            paymentMethodId: paymentMethodId,
+            exchangeRate: fx,
+            notifyCustomer: notify,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result['recognized_now'] == true
+              ? 'تم تسجيل الدفعة ورُحّلت الفاتورة عند أول دفعة.'
+              : 'تم تسجيل الدفعة بنجاح.'),
+        ),
+      );
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e is ApiException
+              ? e.message
+              : 'تعذّر تسجيل الدفعة. حاول مرة أخرى.'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
+        children: [
+          _title('الفاتورة', 'تعذّر تحميل بيانات الفاتورة.'),
+          ModuleCard(
+            icon: Icons.receipt_long_outlined,
+            title: 'رجوع إلى الفواتير',
+            subtitle: 'كل فواتير الشركة',
+            onTap: () => context.go('/invoices'),
+          ),
+        ],
+      );
+    }
+    final inv = _inv;
+    final currency = (inv['currency'] ?? '').toString();
+    final items = ((inv['items'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>();
+    final payments = ((inv['payments'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>();
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _title(
+                  (inv['customer_name'] ?? 'زبون نقدي').toString(),
+                  'فاتورة ${inv['number']} · إصدار ${inv['issue_date'] ?? '—'} · استحقاق ${inv['due_date'] ?? '—'}',
+                ),
+              ),
+              _statusChip(inv),
+            ],
+          ),
+          SectionCard(
+            icon: Icons.account_balance_outlined,
+            title: 'حالة الترحيل المحاسبي',
+            subtitle: (inv['recognition_label_ar'] ?? '').toString(),
+            child: Column(
+              children: [
+                _row('الإجمالي', _money(inv['total'], currency)),
+                _row('المدفوع', _money(inv['paid_amount'], currency)),
+                _row('المتبقي', _money(inv['remaining'], currency),
+                    bold: true),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          SectionCard(
+            icon: Icons.list_alt_outlined,
+            title: 'بنود الفاتورة',
+            child: Column(
+              children: [
+                if (items.isEmpty)
+                  const Text('لا توجد بنود مسجلة على هذه الفاتورة.',
+                      style: TextStyle(color: BrandColors.slate500)),
+                for (final it in items)
+                  _row(
+                    '${it['description']} × ${it['quantity']}',
+                    _money(it['line_total'], currency),
+                  ),
+                const Divider(),
+                _row('المجموع قبل الضريبة',
+                    _money(inv['subtotal'], currency)),
+                _row('الضريبة', _money(inv['tax_amount'], currency)),
+                _row('الإجمالي', _money(inv['total'], currency),
+                    bold: true),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          SectionCard(
+            icon: Icons.payments_outlined,
+            title: 'الدفعات المسجلة',
+            subtitle: payments.isEmpty
+                ? 'لم تُسجّل أي دفعة بعد.'
+                : null,
+            child: Column(
+              children: [
+                for (final p in payments)
+                  _row(
+                    '${p['payment_date'] ?? '—'} · ${p['method'] ?? ''}',
+                    _money(p['amount'], currency),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (inv['can_record_payment'] == true)
+            GradientButton(
+              label: inv['recognition_pending'] == true
+                  ? 'تسجيل أول دفعة وترحيل الفاتورة'
+                  : 'تسجيل دفعة',
+              icon: Icons.payments_outlined,
+              onPressed: _recordPayment,
+            )
+          else
+            const SectionCard(
+              icon: Icons.info_outline,
+              title: 'لا يمكن تسجيل دفعة على هذه الفاتورة',
+              subtitle:
+                  'الفاتورة مدفوعة بالكامل أو ملغاة أو مسودة لم تُرسل بعد.',
+              child: SizedBox.shrink(),
+            ),
+          const SizedBox(height: 14),
+          if (inv['customer_id'] != null) ...[
+            ModuleCard(
+              icon: Icons.person_outline,
+              title: 'ملف العميل',
+              subtitle: (inv['customer_name'] ?? '').toString(),
+              onTap: () => context.push('/customers/${inv['customer_id']}'),
+            ),
+            const SizedBox(height: 10),
+          ],
+          ModuleCard(
+            icon: Icons.receipt_long_outlined,
+            title: 'كل الفواتير',
+            subtitle: 'قائمة فواتير الشركة وفلاترها',
+            onTap: () => context.go('/invoices'),
+          ),
+          const DeveloperFooter(),
+        ],
+      ),
+    );
+  }
+}

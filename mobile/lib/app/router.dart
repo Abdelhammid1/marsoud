@@ -17,6 +17,7 @@ import '../features/company/company_screens.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/files/files_screen.dart';
 import '../features/home/home_shell.dart';
+import '../features/invoices/invoices_screen.dart';
 import '../features/items/items_screen.dart';
 // MARSOUD-MOBILE-TKT-01 (2026-08-18) — three new modules.
 import '../features/leads/lead_detail_screen.dart';
@@ -105,9 +106,20 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/contracts',
               builder: (_, __) =>
                   const ModuleScreen(moduleKey: 'contracts')),
-          GoRoute(path: '/invoices',
-              builder: (_, __) =>
-                  const ModuleScreen(moduleKey: 'invoices')),
+          // MARSOUD-MOBILE-INVOICES-01 — real invoices + collection.
+          GoRoute(
+            path: '/invoices',
+            builder: (context, state) => InvoicesScreen(
+              customerId: int.tryParse(
+                  state.uri.queryParameters['customer_id'] ?? ''),
+            ),
+          ),
+          GoRoute(
+            path: '/invoices/:id',
+            builder: (context, state) => InvoiceDetailScreen(
+              invoiceId: int.parse(state.pathParameters['id']!),
+            ),
+          ),
           GoRoute(path: '/more', builder: (_, __) => const MoreScreen()),
           GoRoute(
             path: '/module/:key',
