@@ -307,6 +307,17 @@ def tick():
         summary["contract_morning_digest"] = _run(
             "contract_morning_digest", _contract_digest)
 
+        # MARSOUD-LEADS-AUTOMATION-01 — lead follow-up reminders:
+        # first-response / missed follow-up / stale / meeting +
+        # manager escalation, per-company thresholds + dedup +
+        # timezone/weekend/work-hours respect. Internal only.
+        def _lead_reminders():
+            from app.services.leads_automation import (
+                process_lead_reminders)
+            return process_lead_reminders()
+        summary["lead_reminders"] = _run(
+            "lead_reminders", _lead_reminders)
+
         # Attach the full summary to the __tick__ tracker row so a
         # human reading /admin/ops-health can see the whole payload
         # at a glance.

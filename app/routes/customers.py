@@ -95,6 +95,14 @@ def new():
     reps = _company_reps()
     if request.method == "POST":
         rep_raw = request.form.get("sales_rep_id")
+        from app.services.leads_automation import (
+            validate_whatsapp_username)
+        _wa_user, _wa_err = validate_whatsapp_username(
+            request.form.get("whatsapp_username"))
+        if _wa_err:
+            flash(_wa_err, "error")
+            return render_template("customers/form.html",
+                                   customer=None, reps=reps)
         # MARSOUD-TKT-ADMIN-OWNER-COL — persist contact_person (optional).
         c = Customer(
             company_id=g.active_company.id,
@@ -102,6 +110,7 @@ def new():
             contact_person=(request.form.get("contact_person") or "").strip() or None,
             email=request.form.get("email", "").strip(),
             phone=request.form.get("phone", "").strip(),
+            whatsapp_username=_wa_user,
             address=request.form.get("address", "").strip(),
             tax_number=request.form.get("tax_number", "").strip(),
             sales_rep_id=int(rep_raw) if rep_raw and rep_raw.isdigit() else None,
@@ -232,6 +241,15 @@ def edit(customer_id):
     reps = _company_reps()
     if request.method == "POST":
         rep_raw = request.form.get("sales_rep_id")
+        from app.services.leads_automation import (
+            validate_whatsapp_username)
+        _wa_user, _wa_err = validate_whatsapp_username(
+            request.form.get("whatsapp_username"))
+        if _wa_err:
+            flash(_wa_err, "error")
+            return render_template("customers/form.html",
+                                   customer=c, reps=reps)
+        c.whatsapp_username = _wa_user
         c.name = request.form.get("name", c.name).strip()
         # MARSOUD-TKT-ADMIN-OWNER-COL — same field on edit.
         c.contact_person = (request.form.get("contact_person") or "").strip() or None

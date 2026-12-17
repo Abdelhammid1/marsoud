@@ -48,6 +48,8 @@ _PUSH_ENABLED_KINDS = frozenset({
     "MENTION",
     "BROADCAST",
     "NEW_LEAD",
+    "LEAD_REMINDER",
+    "LEAD_ESCALATION",
 })
 
 

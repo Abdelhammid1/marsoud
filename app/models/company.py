@@ -91,6 +91,26 @@ class Company(db.Model):
     # never locked, zero behaviour change. Close/reopen audit trail
     # in accounting_period_lock_logs.
     accounting_locked_through = db.Column(db.Date, nullable=True)
+    # MARSOUD-LEADS-AUTOMATION-01 (Abdelhamid 2026-12-17) — lead
+    # follow-up automation thresholds per company. Internal bell/Push
+    # reminders only; never auto-reassign, never contact the lead.
+    lead_auto_enabled = db.Column(db.Boolean, default=True, nullable=False)
+    # Superadmin kill switch (company cannot override it).
+    lead_auto_superadmin_disabled = db.Column(
+        db.Boolean, default=False, nullable=False)
+    lead_first_response_hours = db.Column(
+        db.Integer, default=4, nullable=False)
+    lead_followup_grace_hours = db.Column(
+        db.Integer, default=24, nullable=False)
+    lead_stale_days = db.Column(db.Integer, default=7, nullable=False)
+    lead_meeting_reminder_hours = db.Column(
+        db.Integer, default=24, nullable=False)
+    lead_escalation_hours = db.Column(
+        db.Integer, default=24, nullable=False)
+    lead_work_start = db.Column(db.String(5), default="09:00",
+                                nullable=False)
+    lead_work_end = db.Column(db.String(5), default="18:00",
+                              nullable=False)
     weekend_days = db.Column(db.String(20))  # CSV of Python weekday ints, "4,5" = Fri,Sat
     timezone = db.Column(db.String(50), default="Asia/Riyadh")
     parent_id = db.Column(db.Integer, db.ForeignKey("companies.id"))  # sub-company hierarchy

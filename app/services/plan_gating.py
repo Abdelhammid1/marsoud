@@ -277,6 +277,8 @@ SUB_ITEM_CATALOG = {
         ("crm.analytics", "تحليلات CRM", "📈"),
         # MARSOUD-PLAN-SUBITEMS-27 (2026-08-09).
         ("leads.no_response_index", "العملاء بدون رد", "🕐"),
+        # MARSOUD-LEADS-AUTOMATION-01
+        ("leads.automation_settings", "أتمتة متابعة الليدز", "⏰"),
     ],
     "workflow": [
         ("tasks.index", "المهام", "✅"),

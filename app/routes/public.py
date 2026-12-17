@@ -225,9 +225,13 @@ def contact_lead():
             }), 200
 
     # 6. Create the Lead.
+    from app.services.leads_automation import validate_whatsapp_username
+    _wa_user, _ = validate_whatsapp_username(
+        payload.get("whatsapp_username"))
     lead = Lead(
         company_id=company_id,
         client_name=name[:150],
+        whatsapp_username=_wa_user,
         email=email[:200] if email else None,
         # Lead.phone is NOT NULL in schema — placeholder when only
         # email is supplied so the row can persist.
@@ -242,34 +246,32 @@ def contact_lead():
     db.session.add(lead); db.session.commit()
 
     # 5. Fan out notifications — never block success on delivery.
-    try:
-        from app.services.opsflow_extras import notify_users
-        from app.models import NotificationKind
-        notify_users(
-            manasty_owner_ids(),
-            company_id=manasty_id(),
-            kind=NotificationKind.NEW_LEAD.value,
-            title="عميل محتمل جديد من الموقع",
-            body=f"{name} — {service}",
-            link_url=url_for("leads.detail", lead_id=lead.id,
-                              _external=False),
-        )
-    except Exception:
-        current_app.logger.exception("contact-lead notify failed")
+    # MARSOUD-LEADS-AUTOMATION-01 — unified arrival bell+Push to the
+    # assignee, owners kept as extra recipients as before.
+    from app.services.leads_automation import notify_new_lead
+    notify_new_lead(lead, channel="website",
+                    extra_user_ids=manasty_owner_ids())
 
     try:
         from app.services.email import send_email
         from app.models import User
+        from html import escape as _esc
         subj = f"عميل محتمل جديد: {name}"
+        # MARSOUD-LEADS-AUTOMATION-01 — was `{message}` (undefined;
+        # the parsed field is `description`), so this email always
+        # raised NameError and was swallowed. Fixed + escaped.
         html = (
             f"<p>عميل محتمل جديد جاء من نموذج التواصل على الموقع.</p>"
             f"<ul>"
-            f"<li><b>الاسم:</b> {name}</li>"
-            f"<li><b>البريد:</b> {email or '—'}</li>"
-            f"<li><b>الموبايل:</b> {phone or '—'}</li>"
-            f"<li><b>الخدمة:</b> {service}</li>"
-            f"</ul>"
-            + (f"<p><b>الرسالة:</b><br>{message}</p>" if message else "")
+            f"<li><b>الاسم:</b> {_esc(name)}</li>"
+            f"<li><b>البريد:</b> {_esc(email or '—')}</li>"
+            f"<li><b>الموبايل:</b> {_esc(phone or '—')}</li>"
+            f"<li><b>الخدمة:</b> {_esc(service)}</li>"
+            + (f"<li><b>يوزر نيم واتساب:</b> @{_esc(_wa_user)}</li>"
+               if _wa_user else "")
+            + f"</ul>"
+            + (f"<p><b>الرسالة:</b><br>{_esc(description)}</p>"
+               if description else "")
         )
         for uid in manasty_owner_ids():
             u = db.session.get(User, uid)

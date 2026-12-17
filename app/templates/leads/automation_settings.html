@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block page_title %}أتمتة متابعة الليدز{% endblock %}
+{% block content %}
+{# MARSOUD-LEADS-AUTOMATION-01 (Abdelhamid 2026-12-17) #}
+<div class="card p-6 max-w-3xl">
+  <h2 class="font-bold text-navy-900 mb-1">⏰ أتمتة متابعة الليدز</h2>
+  <p class="text-xs text-slate-500 mb-4">
+    تذكيرات داخلية (جرس + Push) للمسؤول عند تجاوز مهلة أول رد، فوات متابعة،
+    ركود الليد، أو اقتراب اجتماع — وتصعيد للمديرين عند استمرار التأخير.
+    لا إعادة إسناد تلقائية ولا تواصل تلقائي مع الليد. التذكيرات تحترم
+    توقيت الشركة وعطلتها الأسبوعية وساعات العمل أدناه.
+    {% if company.lead_auto_superadmin_disabled %}
+    <strong class="text-rose-600">الأتمتة موقوفة حاليًا من إدارة المنصة.</strong>
+    {% endif %}
+  </p>
+  <form method="POST" class="space-y-4">
+    <label class="flex items-center gap-2 text-sm font-semibold">
+      <input type="checkbox" name="lead_auto_enabled" value="1"
+             {% if company.lead_auto_enabled %}checked{% endif %}>
+      تفعيل تذكيرات المتابعة التلقائية
+    </label>
+    <div class="grid grid-cols-2 gap-4">
+      <div>
+        <label class="block text-sm font-semibold text-slate-700 mb-2">مهلة أول رد (ساعة)</label>
+        <input type="number" name="lead_first_response_hours" min="1" max="720"
+               value="{{ company.lead_first_response_hours }}" class="input" dir="ltr">
+      </div>
+      <div>
+        <label class="block text-sm font-semibold text-slate-700 mb-2">سماح بعد موعد المتابعة (ساعة)</label>
+        <input type="number" name="lead_followup_grace_hours" min="0" max="720"
+               value="{{ company.lead_followup_grace_hours }}" class="input" dir="ltr">
+      </div>
+      <div>
+        <label class="block text-sm font-semibold text-slate-700 mb-2">ركود بلا نشاط (يوم)</label>
+        <input type="number" name="lead_stale_days" min="1" max="365"
+               value="{{ company.lead_stale_days }}" class="input" dir="ltr">
+      </div>
+      <div>
+        <label class="block text-sm font-semibold text-slate-700 mb-2">تذكير قبل الاجتماع (ساعة)</label>
+        <input type="number" name="lead_meeting_reminder_hours" min="1" max="720"
+               value="{{ company.lead_meeting_reminder_hours }}" class="input" dir="ltr">
+      </div>
+      <div>
+        <label class="block text-sm font-semibold text-slate-700 mb-2">تصعيد للمدير بعد تجاوز إضافي (ساعة)</label>
+        <input type="number" name="lead_escalation_hours" min="1" max="720"
+               value="{{ company.lead_escalation_hours }}" class="input" dir="ltr">
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="block text-sm font-semibold text-slate-700 mb-2">بداية العمل</label>
+          <input type="time" name="lead_work_start" value="{{ company.lead_work_start }}" class="input" dir="ltr">
+        </div>
+        <div>
+          <label class="block text-sm font-semibold text-slate-700 mb-2">نهاية العمل</label>
+          <input type="time" name="lead_work_end" value="{{ company.lead_work_end }}" class="input" dir="ltr">
+        </div>
+      </div>
+    </div>
+    <div class="flex justify-end gap-2">
+      <a href="{{ url_for('leads.settings_hub') }}" class="btn-secondary">رجوع</a>
+      <button type="submit" class="btn-primary">حفظ الإعدادات</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

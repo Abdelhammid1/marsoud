@@ -154,6 +154,11 @@ class Lead(db.Model):
     idea_stage = db.Column(db.String(120), nullable=True)
 
     lost_reason = db.Column(db.Text)
+    # MARSOUD-LEADS-AUTOMATION-01 (Abdelhamid 2026-12-17) — WhatsApp
+    # username (no @, 3-35 Latin/digits/./_) + controlled lost-reason
+    # code for grouping (free-text lost_reason kept alongside).
+    whatsapp_username = db.Column(db.String(35), nullable=True, index=True)
+    lost_reason_code = db.Column(db.String(40), nullable=True, index=True)
     converted_at = db.Column(db.DateTime)
     # On conversion, link to the Customer we auto-created (Marsoud's model).
     converted_customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"))
@@ -248,6 +253,26 @@ class LeadStatusEvent(db.Model):
 
     lead = db.relationship("Lead", back_populates="history")
     changed_by = db.relationship("User", foreign_keys=[changed_by_id])
+
+
+class LeadReminderLog(db.Model):
+    """MARSOUD-LEADS-AUTOMATION-01 — dedup ledger for cron lead
+    reminders/escalations: one row per dedupe_key, ever."""
+    __tablename__ = "lead_reminder_logs"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    lead_id = db.Column(db.Integer, db.ForeignKey("leads.id"),
+                        nullable=False, index=True)
+    kind = db.Column(db.String(40), nullable=False, index=True)
+    dedupe_key = db.Column(db.String(200), nullable=False, unique=True)
+    recipient_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                             nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)
+
+    company = db.relationship("Company")
+    lead = db.relationship("Lead", foreign_keys=[lead_id])
 
 
 # ─── Projects ───────────────────────────────────────────────────────────

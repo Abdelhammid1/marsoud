@@ -96,6 +96,10 @@ class NotificationKind(str, enum.Enum):
     # email dispatch. QuotaNotificationSent handles per-cycle
     # dedup, so no NotificationKind-level dedup needed.
     QUOTA_THRESHOLD = "QUOTA_THRESHOLD"
+    # MARSOUD-LEADS-AUTOMATION-01 — cron lead reminders + escalation
+    # to managers (bell + Push; internal only).
+    LEAD_REMINDER = "LEAD_REMINDER"
+    LEAD_ESCALATION = "LEAD_ESCALATION"
 
 
 class Notification(db.Model):

@@ -90,7 +90,8 @@ def _log_status_change(entity_type, obj, *, from_status, to_status,
 
 
 def change_lead_status(lead, new_status, *, changed_by_id, note=None,
-                       lost_reason=None, unqualified_reasons=None):
+                       lost_reason=None, unqualified_reasons=None,
+                       lost_reason_code=None):
     """Transition a lead to a new status + record an event row."""
     if not isinstance(new_status, LeadStatus):
         try:
@@ -111,6 +112,11 @@ def change_lead_status(lead, new_status, *, changed_by_id, note=None,
     lead.status = new_status
     if new_status == LeadStatus.LOST:
         lead.lost_reason = (lost_reason or "").strip() or None
+        # MARSOUD-LEADS-AUTOMATION-01 — controlled code for grouping;
+        # free text above is kept. Unknown codes are dropped.
+        from app.services.leads_automation import LOST_REASON_CODES
+        code = (lost_reason_code or "").strip().upper()
+        lead.lost_reason_code = code if code in LOST_REASON_CODES else None
     if new_status == LeadStatus.UNQUALIFIED:
         from app.services.lead_options import dumps_list
         lead.unqualified_reasons = dumps_list(unqualified_reasons)
@@ -176,6 +182,9 @@ def convert_lead_to_project(lead, *, project_name, project_type, manager_id,
         customer = db.session.get(Customer, customer_id)
         if not customer or customer.company_id != lead.company_id:
             raise CRMError("العميل المختار غير موجود")
+        if (not getattr(customer, "whatsapp_username", None)
+                and getattr(lead, "whatsapp_username", None)):
+            customer.whatsapp_username = lead.whatsapp_username
     else:
         # Try to dedupe by email within the same company.
         if lead.email:
@@ -188,6 +197,10 @@ def convert_lead_to_project(lead, *, project_name, project_type, manager_id,
                 name=lead.client_name,
                 email=(lead.email or "").lower() or None,
                 phone=lead.phone,
+                # MARSOUD-LEADS-AUTOMATION-01 — username moves with
+                # the lead into the customer record.
+                whatsapp_username=getattr(
+                    lead, "whatsapp_username", None),
                 # MARSOUD-COMM-01 — carry the lead's sales rep through to
                 # the customer so payments earn commission automatically.
                 # The commission_rate isn't set here on purpose — the
@@ -203,6 +216,9 @@ def convert_lead_to_project(lead, *, project_name, project_type, manager_id,
             # already-set sales_rep_id (the owner may have changed it).
             if not customer.sales_rep_id and lead.assigned_to_id:
                 customer.sales_rep_id = lead.assigned_to_id
+            if (not getattr(customer, "whatsapp_username", None)
+                    and getattr(lead, "whatsapp_username", None)):
+                customer.whatsapp_username = lead.whatsapp_username
 
     # PER-CO-NUMBERING (Abdelhamid 2026-07-04).
     from app.services.numbering import next_number

@@ -95,6 +95,7 @@ def _lead_brief(lead):
         "client_name": lead.client_name,
         "email": lead.email,
         "phone": lead.phone,
+        "whatsapp_username": getattr(lead, "whatsapp_username", None),
         "service_needed": lead.service_needed,
         "status": lead.status.value if lead.status else None,
         "status_label_ar":
@@ -290,12 +291,18 @@ def lead_create():
             return _err("invalid_campaign_id", 400)
 
     next_meeting = _parse_dt(body.get("next_meeting"))
+    from app.services.leads_automation import validate_whatsapp_username
+    wa_user, wa_err = validate_whatsapp_username(
+        body.get("whatsapp_username"))
+    if wa_err:
+        return _err(wa_err, 400)
 
     lead = Lead(
         company_id=g.active_company.id,
         number=next_number(g.active_company.id, "LEAD"),
         client_name=client_name[:150],
         phone=phone[:30],
+        whatsapp_username=wa_user,
         email=email[:200] if email else None,
         service_needed=service_needed[:200],
         lead_type=lead_type,
@@ -333,6 +340,9 @@ def lead_create():
             "ensure_primary_contact failed for lead=%s", lead.id)
 
     db.session.commit()
+    # MARSOUD-LEADS-AUTOMATION-01 — unified arrival bell+Push.
+    from app.services.leads_automation import notify_new_lead
+    notify_new_lead(lead, channel="mobile", actor_id=current_user.id)
     return jsonify({
         "ok": True,
         "lead": _lead_brief(lead),
@@ -353,6 +363,14 @@ def leads_list():
     )
     if not has_permission("leads.view_all"):
         q = q.filter(Lead.assigned_to_id == current_user.id)
+    q_arg = (request.args.get("q") or "").strip()
+    if q_arg:
+        like = f"%{q_arg}%"
+        from sqlalchemy import or_ as _or
+        q = q.filter(_or(
+            Lead.client_name.ilike(like), Lead.phone.ilike(like),
+            Lead.whatsapp_username.ilike(
+                "%" + q_arg.lstrip("@") + "%")))
     # Optional status filter.
     status_arg = (request.args.get("status") or "").strip().upper()
     if status_arg:
@@ -446,6 +464,7 @@ def lead_change_status(lead_id):
             changed_by_id=current_user.id,
             note=note,
             lost_reason=lost_reason,
+            lost_reason_code=body.get("lost_reason_code"),
         )
     except CRMError as e:
         return _err(str(e), 400)

@@ -119,7 +119,10 @@ def _finish_bucket(b):
     n = b["leads"]
     out = {k: v for k, v in b.items() if k not in ("reasons", "systems", "industries", "ideas")}
     out["unq_pct"] = round(b["unqualified"] * 100.0 / n, 1) if n else 0.0
-    out["conv_pct"] = round(b["won"] * 100.0 / n, 1) if n else 0.0
+    # MARSOUD-LEADS-AUTOMATION-01 — one definition everywhere:
+    # won / (won + lost) closed deals.
+    from app.services.leads_automation import conversion_rate
+    out["conv_pct"] = conversion_rate(b["won"], b["lost"])
     out["top_reasons"] = b["reasons"].most_common(3)
     out["top_systems"] = b["systems"].most_common(3)
     out["top_industries"] = b["industries"].most_common(3)
@@ -489,7 +492,16 @@ def _p37_team():
 @require_permission("leads.view")
 def analytics():
     cid = g.active_company.id
+    # MARSOUD-LEADS-AUTOMATION-01 — optional created-at period.
+    d_from = _parse_ymd(request.args.get("from"))
+    d_to = _parse_ymd(request.args.get("to"))
     base = Lead.query.filter_by(company_id=cid).filter(Lead.deleted_at.is_(None))
+    if d_from:
+        base = base.filter(Lead.created_at >= datetime.combine(
+            d_from, datetime.min.time()))
+    if d_to:
+        base = base.filter(Lead.created_at < datetime.combine(
+            d_to + timedelta(days=1), datetime.min.time()))
 
     # Stage counts — keep NO_RESPONSE as its own bucket. Business
     # rules from the ticket: it must NOT be folded into WON or LOST
@@ -500,8 +512,10 @@ def analytics():
     won_count = stage_counts.get(LeadStatus.WON, 0)
     lost_count = stage_counts.get(LeadStatus.LOST, 0)
     no_response_count = stage_counts.get(LeadStatus.NO_RESPONSE, 0)
-    closed = won_count + lost_count
-    conversion_rate = (won_count / closed * 100) if closed else 0.0
+    from app.services.leads_automation import (
+        conversion_rate as _conv_rate, lead_conversion_report)
+    conversion_rate = _conv_rate(won_count, lost_count)
+    report = lead_conversion_report(cid, d_from, d_to)
 
     # Open leads (not WON, LOST, or NO_RESPONSE) expected pipeline value.
     open_expected = base.filter(
@@ -529,7 +543,9 @@ def analytics():
             "won": w,
             "no_response": sum(
                 1 for l in cl if l.status == LeadStatus.NO_RESPONSE),
-            "conversion": (w / len(cl) * 100) if cl else 0.0,
+            "conversion": _conv_rate(
+                w, sum(1 for l in cl
+                       if l.status == LeadStatus.LOST)),
             "expected": sum(float(l.expected_value or 0) for l in cl),
         })
 
@@ -556,6 +572,9 @@ def analytics():
         campaign_stats=campaign_stats,
         avg_close_days=avg_close_days,
         statuses=LeadStatus,
+        report=report,
+        date_from=d_from.isoformat() if d_from else "",
+        date_to=d_to.isoformat() if d_to else "",
         p37=_p37_team(),
     )
 

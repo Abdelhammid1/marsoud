@@ -221,6 +221,7 @@ def index():
         query = query.filter(or_(
             Lead.client_name.ilike(like),
             Lead.phone.ilike(like),
+            Lead.whatsapp_username.ilike("%" + q.lstrip("@") + "%"),
             Lead.service_needed.ilike(like),
         ))
     if status_filter:
@@ -342,6 +343,7 @@ def no_response_index():
         query = query.filter(or_(
             Lead.client_name.ilike(like),
             Lead.phone.ilike(like),
+            Lead.whatsapp_username.ilike("%" + q.lstrip("@") + "%"),
         ))
     if rep_filter:
         try:
@@ -422,6 +424,8 @@ def export_excel():
         query = query.filter(or_(
             Lead.client_name.ilike(like),
             Lead.phone.ilike(like),
+            Lead.whatsapp_username.ilike(
+                "%" + q_str.lstrip("@") + "%"),
             Lead.service_needed.ilike(like),
         ))
     if status_filter:
@@ -723,6 +727,12 @@ def new():
             from app.services.numbering import next_number
             _lead_number = next_number(g.active_company.id, "LEAD")
             from app.services import lead_options as lo
+            from app.services.leads_automation import (
+                validate_whatsapp_username)
+            _wa_user, _wa_err = validate_whatsapp_username(
+                request.form.get("whatsapp_username"))
+            if _wa_err:
+                raise CRMError(_wa_err)
             _cid = g.active_company.id
             _systems = lo.parse_selected(_cid, "system", request.form.getlist("systems_needed"))
             _service_text = lo.join_labels(_systems)
@@ -731,6 +741,7 @@ def new():
                 number=_lead_number,
                 client_name=request.form.get("client_name", "").strip(),
                 phone=request.form.get("phone", "").strip(),
+                whatsapp_username=_wa_user,
                 email=(request.form.get("email") or "").strip().lower() or None,
                 service_needed=_service_text,
                 systems_needed=lo.dumps_list(_systems),
@@ -767,6 +778,11 @@ def new():
             from app.services.crm import ensure_primary_contact
             ensure_primary_contact(lead)
             db.session.commit()
+            # MARSOUD-LEADS-AUTOMATION-01 — unified arrival bell+Push
+            # to the assignee (silent when creator == assignee).
+            from app.services.leads_automation import notify_new_lead
+            notify_new_lead(lead, channel="manual",
+                            actor_id=current_user.id)
             flash(f"تم إنشاء عميل محتمل: {lead.client_name}", "success")
             return redirect(url_for("leads.detail", lead_id=lead.id))
         except (CRMError, ValueError, TypeError) as e:
@@ -798,6 +814,7 @@ def detail(lead_id):
     _sugg = session.get("status_suggestion")
     if _sugg and _sugg.get("lead_id") != lead.id:
         _sugg = None
+    from app.services.leads_automation import LOST_REASON_CODES
     _p11_next = _p11_next_step(lead, activities)
     _p17_wa = _p17_wa_pack(lead, _p11_next)
     return render_template("leads/detail.html",
@@ -815,6 +832,7 @@ def detail(lead_id):
                            activities=activities, contacts=contacts,
                            activity_types=LeadActivityType,
                            activity_outcomes_json=all_outcomes_json(),
+                           lost_reason_codes=LOST_REASON_CODES,
                            status_suggestion=_sugg)
 
 
@@ -1603,6 +1621,59 @@ def temp_settings():
                            dist=dist, total=sum(dist.values()), max_score=_p24_max(cfg))
 
 
+
+# MARSOUD-LEADS-AUTOMATION-01 (Abdelhamid 2026-12-17) — per-company
+# follow-up automation settings (thresholds + work window). Manager
+# only, like temperature settings. Reached from the CRM hub card —
+# no new sidebar link.
+@bp.route("/automation-settings", methods=["GET", "POST"])
+@login_required
+@require_permission("leads.manage")
+def automation_settings():
+    if not _can_view_all_leads():
+        flash("إعدادات أتمتة المتابعة للمالك أو المدير أو مدير "
+              "المبيعات فقط", "error")
+        return redirect(url_for("leads.index"))
+    company = g.active_company
+    if request.method == "POST":
+        def _int(name, lo, hi, current):
+            try:
+                v = int(request.form.get(name))
+            except (TypeError, ValueError):
+                return current
+            return v if lo <= v <= hi else current
+        company.lead_auto_enabled = (
+            request.form.get("lead_auto_enabled") == "1")
+        company.lead_first_response_hours = _int(
+            "lead_first_response_hours", 1, 720,
+            company.lead_first_response_hours)
+        company.lead_followup_grace_hours = _int(
+            "lead_followup_grace_hours", 0, 720,
+            company.lead_followup_grace_hours)
+        company.lead_stale_days = _int(
+            "lead_stale_days", 1, 365, company.lead_stale_days)
+        company.lead_meeting_reminder_hours = _int(
+            "lead_meeting_reminder_hours", 1, 720,
+            company.lead_meeting_reminder_hours)
+        company.lead_escalation_hours = _int(
+            "lead_escalation_hours", 1, 720,
+            company.lead_escalation_hours)
+        for field in ("lead_work_start", "lead_work_end"):
+            raw = (request.form.get(field) or "").strip()
+            try:
+                h, m = raw.split(":")
+                if 0 <= int(h) <= 23 and 0 <= int(m) <= 59:
+                    setattr(company, field,
+                            f"{int(h):02d}:{int(m):02d}")
+            except (TypeError, ValueError):
+                pass
+        db.session.commit()
+        flash("تم حفظ إعدادات أتمتة متابعة الليدز", "success")
+        return redirect(url_for("leads.automation_settings"))
+    return render_template("leads/automation_settings.html",
+                           company=company)
+
+
 # MARSOUD-CRM-P11 — data for the "next step" bar on the lead page.
 def _p11_next_step(lead, activities):
     from datetime import datetime as _dt
@@ -1651,6 +1722,13 @@ def edit(lead_id):
             assigned_id = int(request.form.get("assigned_to_id"))
             if assigned_id not in _company_user_ids():
                 raise CRMError("المسؤول يجب أن يكون من فريق هذه الشركة")
+            from app.services.leads_automation import (
+                validate_whatsapp_username)
+            _wa_user, _wa_err = validate_whatsapp_username(
+                request.form.get("whatsapp_username"))
+            if _wa_err:
+                raise CRMError(_wa_err)
+            _old_assignee = lead.assigned_to_id
             from app.services import lead_options as lo
             _cid = g.active_company.id
             _systems = lo.parse_selected(_cid, "system", request.form.getlist("systems_needed"),
@@ -1659,6 +1737,7 @@ def edit(lead_id):
                 raise CRMError("اختار سيستم واحد على الأقل")
             lead.client_name = request.form.get("client_name", lead.client_name).strip()
             lead.phone = request.form.get("phone", lead.phone).strip()
+            lead.whatsapp_username = _wa_user
             lead.email = (request.form.get("email") or "").strip().lower() or None
             if _systems:  # legacy leads with free-text service keep it until a system is picked
                 lead.systems_needed = lo.dumps_list(_systems)
@@ -1678,6 +1757,11 @@ def edit(lead_id):
             lead.expected_value = _parse_expected_value(request.form.get("expected_value"))
             lead.campaign_id = _parse_campaign_id(request.form.get("campaign_id"))
             db.session.commit()
+            # MARSOUD-LEADS-AUTOMATION-01 — reassignment bell+Push.
+            if assigned_id != _old_assignee:
+                from app.services.leads_automation import notify_new_lead
+                notify_new_lead(lead, channel="reassign",
+                                actor_id=current_user.id)
             flash("تم حفظ التعديلات", "success")
             return redirect(url_for("leads.detail", lead_id=lead.id))
         except (CRMError, ValueError, TypeError) as e:
@@ -1722,6 +1806,7 @@ def status(lead_id):
             changed_by_id=current_user.id,
             note=request.form.get("note"),
             lost_reason=request.form.get("lost_reason"),
+            lost_reason_code=request.form.get("lost_reason_code"),
             unqualified_reasons=_parse_unq_reasons(),
         )
         # MARSOUD-45 — when the new status is "اجتماع مجدول", also persist the
@@ -2174,11 +2259,16 @@ def lead_webhook(secret):
 
         lead_num = next_number(cfg.company_id, "LEAD")
         note_tag = f"[EXT-LEAD:{ext_id}]\n" if ext_id else ""
+        from app.services.leads_automation import (
+            validate_whatsapp_username)
+        _wa_user, _ = validate_whatsapp_username(
+            rec.get("whatsapp_username") or rec.get("whatsapp_user"))
         lead = Lead(
             company_id=cfg.company_id,
             number=lead_num,
             client_name=name,
             phone=phone,
+            whatsapp_username=_wa_user,
             email=email,
             service_needed=service,
             lead_type="INBOUND",
@@ -2199,17 +2289,10 @@ def lead_webhook(secret):
             note=f"استلام تلقائي من {source}",
         ))
         created_count += 1
-        try:
-            notify(
-                assignee_id,
-                company_id=cfg.company_id,
-                kind="NEW_LEAD",
-                title=f"📣 عميل جديد ({source}): {name}",
-                body=f"رقم {lead_num} · {phone} — {service[:80]}",
-                link_url=f"/leads/{encode_id(lead.id)}",
-            )
-        except Exception:
-            pass
+        # MARSOUD-LEADS-AUTOMATION-01 — same unified arrival
+        # notification as every other channel.
+        from app.services.leads_automation import notify_new_lead
+        notify_new_lead(lead, channel="webhook")
 
     if created_count:
         cfg.leads_received = (cfg.leads_received or 0) + created_count

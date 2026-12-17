@@ -390,6 +390,11 @@ _FEATURES: tuple = (
     Feature("crm_analytics", "crm", "تحليلات CRM",
              endpoints=("crm.analytics",),
              permissions=("crm.analytics.view",), icon="📈"),
+    # MARSOUD-LEADS-AUTOMATION-01 — reminder thresholds settings;
+    # rides the crm module, reached from the CRM hub (no nav link).
+    Feature("leads_automation_settings", "crm", "أتمتة متابعة الليدز",
+             endpoints=("leads.automation_settings",),
+             permissions=("leads.manage",), icon="⏰"),
 
     # ─── Workflow (tasks + projects + calendar — under crm module) ─
     Feature("tasks_index", "crm", "المهام",
