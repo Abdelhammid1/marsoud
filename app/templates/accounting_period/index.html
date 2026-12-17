@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block page_title %}إقفال الفترة المحاسبية{% endblock %}
+{% block content %}
+{# MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 (Abdelhamid 2026-12-17) #}
+<div class="flex items-center justify-between mb-4">
+  <h1 class="text-2xl font-bold text-navy-900">🔒 إقفال الفترة المحاسبية</h1>
+</div>
+
+<div class="card mb-4">
+  {% if lock %}
+    <p class="text-lg">الفترة مقفلة حتى <strong>{{ lock.isoformat() }}</strong></p>
+    <p class="text-sm text-slate-500 mt-1">
+      أي قيد أو فاتورة أو دفعة بتاريخ داخل الفترة المقفلة مرفوضة،
+      وإيقاف/إعادة تنشيط قيد داخلها ممنوع. القيد العكسي بتاريخ اليوم يبقى مسموحًا.
+    </p>
+    {% if snapshot %}
+    <p class="text-sm mt-2">
+      لقطة الميزان عند الإقفال: مدين {{ "%.2f"|format(snapshot.total_debit_base) }}
+      / دائن {{ "%.2f"|format(snapshot.total_credit_base) }}
+      {% if snapshot.balanced %}<span class="badge badge-paid">متوازن</span>
+      {% else %}<span class="badge badge-cancelled">غير متوازن</span>{% endif %}
+    </p>
+    {% endif %}
+  {% else %}
+    <p class="text-lg">لا قفل محاسبي حاليًا — كل الفترات مفتوحة.</p>
+    <p class="text-sm text-slate-500 mt-1">
+      الإقفال يمنع ترحيل أي قيد بتاريخ حتى تاريخ الإقفال، ويحمي تقارير الفترة من التعديل الرجعي.
+    </p>
+  {% endif %}
+</div>
+
+<div class="card mb-4">
+  <h2 class="font-bold mb-3">قائمة الفحص قبل الإقفال حتى {{ through.isoformat() }}</h2>
+  <form method="GET" class="flex gap-2 mb-3">
+    <input type="date" name="through" value="{{ through.isoformat() }}" class="input text-sm">
+    <button type="submit" class="btn-secondary text-sm">فحص هذا التاريخ</button>
+  </form>
+  <table class="data-table">
+    <thead><tr><th>الفحص</th><th>العدد</th><th>الحالة</th><th>ملاحظة</th></tr></thead>
+    <tbody>
+    {% for item in checklist %}
+      <tr>
+        <td>{{ item.label }}{% if item.blocking %} <span class="text-xs text-red-600">(مانع)</span>{% endif %}</td>
+        <td>{{ item.count }}</td>
+        <td>{% if item.ok %}<span class="badge badge-paid">سليم</span>
+            {% else %}<span class="badge badge-cancelled">يحتاج مراجعة</span>{% endif %}</td>
+        <td class="text-xs text-slate-500">{{ item.note }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <form method="POST" action="{{ url_for('accounting_period.close') }}" class="mt-4 space-y-2">
+    <input type="hidden" name="through" value="{{ through.isoformat() }}">
+    <label class="block text-sm">سبب الإقفال (موثق)
+      <input type="text" name="reason" required minlength="3" class="input text-sm w-full"
+             placeholder="مثال: إقفال شهر نوفمبر بعد مراجعة الميزان">
+    </label>
+    <label class="flex items-center gap-2 text-sm">
+      <input type="checkbox" name="confirm_close" value="1" required>
+      أؤكد إقفال الفترة حتى {{ through.isoformat() }} — راجعت قائمة الفحص أعلاه.
+    </label>
+    <button type="submit" class="btn-primary text-sm">🔒 إقفال حتى {{ through.isoformat() }}</button>
+  </form>
+</div>
+
+{% if lock and can_reopen %}
+<div class="card mb-4">
+  <h2 class="font-bold mb-3">فتح الفترة (صلاحية أضيق — سبب موثق إلزامي)</h2>
+  <form method="POST" action="{{ url_for('accounting_period.reopen') }}" class="space-y-2">
+    <label class="block text-sm">القفل الجديد حتى (اتركه فارغًا لفتح كامل)
+      <input type="date" name="new_through" max="{{ lock.isoformat() }}" class="input text-sm">
+    </label>
+    <label class="block text-sm">سبب الفتح (موثق)
+      <input type="text" name="reason" required minlength="3" class="input text-sm w-full"
+             placeholder="مثال: تصحيح قيد مصروف سقط سهوًا">
+    </label>
+    <label class="flex items-center gap-2 text-sm">
+      <input type="checkbox" name="confirm_reopen" value="1" required>
+      أؤكد فتح الفترة — أعرف أن تعديلات داخلها ستصبح ممكنة وموثقة في السجل.
+    </label>
+    <button type="submit" class="btn-secondary text-sm">🔓 فتح الفترة</button>
+  </form>
+</div>
+{% elif lock %}
+<p class="text-sm text-slate-500 mb-4">فتح الفترة يحتاج صلاحية «فتح فترة مقفلة» (مالك/مدير) — لا تملكها.</p>
+{% endif %}
+
+<div class="card p-0 overflow-hidden">
+  <h2 class="font-bold p-4 pb-2">سجل الإقفال والفتح</h2>
+  <table class="data-table">
+    <thead><tr><th>الإجراء</th><th>القفل قبل</th><th>القفل بعد</th><th>السبب</th><th>بواسطة</th><th>متى</th></tr></thead>
+    <tbody>
+    {% for log in logs %}
+      <tr>
+        <td><span class="badge {{ log.badge_class }}">{{ log.label_ar }}</span></td>
+        <td>{{ log.locked_through_before.isoformat() if log.locked_through_before else '—' }}</td>
+        <td>{{ log.locked_through_after.isoformat() if log.locked_through_after else 'مفتوح' }}</td>
+        <td class="text-sm">{{ log.reason }}</td>
+        <td class="text-sm">{{ log.actor.full_name if log.actor else '—' }}</td>
+        <td class="text-xs">{{ log.created_at.strftime('%Y-%m-%d %H:%M') if log.created_at else '' }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="text-sm text-slate-500">لا إقفالات بعد.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

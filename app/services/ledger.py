@@ -37,6 +37,16 @@ def post_journal(
     payment row + invoice state) commits or rolls back as one unit.
     Default True keeps every historic caller byte-identical.
     """
+    # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 (Abdelhamid 2026-12-17) —
+    # central period-lock enforcement: this is the single posting
+    # choke point, so refusing here covers manual journals, invoices,
+    # payments, vendor bills, payroll, cron catch-up and the agent.
+    # NULL lock (default) = no-op. Checked BEFORE numbering/adding so
+    # a refused posting leaves no partial rows. Local import: the
+    # period service imports LedgerError from here.
+    from app.services.accounting_period import assert_date_open
+    assert_date_open(company_id, entry_date or date.today())
+
     if not lines or len(lines) < 2:
         raise LedgerError("القيد يجب أن يحتوي على سطرين على الأقل")
 

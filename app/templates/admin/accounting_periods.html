@@ -1,0 +1,48 @@
+{% extends "admin/base.html" %}
+{% block page_title %}إقفال الفترات المحاسبية — إدارة المنصة{% endblock %}
+{% block content %}
+{# MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 (Abdelhamid 2026-12-17) #}
+<h2>🔒 إقفال الفترات المحاسبية</h2>
+<p>حالة قفل كل شركة. الشركات تقفل وتفتح بنفسها من شاشة «إقفال الفترة»
+  (الفتح بصلاحية مالك/مدير وسبب موثق)؛ هنا رؤية عبر الشركات وفتح طارئ موثق فقط.</p>
+<div class="card p-6 mb-4">
+  <p>شركات: {{ stats.companies }} · مقفلة حاليًا: {{ stats.locked }} ·
+     إجمالي إجراءات إقفال/فتح موثقة: {{ stats.total_actions }}</p>
+</div>
+<div class="card p-6">
+  <table class="data-table">
+    <thead><tr><th>الشركة</th><th>مقفل حتى</th><th>آخر إجراء</th><th>إجراءات موثقة</th><th>فتح طارئ</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td>{{ r.company.name }} (#{{ r.company.id }})</td>
+        <td>{% if r.locked_through %}<strong>{{ r.locked_through.isoformat() }}</strong>
+            {% else %}مفتوح{% endif %}</td>
+        <td class="text-sm">
+          {% if r.last_action %}
+            {{ r.last_action.label_ar }} — {{ r.last_action.reason }}
+            <div class="text-xs">{{ r.last_action.created_at.strftime('%Y-%m-%d %H:%M') if r.last_action.created_at else '' }}</div>
+          {% else %}—{% endif %}
+        </td>
+        <td>{{ r.log_count }}</td>
+        <td>
+          {% if r.locked_through %}
+          <form method="POST" action="{{ url_for('superadmin.accounting_period_reopen', company_id=r.company.id) }}"
+                onsubmit="return confirm('فتح طارئ لفترة شركة {{ r.company.name }}؟ سيُوثق في سجل الشركة.')">
+            <input type="text" name="reason" required minlength="3" class="input text-xs"
+                   placeholder="سبب الفتح الطارئ (موثق)">
+            <label class="text-xs flex items-center gap-1">
+              <input type="checkbox" name="confirm_reopen" value="1" required> أؤكد الفتح الطارئ
+            </label>
+            <button class="btn-secondary text-xs">🔓 فتح طارئ</button>
+          </form>
+          {% else %}—{% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5">لا شركات.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

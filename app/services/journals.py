@@ -9,7 +9,22 @@ from app.services.ledger import LedgerError, post_journal
 from app.services.time import today_in_company_tz
 
 
+def _assert_entry_period_open(entry, what):
+    # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 — pause/reactivate rewrites a
+    # period's reports with no journal; inside a locked period it is
+    # refused outright (reopen the period first, with reason).
+    from app.services.accounting_period import is_locked, locked_through
+    if is_locked(entry.company_id, entry.date):
+        lock = locked_through(entry.company_id)
+        raise LedgerError(
+            f"الفترة المحاسبية مقفلة حتى {lock.isoformat()} — لا يمكن "
+            f"{what} قيد بتاريخ {entry.date.isoformat()} داخل فترة "
+            f"مقفلة. افتح الفترة بصلاحية الفتح وسبب موثق أولًا، أو "
+            f"استخدم قيدًا عكسيًا بتاريخ اليوم.")
+
+
 def pause_entry(entry, reason, user_id):
+    _assert_entry_period_open(entry, "إيقاف")
     if not entry.is_active:
         raise LedgerError("القيد موقوف بالفعل")
     if entry.is_reversal:
@@ -39,6 +54,7 @@ def pause_entry(entry, reason, user_id):
 
 
 def reactivate_entry(entry, reason, user_id):
+    _assert_entry_period_open(entry, "إعادة تنشيط")
     if entry.is_active:
         raise LedgerError("القيد نشط بالفعل")
     if not (reason or "").strip():

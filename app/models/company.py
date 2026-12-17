@@ -85,6 +85,12 @@ class Company(db.Model):
     # never rewrites already-sent invoices.
     invoice_recognition_basis = db.Column(
         db.String(20), default="first_payment", nullable=False)
+    # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 (Abdelhamid 2026-12-17) —
+    # accounting period lock: journals dated on/before this date are
+    # refused in services/ledger.py:post_journal. NULL (default) =
+    # never locked, zero behaviour change. Close/reopen audit trail
+    # in accounting_period_lock_logs.
+    accounting_locked_through = db.Column(db.Date, nullable=True)
     weekend_days = db.Column(db.String(20))  # CSV of Python weekday ints, "4,5" = Fri,Sat
     timezone = db.Column(db.String(50), default="Asia/Riyadh")
     parent_id = db.Column(db.Integer, db.ForeignKey("companies.id"))  # sub-company hierarchy

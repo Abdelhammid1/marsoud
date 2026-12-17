@@ -255,10 +255,16 @@ def post_invoice_to_ledger(invoice, created_by=None):
             JournalEntry.source_id == invoice.id).first()
         if existing or float(invoice.paid_amount or 0) > 0.005:
             return None
-    already_captured = bool(invoice.recognition_basis)
+    # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 — pre-check BEFORE capturing
+    # the basis / moving stock, so a backdated invoice into a locked
+    # period fails cleanly with no partial state (even on the
+    # first-payment basis, which posts no journal at send).
+    if invoice.recognition_basis:
+        return None  # already sent once — retry stays a no-op
+    from app.services.accounting_period import assert_date_open
+    assert_date_open(invoice.company_id, invoice.issue_date,
+                     what="فاتورة")
     basis = _capture_recognition_basis(invoice, is_foreign)
-    if already_captured:
-        return None
     if is_foreign or basis == "first_payment":
         # No journal at send. Physical stock still leaves now and
         # unit cost freezes; COGS waits for first money.
@@ -657,6 +663,12 @@ def record_payment(invoice, amount, payment_date=None, method=None,
     the AR/Revenue/VAT + COGS side was deferred at issue time. EGP
     invoices are byte-identical to the pre-ticket flow.
     """
+    # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 — refuse a payment dated in a
+    # locked period before any state moves (first-payment recognition
+    # journals are dated to the payment, so one check covers both).
+    from app.services.accounting_period import assert_date_open
+    assert_date_open(invoice.company_id, payment_date or date.today(),
+                     what="دفعة")
     amount = round(float(amount), 2)
     if amount <= 0:
         raise LedgerError("المبلغ يجب أن يكون أكبر من صفر")
