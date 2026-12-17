@@ -1,64 +1,93 @@
-{# MARSOUD-CONTRACTS-UX-01 — structured client contract email. #}
+{# MARSOUD-CONTRACTS-UX-02 — client contract email: company identity
+   (logo/brand via emails/_base.html), event summary table, checklist,
+   compact sprint/payment tables, one CTA. No repeated titles. #}
 {% extends "emails/_base.html" %}
 {% block title %}{{ subject }}{% endblock %}
 {% block content %}
-<h2 style="margin:0 0 8px;font-size:20px">{{ subject }}</h2>
-<p style="margin:0 0 4px;color:#475569">عقد: <strong style="color:#0F172A">{{ contract.title }}</strong>
-{% if sprint %} — السبرنت: <strong style="color:#0F172A">{{ sprint.title }}</strong>{% endif %}</p>
-{% if ball %}<p style="margin:0 0 16px;color:#475569">{{ ball }}
-{% if review_deadline %} — مهلة المراجعة حتى <strong style="color:#B45309">{{ review_deadline }}</strong>{% endif %}</p>{% endif %}
-{% for line in lines %}<p style="margin:4px 0;line-height:1.7">{{ line }}</p>{% endfor %}
-{% if progress_total is defined and progress_total %}
-<table cellpadding="0" cellspacing="0" dir="rtl" style="width:100%;margin:18px 0 6px;border-collapse:collapse">
-<tr><td style="font-size:13px;color:#475569;padding-bottom:6px">إنجاز المشروع الكلي:
-<strong style="color:#0F172A">{{ progress_pct }}%</strong> ({{ progress_done }}/{{ progress_total }} مهمة)</td></tr>
-<tr><td style="background:#E2E8F0;border-radius:8px;height:10px">
-<div style="background:#059669;height:10px;border-radius:8px;width:{{ progress_pct }}%"></div></td></tr></table>
+{% set brand = email_brand(contract.company) %}
+<h2 style="margin:0 0 6px;font-size:19px;line-height:1.5">{{ subject }}</h2>
+<p style="margin:0 0 16px;color:#64748B;font-size:13px">
+  {{ contract.company.name if contract.company else '' }} ·
+  العميل: {{ contract.customer.name if contract.customer else '—' }}</p>
+
+<table cellpadding="0" cellspacing="0" dir="rtl" style="width:100%;border-collapse:collapse;font-size:13.5px;margin-bottom:16px">
+  <tr><td style="background:#F8FAFC;border:1px solid #E2E8F0;padding:9px 12px;color:#64748B;width:38%">الحالة الحالية</td>
+      <td style="border:1px solid #E2E8F0;padding:9px 12px;font-weight:bold">{{ responsibility }}</td></tr>
+  {% if sprint %}
+  <tr><td style="background:#F8FAFC;border:1px solid #E2E8F0;padding:9px 12px;color:#64748B">السبرنت</td>
+      <td style="border:1px solid #E2E8F0;padding:9px 12px"><strong>{{ sprint.seq }}</strong> — {{ sprint.title | replace('سبرنت ' ~ sprint.seq ~ ' — ','') }}
+      · {{ sprint.status.label_ar }}</td></tr>
+  {% endif %}
+  {% if review_deadline %}
+  <tr><td style="background:#FFFBEB;border:1px solid #E2E8F0;padding:9px 12px;color:#92400E">مهلة المراجعة</td>
+      <td style="border:1px solid #E2E8F0;padding:9px 12px;font-weight:bold;color:#92400E">
+      حتى {{ review_deadline.strftime('%d-%m-%Y') }} ({{ contract.review_days }} أيام عمل)</td></tr>
+  {% endif %}
+  <tr><td style="background:#F8FAFC;border:1px solid #E2E8F0;padding:9px 12px;color:#64748B">إنجاز المشروع</td>
+      <td style="border:1px solid #E2E8F0;padding:9px 12px"><strong>{{ progress_pct }}%</strong>
+      ({{ progress_done }} من {{ progress_total }} مهمة)</td></tr>
+</table>
+
+{% for line in lines %}{% if not line.startswith('•') %}
+<p style="margin:0 0 10px;line-height:1.8;font-size:14px">{{ line }}</p>{% endif %}{% endfor %}
+
+{% if acceptance_items %}
+<h3 style="margin:18px 0 8px;font-size:15px">بنود القبول</h3>
+<table cellpadding="0" cellspacing="0" dir="rtl" style="width:100%;border-collapse:collapse;font-size:13.5px">
+{% for item in acceptance_items %}
+<tr><td style="border:1px solid #E2E8F0;padding:8px 12px;width:34px;color:{{ brand }};font-weight:bold">✓</td>
+    <td style="border:1px solid #E2E8F0;padding:8px 12px;line-height:1.7">{{ item }}</td></tr>
+{% endfor %}</table>
 {% endif %}
+
 {% if sprint_rows %}
 <h3 style="margin:20px 0 8px;font-size:15px">السبرنتات والمواعيد</h3>
-<table cellpadding="8" cellspacing="0" dir="rtl" style="width:100%;border-collapse:collapse;font-size:13px">
-<tr style="background:#F1F5F9;color:#334155">
-<th align="right" style="border:1px solid #E2E8F0">السبرنت</th>
-<th align="right" style="border:1px solid #E2E8F0">الحالة</th>
-<th align="right" style="border:1px solid #E2E8F0">الموعد المتوقع</th>
-<th align="right" style="border:1px solid #E2E8F0">الإنجاز</th></tr>
-{% for r in sprint_rows %}<tr>
-<td style="border:1px solid #E2E8F0">{{ r.title }}</td>
-<td style="border:1px solid #E2E8F0">{{ r.status }}</td>
-<td style="border:1px solid #E2E8F0">{{ r.forecast }}</td>
-<td style="border:1px solid #E2E8F0">{{ r.pct }}%</td></tr>{% endfor %}
-</table>{% endif %}
-{% if acceptance_items %}
-<h3 style="margin:20px 0 8px;font-size:15px">بنود القبول</h3>
-<table cellpadding="8" cellspacing="0" dir="rtl" style="width:100%;border-collapse:collapse;font-size:13px">
-{% for item in acceptance_items %}<tr><td style="border:1px solid #E2E8F0">✓ {{ item }}</td></tr>{% endfor %}
-</table>{% endif %}
+<table cellpadding="0" cellspacing="0" dir="rtl" style="width:100%;border-collapse:collapse;font-size:12.5px">
+<tr style="background:{{ brand }};color:#fff">
+  <th align="right" style="padding:8px 10px">#</th>
+  <th align="right" style="padding:8px 10px">السبرنت</th>
+  <th align="right" style="padding:8px 10px">الحالة</th>
+  <th align="right" style="padding:8px 10px">المتوقع</th>
+  <th align="right" style="padding:8px 10px">الإنجاز</th></tr>
+{% for r in sprint_rows %}
+<tr{% if loop.index is odd %} style="background:#F8FAFC"{% endif %}>
+  <td style="border:1px solid #E2E8F0;padding:7px 10px;font-weight:bold">{{ r.seq }}</td>
+  <td style="border:1px solid #E2E8F0;padding:7px 10px;line-height:1.6">{{ r.title }}</td>
+  <td style="border:1px solid #E2E8F0;padding:7px 10px;white-space:nowrap">{{ r.status }}</td>
+  <td style="border:1px solid #E2E8F0;padding:7px 10px;white-space:nowrap;direction:ltr;text-align:right">{{ r.forecast }}</td>
+  <td style="border:1px solid #E2E8F0;padding:7px 10px">{{ r.pct }}%</td></tr>
+{% endfor %}</table>
+{% endif %}
+
 {% if payment_rows %}
 <h3 style="margin:20px 0 8px;font-size:15px">الدفعات</h3>
-<table cellpadding="8" cellspacing="0" dir="rtl" style="width:100%;border-collapse:collapse;font-size:13px">
-<tr style="background:#F1F5F9;color:#334155">
-<th align="right" style="border:1px solid #E2E8F0">الدفعة</th>
-<th align="right" style="border:1px solid #E2E8F0">المبلغ</th>
-<th align="right" style="border:1px solid #E2E8F0">الحالة</th>
-<th align="right" style="border:1px solid #E2E8F0">الاستحقاق</th>
-<th align="right" style="border:1px solid #E2E8F0">الفاتورة</th></tr>
-{% for r in payment_rows %}<tr>
-<td style="border:1px solid #E2E8F0">{{ r.title }}</td>
-<td style="border:1px solid #E2E8F0">{{ r.amount }} {{ contract.currency }}</td>
-<td style="border:1px solid #E2E8F0">{{ r.status }}</td>
-<td style="border:1px solid #E2E8F0">{{ r.due or 'عند قبول السبرنتات المرتبطة' }}</td>
-<td style="border:1px solid #E2E8F0">{{ r.invoice or '—' }}</td></tr>{% endfor %}
-</table>
-<p style="font-size:12px;color:#64748B;margin:8px 0 0">تستحق كل دفعة بقبول مخرجات
+<table cellpadding="0" cellspacing="0" dir="rtl" style="width:100%;border-collapse:collapse;font-size:12.5px">
+<tr style="background:{{ brand }};color:#fff">
+  <th align="right" style="padding:8px 10px">الدفعة</th>
+  <th align="right" style="padding:8px 10px">المبلغ</th>
+  <th align="right" style="padding:8px 10px">الحالة</th>
+  <th align="right" style="padding:8px 10px">الاستحقاق</th>
+  <th align="right" style="padding:8px 10px">الفاتورة</th></tr>
+{% for r in payment_rows %}
+<tr{% if loop.index is odd %} style="background:#F8FAFC"{% endif %}>
+  <td style="border:1px solid #E2E8F0;padding:7px 10px;line-height:1.6">{{ r.title }}</td>
+  <td style="border:1px solid #E2E8F0;padding:7px 10px;white-space:nowrap">{{ money_ar(r.amount, contract.currency) }}</td>
+  <td style="border:1px solid #E2E8F0;padding:7px 10px;white-space:nowrap">{{ r.status }}</td>
+  <td style="border:1px solid #E2E8F0;padding:7px 10px;white-space:nowrap">{{ r.due.strftime('%d-%m-%Y') if r.due else 'عند قبول السبرنتات المرتبطة' }}</td>
+  <td style="border:1px solid #E2E8F0;padding:7px 10px">{{ r.invoice or '—' }}</td></tr>
+{% endfor %}</table>
+<p style="font-size:12px;color:#64748B;margin:8px 0 0;line-height:1.7">تستحق كل دفعة بقبول مخرجات
 السبرنتات المرتبطة بها، وتُسدد خلال مهلة السداد المتفق عليها من إصدار فاتورتها.</p>
 {% endif %}
+
 {% if cta_url %}
 <table cellpadding="0" cellspacing="0" dir="rtl" style="margin:22px auto 4px">
-<tr><td style="background:#059669;border-radius:10px">
-<a href="{{ cta_url }}" style="display:inline-block;padding:12px 28px;color:#fff;text-decoration:none;font-weight:bold;font-size:14px">{{ cta_label or 'فتح بوابة العقد' }}</a>
-</td></tr></table>{% endif %}
-<p style="margin-top:20px;color:#64748B;font-size:13px;border-top:1px solid #E2E8F0;padding-top:12px">
-هذا إشعار تلقائي من نظام مرصود لمتابعة تنفيذ عقدكم. للرد أو الاستفسار،
-ردّوا على هذا الإيميل أو تواصلوا مع مدير المشروع.</p>
+<tr><td style="background:{{ brand }};border-radius:10px">
+<a href="{{ cta_url }}" style="display:inline-block;padding:12px 30px;color:#fff;text-decoration:none;font-weight:bold;font-size:14px">{{ cta_label or 'فتح بوابة العقد' }}</a>
+</td></tr></table>
+{% endif %}
+
+<p style="margin-top:20px;color:#64748B;font-size:12.5px;border-top:1px solid #E2E8F0;padding-top:12px;line-height:1.8">
+إشعار من {{ contract.company.name if contract.company else 'نظام مرصود' }} لمتابعة تنفيذ عقدكم.
+للرد أو الاستفسار، ردّوا على هذا الإيميل أو تواصلوا مع مدير المشروع.</p>
 {% endblock %}
