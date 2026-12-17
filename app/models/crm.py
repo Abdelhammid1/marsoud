@@ -552,6 +552,11 @@ class Task(db.Model):
         nullable=True, index=True,
     )
 
+    # MARSOUD-CONTRACTS-01 (Abdelhamid 2026-12-17) — ticket
+    # classification: task / bug / feature / change_request /
+    # support. Nullable: legacy tasks stay unclassified.
+    task_type = db.Column(db.String(20), nullable=True, index=True)
+
     company = db.relationship("Company")
     project = db.relationship("Project", foreign_keys=[project_id], backref="tasks")
     milestone = db.relationship("Milestone", foreign_keys=[milestone_id])

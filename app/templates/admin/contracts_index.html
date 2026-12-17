@@ -1,0 +1,29 @@
+{% extends "admin/base.html" %}
+{% block page_title %}وحدة العقود — إدارة المنصة{% endblock %}
+{% block content %}
+<h2>وحدة العقود وتشغيل المشاريع</h2>
+<p>حالة الوحدة على المنصة: <strong>{{ 'مفعّلة' if stats.module_enabled else 'متوقفة (kill switch)' }}</strong> —
+  التحكم من <a href="{{ url_for('superadmin.feature_flags_index') }}">مفاتيح الميزات</a>،
+  والتفعيل/التعطيل لكل شركة من <a href="{{ url_for('superadmin.overrides_index') }}">استثناءات الشركات</a>،
+  وحدود الخطط من <a href="{{ url_for('superadmin.plans_index') }}">الباقات</a> (الوحدة ضمن Growth وPro).</p>
+<div class="card p-6 mb-4">
+  <p>شركات تستخدم الوحدة: {{ stats.companies_using }} · عقود: {{ stats.contracts }}
+     (نشطة {{ stats.active }}) · سبرنتات: {{ stats.sprints }} ·
+     دفعات مستحقة: {{ stats.due_payments }} ·
+     إيميلات عميل مرسلة: {{ stats.emails_sent }} (log-only: {{ stats.emails_log_only }})</p>
+</div>
+<div class="card p-6">
+  <table class="data-table">
+    <thead><tr><th>الشركة</th><th>عقود</th><th>نشطة</th><th>سبرنتات</th><th>مقبولة</th><th>دفعات مستحقة</th><th>إيميلات</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr><td>{{ r.company.name if r.company else '—' }} (#{{ r.company.id if r.company }})</td>
+          <td>{{ r.total }}</td><td>{{ r.active }}</td><td>{{ r.sprints }}</td>
+          <td>{{ r.accepted_sprints }}</td><td>{{ r.due_payments }}</td><td>{{ r.emails }}</td></tr>
+    {% else %}
+      <tr><td colspan="7">لا عقود بعد في أي شركة.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -293,6 +293,12 @@ def tick():
             return sync_all_calendar_integrations()
         summary["calendar_sync"] = _run("calendar_sync", _calendar_sync)
 
+        def _contract_reminders():
+            from app.services.contracts import process_contract_reminders
+            return process_contract_reminders()
+        summary["contract_review_reminders"] = _run(
+            "contract_review_reminders", _contract_reminders)
+
         # Attach the full summary to the __tick__ tracker row so a
         # human reading /admin/ops-health can see the whole payload
         # at a glance.

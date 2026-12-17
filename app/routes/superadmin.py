@@ -1828,6 +1828,56 @@ def rejected_signups_unblock_email():
 # module on/off. Super-admin picks a module + optional reason;
 # every non-super-admin request into that module gets the friendly
 # 503 page. Cache invalidates immediately on save.
+
+# MARSOUD-CONTRACTS-01 (Abdelhamid 2026-12-17) — superadmin layer for
+# the contracts module: cross-company visibility + usage stats.
+# Enable/disable per company stays on the generic surfaces (feature
+# flags kill-switch, company overrides, plan modules) — this page
+# links to them and shows the numbers they act on.
+@bp.route("/contracts")
+@login_required
+@superadmin_required
+def contracts_index():
+    from app.models import (
+        Contract, ContractSprint, ContractPayment, ContractEmailLog,
+        ContractStatus, SprintStatus, PaymentStatus,
+    )
+    from app.services.feature_flags import is_module_enabled
+    contracts = Contract.query.filter(Contract.deleted_at.is_(None)).all()
+    by_company = {}
+    for c in contracts:
+        row = by_company.setdefault(c.company_id, {
+            "company": c.company, "total": 0, "active": 0,
+            "sprints": 0, "accepted_sprints": 0, "due_payments": 0,
+            "emails": 0})
+        row["total"] += 1
+        if c.status == ContractStatus.ACTIVE:
+            row["active"] += 1
+        row["sprints"] += len(c.sprints)
+        row["accepted_sprints"] += sum(
+            1 for s in c.sprints if s.status == SprintStatus.ACCEPTED)
+        row["due_payments"] += sum(
+            1 for p in c.payments if p.status == PaymentStatus.DUE)
+        row["emails"] += len(c.email_logs)
+    stats = {
+        "companies_using": len(by_company),
+        "contracts": len(contracts),
+        "active": sum(1 for c in contracts
+                      if c.status == ContractStatus.ACTIVE),
+        "sprints": ContractSprint.query.count(),
+        "due_payments": ContractPayment.query.filter_by(
+            status=PaymentStatus.DUE).count(),
+        "emails_sent": ContractEmailLog.query.filter_by(
+            status="sent").count(),
+        "emails_log_only": ContractEmailLog.query.filter_by(
+            status="log_only").count(),
+        "module_enabled": is_module_enabled("contracts"),
+    }
+    return render_template("admin/contracts_index.html", stats=stats,
+                           rows=sorted(by_company.values(),
+                                       key=lambda r: -r["total"]))
+
+
 @bp.route("/feature-flags", methods=["GET", "POST"])
 @login_required
 @superadmin_required

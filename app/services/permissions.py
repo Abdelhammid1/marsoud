@@ -173,6 +173,12 @@ P = {
     # matches the "put it away" being an ownership decision.
     "projects.archive": {"owner", "admin", "project_manager"},
 
+    # ─── Contracts (MARSOUD-CONTRACTS-01, Abdelhamid 2026-12-17) ───
+    "contracts.view":   {"owner", "admin", "ceo", "project_manager",
+                         "sales_manager"},
+    "contracts.create": {"owner", "admin", "project_manager"},
+    "contracts.manage": {"owner", "admin", "project_manager"},
+
     # ─── Tasks ─────────────────────────────────────────────────────────
     # ASMAA-FIX 2026-07-03 — broadened .view + .manage to every
     # business-user role. Tasks aren't a financial action, and any

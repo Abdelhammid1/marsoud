@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}عقد جديد{% endblock %}
+{% block content %}
+{{ ui.page_header("عقد جديد", subtitle="العقد يرتبط بعميل ومشروع إلزاميًا — إن لم تختر مشروعًا يُنشأ تلقائيًا.") }}
+<form method="POST" class="card p-6 space-y-4">
+  <div><label class="block text-xs font-semibold mb-1">عنوان العقد *</label>
+    <input name="title" required class="input w-full"></div>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div><label class="block text-xs font-semibold mb-1">العميل *</label>
+      <select name="customer_id" required class="select w-full">
+        {% for cu in customers %}<option value="{{ cu.id }}">{{ cu.name }}{% if cu.email %} — {{ cu.email }}{% endif %}</option>{% endfor %}
+      </select></div>
+    <div><label class="block text-xs font-semibold mb-1">المشروع (اختياري)</label>
+      <select name="project_id" class="select w-full">
+        <option value="">إنشاء مشروع تلقائيًا من العقد</option>
+        {% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+      </select></div>
+    <div><label class="block text-xs font-semibold mb-1">رقم العقد</label>
+      <input name="contract_number" class="input w-full"></div>
+    <div><label class="block text-xs font-semibold mb-1">تاريخ البدء *</label>
+      <input type="date" name="start_date" required class="input w-full"></div>
+    <div><label class="block text-xs font-semibold mb-1">القيمة</label>
+      <input type="number" step="0.01" name="value" class="input w-full"></div>
+    <div><label class="block text-xs font-semibold mb-1">العملة</label>
+      <input name="currency" value="SAR" class="input w-full"></div>
+    <div><label class="block text-xs font-semibold mb-1">مهلة مراجعة العميل (أيام عمل)</label>
+      <input type="number" name="review_days" value="5" min="1" class="input w-full"></div>
+    <div><label class="block text-xs font-semibold mb-1">مهلة إعادة المراجعة (أيام عمل)</label>
+      <input type="number" name="rereview_days" value="3" min="1" class="input w-full"></div>
+  </div>
+  <div><label class="block text-xs font-semibold mb-1">إيميلات إضافية للعميل (مفصولة بفاصلة)</label>
+    <input name="notify_emails" class="input w-full"></div>
+  <div><label class="block text-xs font-semibold mb-1">رابط ملف العقد الموقّع</label>
+    <input name="document_url" class="input w-full"></div>
+  <label class="flex items-center gap-2 text-sm">
+    <input type="checkbox" name="notify_client" checked> إرسال إيميلات الأحداث والتقدم للعميل
+  </label>
+  <div><label class="block text-xs font-semibold mb-1">ملاحظات</label>
+    <textarea name="notes" class="input w-full" rows="3"></textarea></div>
+  <button type="submit" class="btn-primary">إنشاء العقد</button>
+</form>
+{% endblock %}
