@@ -1,5 +1,14 @@
 # مرصود (Marsoud)
 
+## خريطة النظام وقواعد التطوير — اقرأ أولًا
+
+قبل أي عمل على مرصود، اقرأ:
+
+- **[خريطة النظام والمميزات](docs/system-map.md)** — كل ما في النظام مرتبًا بالمجالات، وما لا يوجد بعد، وما هو مخطط.
+- **[قواعد التطوير والتوثيق](docs/development-rules.md)** — القاعدة الملزمة: أي حاجة تنضاف أو تتعدل لازم تنكتب في خريطة النظام في نفس المهمة.
+- **[فحوصات توثيق ناقصة](docs/documentation-backlog.md)** — ما لم يُفحص من الكود بعد، حتى يكتمل توثيق كل شيء في النظام.
+
+
 A Flask-based accounting platform for small and medium businesses in the MENA region. Arabic-first UI, Saudi VAT-compliant, with an AI accountant powered by Claude.
 
 ## Features
