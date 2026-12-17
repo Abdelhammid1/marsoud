@@ -117,7 +117,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     // the button did nothing. Cleared as soon as _tryLocation
     // returns.
     final progress = messenger.showSnackBar(const SnackBar(
-      content: Text('📍 جاري تحديد موقعك...'),
+      content: Text('جاري تحديد موقعك...'),
       duration: Duration(seconds: 40),
     ));
     try {
@@ -273,7 +273,7 @@ class _TodayCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Text('🕐', style: TextStyle(fontSize: 18)),
+              const Text('', style: TextStyle(fontSize: 18)),
               const SizedBox(width: 8),
               const Text(
                 'اليوم',
@@ -371,7 +371,7 @@ class _MarginsCard extends StatelessWidget {
           if (remainingPoolMin != null)
             Expanded(
               child: _MetricTile(
-                emoji: '⏳',
+                icon: Icons.hourglass_empty,
                 value: '$remainingPoolMin د',
                 label: 'الرصيد المسموح للتأخير هذا الشهر',
                 color: BrandColors.emerald700,
@@ -382,7 +382,7 @@ class _MarginsCard extends StatelessWidget {
           if (remainingPerms != null)
             Expanded(
               child: _MetricTile(
-                emoji: '📝',
+                icon: Icons.edit_note_outlined,
                 value: '$remainingPerms',
                 label: 'استئذانات متبقية',
                 color: BrandColors.blue700,
@@ -395,12 +395,12 @@ class _MarginsCard extends StatelessWidget {
 }
 
 class _MetricTile extends StatelessWidget {
-  final String emoji;
+  final IconData icon;
   final String value;
   final String label;
   final Color color;
   const _MetricTile({
-    required this.emoji,
+    required this.icon,
     required this.value,
     required this.label,
     required this.color,
@@ -416,7 +416,7 @@ class _MetricTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Text(emoji, style: const TextStyle(fontSize: 18)),
+          Icon(icon, size: 18, color: BrandColors.emerald700),
           const SizedBox(height: 4),
           Text(
             value,
@@ -461,7 +461,7 @@ class _MonthlyCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Text('🗓', style: TextStyle(fontSize: 18)),
+              const Text('', style: TextStyle(fontSize: 18)),
               const SizedBox(width: 8),
               const Text(
                 'هذا الشهر',

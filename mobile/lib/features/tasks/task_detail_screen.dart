@@ -113,7 +113,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
           padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
           children: [
             SectionCard(
-              emoji: '✅',
+              icon: Icons.check_circle_outline,
               title: t['title']?.toString() ?? '—',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -175,7 +175,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
             ),
             const SizedBox(height: 12),
             SectionCard(
-              emoji: '🚦',
+              icon: Icons.flag_outlined,
               title: 'الحالة',
               child: Column(
                 children: [
@@ -198,7 +198,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
             if (assignees.isNotEmpty) ...[
               const SizedBox(height: 12),
               SectionCard(
-                emoji: '👥',
+                icon: Icons.people_outline,
                 title: 'المكلَّفون',
                 child: Wrap(
                   spacing: 6, runSpacing: 6,
@@ -211,7 +211,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
             ],
             const SizedBox(height: 12),
             SectionCard(
-              emoji: '💬',
+              icon: Icons.chat_bubble_outline,
               title: 'التعليقات',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -262,13 +262,13 @@ class _StatusOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (bg, fg, label) = switch (status) {
-      'TODO' => (BrandColors.slate100, BrandColors.slate700, '📋 جديد'),
+      'TODO' => (BrandColors.slate100, BrandColors.slate700, 'جديد'),
       'IN_PROGRESS' =>
-        (BrandColors.blue100, BrandColors.blue700, '⚡ قيد التنفيذ'),
-      'REVIEW' => (BrandColors.amber50, BrandColors.amber700, '👀 مراجعة'),
-      'BLOCKED' => (BrandColors.red50, BrandColors.red700, '⛔ متوقفة'),
+        (BrandColors.blue100, BrandColors.blue700, 'قيد التنفيذ'),
+      'REVIEW' => (BrandColors.amber50, BrandColors.amber700, 'مراجعة'),
+      'BLOCKED' => (BrandColors.red50, BrandColors.red700, 'متوقفة'),
       'DONE' =>
-        (BrandColors.emerald100, BrandColors.emerald700, '✅ منجزة'),
+        (BrandColors.emerald100, BrandColors.emerald700, 'منجزة'),
       _ => (BrandColors.slate100, BrandColors.slate700, status),
     };
     return Padding(

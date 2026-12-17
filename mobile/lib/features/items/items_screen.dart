@@ -40,7 +40,7 @@ class ItemsScreen extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
               SectionCard(
-                emoji: '📦',
+                icon: Icons.inventory_2_outlined,
                 title: 'طلب استلام عنصر',
                 child: available.isEmpty
                     ? const EmptyState(
@@ -54,7 +54,7 @@ class ItemsScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               SectionCard(
-                emoji: '📝',
+                icon: Icons.edit_note_outlined,
                 title: 'طلباتي',
                 child: requests.isEmpty
                     ? const EmptyState(
@@ -70,7 +70,7 @@ class ItemsScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               SectionCard(
-                emoji: '🗃',
+                icon: Icons.archive_outlined,
                 title: 'عهدي الحالية والسابقة',
                 child: custodies.isEmpty
                     ? const EmptyState(

@@ -154,7 +154,7 @@ class _DailyReportDetailScreenState
           padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
           children: [
             SectionCard(
-              emoji: '📝',
+              icon: Icons.edit_note_outlined,
               title: 'تقرير يوم $date',
               subtitle: isDraft
                   ? 'مسودة — راجع، أضف ملاحظاتك، وارسل نهائياً للمالك.'

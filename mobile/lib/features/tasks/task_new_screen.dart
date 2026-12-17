@@ -79,7 +79,7 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
-                '✅ مهمة جديدة',
+                'مهمة جديدة',
                 style: TextStyle(
                   color: BrandColors.navy900,
                   fontSize: 18,

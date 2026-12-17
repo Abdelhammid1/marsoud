@@ -35,6 +35,12 @@ class Env {
   static String get webBaseUrl =>
       _webBaseUrl.isNotEmpty ? _webBaseUrl : apiBaseUrl;
 
+  /// MARSOUD-MOBILE-FOUNDATION-CRM-01 — tracked Manasety-for-
+  /// business link behind the «تطوير منصتي» footer, supplied by
+  /// the owner (2026-12-17). Keep verbatim for attribution.
+  static const String manasetyBusinessUrl =
+      'https://manasety.ai/business?utm_source=Marsoudapp';
+
   /// True when running against a local dev server. Used to relax certain
   /// UX warnings (e.g. HTTP → HTTPS) that would otherwise noise-up dev.
   ///

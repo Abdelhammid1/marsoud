@@ -33,7 +33,7 @@ class ArchiveScreen extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
               SectionCard(
-                emoji: '🗂',
+                icon: Icons.archive_outlined,
                 title: 'أرشيف مهامي',
                 subtitle:
                     'المهام اللي كانت مسندة لك أو أنشأتها وتم إغلاقها. '

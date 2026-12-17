@@ -35,7 +35,7 @@ class ProjectsScreen extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
               SectionCard(
-                emoji: '📂',
+                icon: Icons.folder_outlined,
                 title: 'المشاريع',
                 subtitle:
                     'كل مشاريع الشركة النشطة. اضغط أي واحد لتشوف مهامه.',

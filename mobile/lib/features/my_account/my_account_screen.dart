@@ -2,12 +2,12 @@
 //
 // Structure, top → bottom (mirrors the web):
 //   1. Identity card + horizontal tab-strip (7 anchors)
-//   2. 📋 بياناتي — 2-col profile data grid
-//   3. 🌴 رصيد الإجازات — grid of mini leave-type cards + past-requests table
-//   4. 🕐 الحضور والانصراف — in/out summary + inline note
-//   5. 💵 السلف — 4-metric grid OR "no active advance" placeholder
-//   6. 💰 قسائم الرواتب — table of periods with net + PDF button
-//   7. 🔒 تغيير كلمة السر — old/new/confirm form
+//   2. بياناتي — 2-col profile data grid
+//   3. رصيد الإجازات — grid of mini leave-type cards + past-requests table
+//   4. الحضور والانصراف — in/out summary + inline note
+//   5. السلف — 4-metric grid OR "no active advance" placeholder
+//   6. قسائم الرواتب — table of periods with net + PDF button
+//   7. تغيير كلمة السر — old/new/confirm form
 //
 // Anchors work by scrolling to their GlobalKey; matches how the web
 // uses `href="#mydata"` etc. The الحضور tab navigates to /attendance
@@ -24,6 +24,7 @@ import '../../data/api_client.dart';
 import '../../data/biometric_service.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/gradient_button.dart';
+import '../../widgets/module_card.dart';
 
 final _accountProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
     (ref) => ref.watch(myAccountRepoProvider).account());
@@ -105,7 +106,7 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
               const SizedBox(height: 16),
               _SectionCard(
                 key: _kMydata,
-                emoji: '📋',
+                icon: Icons.assignment_outlined,
                 title: 'بياناتي',
                 subtitle:
                     'تعديل الاسم/الجوال/الإيميل من إدارة الموارد البشرية',
@@ -114,7 +115,7 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
               const SizedBox(height: 12),
               _SectionCard(
                 key: _kLeaves,
-                emoji: '🌴',
+                icon: Icons.beach_access_outlined,
                 title: 'رصيد الإجازات',
                 trailingText:
                     'السنة الحالية: ${types.length} نوع متاح',
@@ -126,14 +127,14 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
               ),
               const SizedBox(height: 12),
               _SectionCard(
-                emoji: '🕐',
+                icon: Icons.schedule_outlined,
                 title: 'الحضور والانصراف',
                 child: _AttendanceInlineCard(todayCi: todayCi),
               ),
               const SizedBox(height: 12),
               _SectionCard(
                 key: _kAdvances,
-                emoji: '💵',
+                icon: Icons.payments_outlined,
                 title: 'السلف',
                 child: _AdvancesBody(
                   advance: activeAdv,
@@ -143,14 +144,14 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
               const SizedBox(height: 12),
               _SectionCard(
                 key: _kPayslips,
-                emoji: '💰',
+                icon: Icons.account_balance_wallet_outlined,
                 title: 'قسائم الرواتب',
                 child: _PayslipsTable(slips: slips),
               ),
               const SizedBox(height: 12),
               _SectionCard(
                 key: _kPassword,
-                emoji: '🔒',
+                icon: Icons.lock_outline,
                 title: 'تغيير كلمة السر',
                 subtitle:
                     'أدخل كلمة السر القديمة أولاً، ثم الجديدة مرتين للتأكيد. كلمة السر لازم تكون 6 أحرف على الأقل.',
@@ -165,7 +166,7 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
               // happens on the same backend the app authenticates
               // against so the account really goes away.
               _SectionCard(
-                emoji: '🔐',
+                icon: Icons.lock_outline,
                 title: 'الخصوصية والحساب',
                 subtitle:
                     'روابط إلزامية للامتثال لسياسات المتاجر — سياسة الخصوصية + حذف الحساب نهائياً.',
@@ -178,6 +179,7 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
               // credential, so we don't offer a setting the user
               // can't actually turn on.
               const _BiometricSection(),
+              const DeveloperFooter(),
             ],
           ),
         );
@@ -195,14 +197,14 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
 
 // ═════ Section card wrapper — matches `.card p-6 mb-4` ═════════════
 class _SectionCard extends StatelessWidget {
-  final String? emoji;
+  final IconData? icon;
   final String title;
   final String? subtitle;
   final String? trailingText;
   final Widget child;
   const _SectionCard({
     super.key,
-    this.emoji,
+    this.icon,
     required this.title,
     this.subtitle,
     this.trailingText,
@@ -223,8 +225,8 @@ class _SectionCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (emoji != null) ...[
-                Text(emoji!, style: const TextStyle(fontSize: 18)),
+              if (icon != null) ...[
+                Icon(icon!, size: 18, color: BrandColors.emerald700),
                 const SizedBox(width: 8),
               ],
               Expanded(
@@ -372,12 +374,12 @@ class _TabsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tabs = <_TabDef>[
-      _TabDef('📋 بياناتي', onData, active: true),
-      _TabDef('🕐 الحضور', onAttendance),
-      _TabDef('💵 السلف', onAdvances),
-      _TabDef('💰 القسائم', onPayslips),
-      _TabDef('📜 سجل نشاطي', onActivity),
-      _TabDef('🔒 كلمة السر', onPassword),
+      _TabDef('بياناتي', onData, active: true),
+      _TabDef('الحضور', onAttendance),
+      _TabDef('السلف', onAdvances),
+      _TabDef('القسائم', onPayslips),
+      _TabDef('سجل نشاطي', onActivity),
+      _TabDef('كلمة السر', onPassword),
     ];
     return Container(
       decoration: BoxDecoration(
@@ -846,7 +848,7 @@ class _AdvancesBody extends StatelessWidget {
             ),
             child: const Row(
               children: [
-                Text('💡', style: TextStyle(fontSize: 18)),
+                Text('', style: TextStyle(fontSize: 18)),
                 SizedBox(width: 10),
                 // MARSOUD-MOBILE-SHIP-READY-01 (M2) — was
                 // "قريباً" but /requests already has a live
@@ -1431,7 +1433,7 @@ class _BiometricSectionState extends ConsumerState<_BiometricSection> {
       return const SizedBox.shrink();
     }
     return _SectionCard(
-      emoji: '🔒',
+      icon: Icons.lock_outline,
       title: 'قفل التطبيق بالبصمة / Face ID',
       subtitle:
           'لما يبقى مفعّل، هيتطلب منك تأكيد هويتك في كل مرة تفتح التطبيق.',

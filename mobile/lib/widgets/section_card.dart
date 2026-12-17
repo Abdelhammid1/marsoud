@@ -6,14 +6,14 @@ import '../app/theme.dart';
 
 class SectionCard extends StatelessWidget {
   final String? title;
-  final String? emoji;
+  final IconData? icon;
   final String? subtitle;
   final Widget child;
   final EdgeInsets padding;
   const SectionCard({
     super.key,
     this.title,
-    this.emoji,
+    this.icon,
     this.subtitle,
     required this.child,
     this.padding = const EdgeInsets.all(18),
@@ -33,8 +33,8 @@ class SectionCard extends StatelessWidget {
           if (title != null) ...[
             Row(
               children: [
-                if (emoji != null) ...[
-                  Text(emoji!, style: const TextStyle(fontSize: 18)),
+                if (icon != null) ...[
+                  Icon(icon!, size: 18, color: BrandColors.emerald700),
                   const SizedBox(width: 8),
                 ],
                 Expanded(

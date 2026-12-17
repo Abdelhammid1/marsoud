@@ -35,7 +35,7 @@ class DailyReportsScreen extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
               SectionCard(
-                emoji: '📝',
+                icon: Icons.edit_note_outlined,
                 title: 'تقاريري اليومية',
                 subtitle:
                     'تقارير تلقائية بيتم بناؤها في نهاية كل يوم من نشاطك. راجعها، أضف ملاحظاتك، وأرسلها للمالك.',
@@ -95,7 +95,7 @@ class _ReportRow extends StatelessWidget {
             ),
             alignment: Alignment.center,
             child: Text(
-              isDraft ? '📝' : '✅',
+              isDraft ? '' : '',
               style: const TextStyle(fontSize: 18),
             ),
           ),

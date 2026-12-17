@@ -97,11 +97,11 @@ class _MeetingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final source = meeting['source']?.toString() ?? '';
-    final icon = source == 'lead_activity' ? '🎯' : '📅';
+    final icon = source == 'lead_activity' ? Icons.track_changes_outlined : Icons.calendar_month_outlined;
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
-        leading: Text(icon, style: const TextStyle(fontSize: 22)),
+        leading: Icon(icon, size: 22, color: BrandColors.emerald700),
         title: Text(meeting['title']?.toString() ?? '',
             style: const TextStyle(
                 fontWeight: FontWeight.w700, fontSize: 13)),
@@ -119,7 +119,7 @@ class _MeetingCard extends StatelessWidget {
                   color: BrandColors.slate500),
             ),
             if ((meeting['location'] ?? '').toString().isNotEmpty)
-              Text('📍 ${meeting['location']}',
+              Text('${meeting['location']}',
                   style: const TextStyle(
                       fontSize: 11, color: BrandColors.slate500)),
           ],

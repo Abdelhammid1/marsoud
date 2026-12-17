@@ -151,13 +151,13 @@ class _ReacceptTermsScreenState
                     _HeaderCard(version: _content['terms_version'] ?? ''),
                     const SizedBox(height: 16),
                     _ContentCard(
-                      icon: '📄',
+                      icon: Icons.description_outlined,
                       title: 'شروط وأحكام الاستخدام',
                       html: _content['terms_html'] ?? '',
                     ),
                     const SizedBox(height: 12),
                     _ContentCard(
-                      icon: '🔒',
+                      icon: Icons.privacy_tip_outlined,
                       title: 'سياسة الخصوصية',
                       html: _content['privacy_html'] ?? '',
                     ),
@@ -264,7 +264,7 @@ class _HeaderCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Text('📄',
+              const Text('',
                   style: TextStyle(fontSize: 18)),
               const SizedBox(width: 8),
               const Expanded(
@@ -312,7 +312,7 @@ class _ContentCard extends StatelessWidget {
     required this.html,
   });
 
-  final String icon;
+  final IconData icon;
   final String title;
   final String html;
 
@@ -335,7 +335,7 @@ class _ContentCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text(icon, style: const TextStyle(fontSize: 18)),
+              Icon(icon, size: 18, color: BrandColors.emerald700),
               const SizedBox(width: 8),
               Text(
                 title,
