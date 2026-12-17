@@ -170,6 +170,14 @@ from app.models.crm import (
     TaskComment, TaskActivityLog, task_assignees,
     LeadComment,
 )
+# MARSOUD-CONTRACTS-01 (Abdelhamid 2026-12-17).
+from app.models.contract import (
+    Contract, ContractSprint, SprintAcceptanceItem, ContractPayment,
+    ContractDelivery, ContractChangeRequest, ContractEvent,
+    ContractEmailLog, ContractReminderSent,
+    ContractStatus, SprintStatus, PaymentStatus, DeliveryStatus,
+    ChangeRequestStatus, TASK_TYPES, TASK_TYPE_LABELS_AR,
+)
 from app.models.task_schedule import (
     TaskSchedule, task_schedule_assignees,
     RECURRENCE_ONCE, RECURRENCE_DAILY, RECURRENCE_KINDS,

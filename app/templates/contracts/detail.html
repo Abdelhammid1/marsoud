@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}{{ contract.title }}{% endblock %}
+{% block content %}
+{{ ui.page_header(contract.title, subtitle="العميل: " ~ (contract.customer.name if contract.customer else '—')) }}
+<div class="card p-6 mb-4">
+  <div class="flex flex-wrap gap-4 items-center">
+    <span class="badge {{ contract.status.badge_class }}">{{ contract.status.label_ar }}</span>
+    <span>القيمة: {{ contract.value }} ← المعدّلة: <strong>{{ contract.adjusted_value }} {{ contract.currency }}</strong></span>
+    <span>المشروع: {% if contract.project %}<a href="{{ url_for('projects.detail', project_id=contract.project.id) }}">{{ contract.project.name }}</a>{% else %}—{% endif %}</span>
+    <span>مهلة المراجعة: {{ contract.review_days }} أيام عمل / إعادة: {{ contract.rereview_days }}</span>
+  </div>
+  <p class="mt-3 font-semibold">{{ ball.label }}{% if ball.days_left is not none %} — متبقٍ {{ ball.days_left }} يوم عمل{% endif %}</p>
+  {% if next_payment %}<p>الدفعة التالية: {{ next_payment.title }} — {{ next_payment.amount }} {{ contract.currency }} ({{ next_payment.status.label_ar }}{% if next_payment.due_date %}، {{ next_payment.due_date }}{% endif %})</p>{% endif %}
+  {% if has_permission('contracts.manage') %}
+  <div class="flex flex-wrap gap-2 mt-4">
+    {% if contract.status.value in ('draft','paused') %}
+    <form method="POST" action="{{ url_for('contracts.activate', contract_id=contract.id) }}"><button class="btn-primary text-sm">تفعيل العقد</button></form>
+    {% endif %}
+    {% if contract.status.value == 'active' %}
+    <form method="POST" action="{{ url_for('contracts.pause', contract_id=contract.id) }}"><button class="btn-secondary text-sm">إيقاف مؤقت</button></form>
+    <form method="POST" action="{{ url_for('contracts.weekly_digest', contract_id=contract.id) }}"><button class="btn-secondary text-sm">إرسال ملخص تقدم للعميل</button></form>
+    {% endif %}
+    <form method="POST" action="{{ url_for('contracts.delete', contract_id=contract.id) }}" onsubmit="return confirm('حذف العقد؟')"><button class="btn-secondary text-sm">حذف</button></form>
+  </div>
+  {% endif %}
+</div>
+
+<div class="card p-6 mb-4">
+  <h3 class="font-bold mb-3">السبرنتات — الأساسي مقابل المتوقع</h3>
+  {% for s in contract.sprints %}
+  <div class="border rounded p-4 mb-3">
+    <div class="flex flex-wrap gap-3 items-center">
+      <strong>{{ s.seq }}. {{ s.title }}</strong>
+      <span class="badge {{ s.status.badge_class }}">{{ s.status.label_ar }}</span>
+      <span class="text-sm">أساسي: {{ s.baseline_start or '—' }} ← {{ s.baseline_end or '—' }}</span>
+      <span class="text-sm">متوقع: {{ s.forecast_start or '—' }} ← {{ s.forecast_end or '—' }}</span>
+      <span class="text-sm">إنجاز داخلي: {{ progress[s.id][0] }}% ({{ progress[s.id][1] }}/{{ progress[s.id][2] }})</span>
+    </div>
+    {% if s.goal %}<p class="text-sm mt-1">{{ s.goal }}</p>{% endif %}
+    {% if s.acceptance_items %}
+    <div class="mt-2"><strong class="text-sm">بنود القبول:</strong>
+      {% for i in s.acceptance_items %}
+      <form method="POST" action="{{ url_for('contracts.acceptance_toggle', contract_id=contract.id, item_id=i.id) }}" class="inline">
+        <button class="btn-secondary text-xs">{{ '✅' if i.is_met else '⬜' }} {{ i.text }}</button>
+      </form>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if tasks.get(s.id) %}
+    <div class="mt-2 text-sm"><strong>المهام الداخلية:</strong>
+      <ul>{% for t in tasks[s.id] %}<li>{{ t.title }} — {{ task_type_labels.get(t.task_type, 'غير مصنفة') }} — {{ t.status.label_ar }}{% if t.deadline %} — {{ t.deadline }}{% endif %}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    {% if s.deliveries %}
+    <div class="mt-2 text-sm"><strong>دورات التسليم:</strong>
+      <ul>{% for d in s.deliveries %}<li>دورة {{ d.cycle_no }}: سُلّم {{ d.delivered_at.date() }}، مهلة مراجعة {{ d.review_deadline }} — {{ d.status.label_ar }}{% if d.client_replied_at %}، رد العميل {{ d.client_replied_at.date() }}{% endif %}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    {% if has_permission('contracts.manage') %}
+    <div class="flex flex-wrap gap-2 mt-3">
+      {% if s.status.value == 'planned' %}
+      <form method="POST" action="{{ url_for('contracts.sprint_start', contract_id=contract.id, sprint_id=s.id) }}"><button class="btn-secondary text-sm">بدء السبرنت</button></form>
+      {% endif %}
+      {% if s.status.value in ('in_progress','rework') %}
+      <form method="POST" action="{{ url_for('contracts.sprint_deliver', contract_id=contract.id, sprint_id=s.id) }}" class="flex gap-2 items-center">
+        <label class="text-xs"><input type="checkbox" name="force"> تجاوز مهام غير منتهية</label>
+        <input name="force_reason" placeholder="سبب التجاوز" class="input text-sm">
+        <button class="btn-primary text-sm">{{ 'إعادة تسليم' if s.status.value == 'rework' else 'تسليم للعميل' }}</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if s.status.value == 'in_review' %}
+    <form method="POST" action="{{ url_for('contracts.sprint_reply', contract_id=contract.id, sprint_id=s.id) }}" class="flex flex-wrap gap-2 mt-3 items-end">
+      <select name="reply_type" class="select text-sm"><option value="accepted">قبول العميل</option><option value="issues">ملاحظات</option></select>
+      <input type="date" name="replied_on" class="input text-sm">
+      <select name="classification" class="select text-sm"><option value="defect">عيب</option><option value="change_request">طلب تغيير</option><option value="mixed">مختلط</option></select>
+      <input type="number" name="fix_days" placeholder="أيام إصلاح" class="input text-sm">
+      <input name="issues_text" placeholder="نص الملاحظات" class="input text-sm flex-1">
+      <button class="btn-primary text-sm">تسجيل رد العميل</button>
+    </form>
+    {% endif %}
+    <form method="POST" action="{{ url_for('contracts.acceptance_new', contract_id=contract.id, sprint_id=s.id) }}" class="flex gap-2 mt-2">
+      <input name="text" placeholder="بند قبول جديد" required class="input text-sm flex-1">
+      <button class="btn-secondary text-sm">+ بند قبول</button>
+    </form>
+    <form method="POST" action="{{ url_for('contracts.sprint_task_new', contract_id=contract.id, sprint_id=s.id) }}" class="flex flex-wrap gap-2 mt-2">
+      <input name="title" placeholder="مهمة داخلية جديدة" required class="input text-sm flex-1">
+      <select name="task_type" class="select text-sm">{% for tt in task_types %}<option value="{{ tt }}">{{ task_type_labels[tt] }}</option>{% endfor %}</select>
+      <select name="assigned_to_id" class="select text-sm">{% for u in users %}<option value="{{ u.id }}">{{ u.full_name }}</option>{% endfor %}</select>
+      <button class="btn-secondary text-sm">+ مهمة داخلية</button>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}<p>لا سبرنتات بعد.</p>{% endfor %}
+  {% if has_permission('contracts.manage') %}
+  <form method="POST" action="{{ url_for('contracts.sprint_new', contract_id=contract.id) }}" class="flex flex-wrap gap-2">
+    <input name="title" placeholder="عنوان السبرنت" required class="input text-sm flex-1">
+    <input name="goal" placeholder="الهدف" class="input text-sm flex-1">
+    <input type="number" name="duration_days" value="5" min="1" class="input text-sm">
+    <button class="btn-primary text-sm">+ سبرنت</button>
+  </form>
+  {% endif %}
+</div>
+
+<div class="card p-6 mb-4">
+  <h3 class="font-bold mb-3">الدفعات</h3>
+  <table class="data-table"><thead><tr><th>الدفعة</th><th>المبلغ</th><th>المحفز</th><th>الاستحقاق</th><th>الحالة</th><th></th></tr></thead>
+  <tbody>{% for p in contract.payments %}
+    <tr><td>{{ p.title }}</td><td>{{ p.amount }} {{ contract.currency }}</td><td>{{ p.trigger }}</td>
+    <td>{{ p.due_date or '—' }}</td><td><span class="badge {{ p.status.badge_class }}">{{ p.status.label_ar }}</span></td>
+    <td>{% if has_permission('contracts.manage') %}
+      <form method="POST" action="{{ url_for('contracts.payment_status', contract_id=contract.id, payment_id=p.id) }}" class="flex gap-1">
+        <select name="status" class="select text-xs"><option value="due">مستحقة</option><option value="paid">مدفوعة</option><option value="waived">معفاة</option><option value="scheduled">مجدولة</option></select>
+        <button class="btn-secondary text-xs">تحديث</button></form>{% endif %}</td></tr>
+  {% endfor %}</tbody></table>
+  {% if has_permission('contracts.manage') %}
+  <form method="POST" action="{{ url_for('contracts.payment_new', contract_id=contract.id) }}" class="flex flex-wrap gap-2 mt-3">
+    <input name="title" placeholder="عنوان الدفعة" required class="input text-sm">
+    <input type="number" step="0.01" name="amount" placeholder="المبلغ" class="input text-sm">
+    <input type="number" step="0.01" name="percent" placeholder="أو نسبة %" class="input text-sm">
+    <select name="trigger" class="select text-sm"><option value="on_acceptance">عند قبول سبرنت</option><option value="on_delivery">عند التسليم</option><option value="fixed_date">تاريخ ثابت</option></select>
+    <select name="sprint_id" class="select text-sm"><option value="">بدون سبرنت</option>{% for s in contract.sprints %}<option value="{{ s.id }}">{{ s.title }}</option>{% endfor %}</select>
+    <input type="date" name="due_date" class="input text-sm">
+    <button class="btn-primary text-sm">+ دفعة</button>
+  </form>{% endif %}
+</div>
+
+<div class="card p-6 mb-4">
+  <h3 class="font-bold mb-3">طلبات التغيير</h3>
+  {% for cr in contract.change_requests %}
+  <div class="flex flex-wrap gap-3 items-center mb-2">
+    <strong>{{ cr.title }}</strong><span class="badge {{ cr.status.badge_class }}">{{ cr.status.label_ar }}</span>
+    <span>{{ cr.days_impact }} يوم / {{ cr.value_impact }} {{ contract.currency }}</span>
+    {% if cr.status.value == 'proposed' and has_permission('contracts.manage') %}
+    <form method="POST" action="{{ url_for('contracts.change_request_decide', contract_id=contract.id, cr_id=cr.id) }}" class="flex gap-1">
+      <button name="decision" value="approve" class="btn-primary text-xs">اعتماد</button>
+      <button name="decision" value="reject" class="btn-secondary text-xs">رفض</button>
+    </form>{% endif %}
+  </div>
+  {% else %}<p>لا طلبات تغيير.</p>{% endfor %}
+  {% if has_permission('contracts.manage') %}
+  <form method="POST" action="{{ url_for('contracts.change_request_new', contract_id=contract.id) }}" class="flex flex-wrap gap-2 mt-3">
+    <input name="title" placeholder="عنوان طلب التغيير" required class="input text-sm flex-1">
+    <input type="number" name="days_impact" placeholder="أثر أيام" class="input text-sm">
+    <input type="number" step="0.01" name="value_impact" placeholder="أثر قيمة" class="input text-sm">
+    <select name="sprint_id" class="select text-sm"><option value="">بدون سبرنت</option>{% for s in contract.sprints %}<option value="{{ s.id }}">{{ s.title }}</option>{% endfor %}</select>
+    <button class="btn-primary text-sm">+ طلب تغيير</button>
+  </form>{% endif %}
+</div>
+
+<div class="card p-6 mb-4">
+  <h3 class="font-bold mb-3">سجل الأحداث</h3>
+  <ul class="text-sm space-y-1">
+  {% for e in contract.events|reverse %}<li>{{ e.occurred_at.strftime('%Y-%m-%d') }} — {{ e.summary }}{% if e.days_impact %} (+{{ e.days_impact }} يوم){% endif %}</li>{% endfor %}
+  </ul>
+</div>
+
+<div class="card p-6">
+  <h3 class="font-bold mb-3">سجل إيميلات العميل</h3>
+  <table class="data-table"><thead><tr><th>الحدث</th><th>المستلم</th><th>العنوان</th><th>الحالة</th><th>الوقت</th></tr></thead>
+  <tbody>{% for l in contract.email_logs|reverse %}
+    <tr><td>{{ l.event_type }}</td><td>{{ l.recipient }}</td><td>{{ l.subject }}</td><td>{{ l.status }}</td><td>{{ l.sent_at.strftime('%Y-%m-%d %H:%M') }}</td></tr>
+  {% endfor %}</tbody></table>
+</div>
+{% endblock %}

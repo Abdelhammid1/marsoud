@@ -212,6 +212,13 @@ _MODULES: tuple = (
            CATEGORY_AI, "🔍", sort_order=140,
            blueprint_prefixes=("insights",),
            permission_prefixes=("insights.",)),
+    # MARSOUD-CONTRACTS-01 (Abdelhamid 2026-12-17) — contracts module.
+    Module("contracts", "العقود وتشغيل المشاريع", "Contracts",
+           "عقود العملاء وسبرنتات التسليم ومراجعات العميل والدفعات",
+           CATEGORY_OPS, "📄",
+           sidebar_section="crm", sort_order=75,
+           blueprint_prefixes=("contracts",),
+           permission_prefixes=("contracts.",)),
     Module("settings", "الإعدادات والنظام", "Settings",
            "المستخدمين والأدوار وإعدادات الشركة وسجل التدقيق",
            CATEGORY_SYSTEM, "⚙️",
@@ -388,6 +395,9 @@ _FEATURES: tuple = (
     Feature("calendar_index", "crm", "التقويم",
              endpoints=("calendar.index",),
              permissions=("tasks.view",), icon="📅"),
+    Feature("contracts_index", "contracts", "العقود",
+             endpoints=("contracts.index",),
+             permissions=("contracts.view",), icon="📄"),
 
     # ─── HR ─────────────────────────────────────────────────────
     Feature("hr_index", "hr", "الموظفين",

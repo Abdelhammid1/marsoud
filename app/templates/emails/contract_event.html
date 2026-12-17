@@ -1,0 +1,8 @@
+{% extends "emails/_base.html" %}
+{% block title %}{{ subject }}{% endblock %}
+{% block content %}
+<h2 style="margin:0 0 12px">{{ subject }}</h2>
+<p>عقد: <strong>{{ contract.title }}</strong>{% if sprint %} — سبرنت: <strong>{{ sprint.title }}</strong>{% endif %}</p>
+{% for line in lines %}<p style="margin:4px 0">{{ line }}</p>{% endfor %}
+<p style="margin-top:16px;color:#64748B;font-size:13px">هذا إشعار تلقائي من نظام مرصود لمتابعة تنفيذ عقدكم.</p>
+{% endblock %}

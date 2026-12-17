@@ -136,6 +136,7 @@ def create_app(config_class=Config):
     from app.routes.item_custody import bp as item_custody_bp
     from app.routes.leads import bp as leads_bp
     from app.routes.projects import bp as projects_bp
+    from app.routes.contracts import bp as contracts_bp  # MARSOUD-CONTRACTS-01
     from app.routes.tasks import bp as tasks_bp
     from app.routes.opsflow_extras import (
         documents_bp, notifications_bp, audit_bp, portal_bp,
@@ -228,6 +229,7 @@ def create_app(config_class=Config):
     app.register_blueprint(item_custody_bp, url_prefix="/items")
     app.register_blueprint(leads_bp, url_prefix="/leads")
     app.register_blueprint(projects_bp, url_prefix="/projects")
+    app.register_blueprint(contracts_bp, url_prefix="/contracts")
     app.register_blueprint(tasks_bp, url_prefix="/tasks")
     app.register_blueprint(documents_bp, url_prefix="/docs")
     app.register_blueprint(notifications_bp, url_prefix="/notifications")
@@ -462,8 +464,15 @@ def create_app(config_class=Config):
         if current_user.is_authenticated and getattr(
                 current_user, "is_superadmin", False):
             return
-        # Blueprint name doubles as the module key.
-        module_key = endpoint.split(".", 1)[0]
+        # MARSOUD-CONTRACTS-01 — resolve the blueprint to its module
+        # code via the registry (fixes the cash_custody/custody key
+        # mismatch); fall back to the blueprint name.
+        _bp = endpoint.split(".", 1)[0]
+        try:
+            from app.services.feature_registry import module_for_blueprint
+            module_key = module_for_blueprint(_bp) or _bp
+        except Exception:
+            module_key = _bp
         try:
             from app.services.feature_flags import (
                 is_module_enabled, disabled_reason,
