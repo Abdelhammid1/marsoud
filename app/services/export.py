@@ -2657,7 +2657,7 @@ def export_leads_excel(company, leads):
         "ملاحظات اجتماع", "وصف الطلب", "المطلوب من السيلز",
         "ملاحظات عامة", "حالة التحويل", "سبب الخسارة",
         "الحملة", "السيستم المطلوب", "مجال العميل", "حالة الفكرة",
-        "أسباب غير مؤهل",
+        "أسباب غير مؤهل", "يوزر نيم واتساب",
     ]
     row = 5
     for col, h in enumerate(headers, 1):
@@ -2669,7 +2669,7 @@ def export_leads_excel(company, leads):
     # Column widths (tuned for Arabic content)
     widths = [4, 22, 18, 26, 26, 12, 14, 14, 18, 18,
               14, 18, 18, 30, 30, 30, 28, 14, 22,
-              20, 34, 20, 16, 34]
+              20, 34, 20, 16, 34, 20]
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = w
 
@@ -2699,6 +2699,7 @@ def export_leads_excel(company, leads):
             L.sales_action_required or "", L.notes or "",
             converted, L.lost_reason or "",
             (L.campaign.name if L.campaign else ""), *_lead_crm_extra(L),
+            getattr(L, "whatsapp_username", None) or "",
         ]
         for col, val in enumerate(values, 1):
             cell = ws.cell(row=row, column=col, value=val)

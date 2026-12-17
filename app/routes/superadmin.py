@@ -2120,6 +2120,64 @@ def accounting_period_reopen(company_id):
     return redirect(url_for("superadmin.accounting_periods_index"))
 
 
+
+# ─── MARSOUD-LEADS-AUTOMATION-01 (Abdelhamid 2026-12-17) ───
+# Superadmin layer: cross-company visibility of lead-automation
+# settings + reminder volume, and a platform kill switch per company
+# (lead_auto_superadmin_disabled) the company cannot override.
+@bp.route("/leads-automation")
+@login_required
+@superadmin_required
+def leads_automation_index():
+    from app.models import Company, LeadReminderLog
+    companies = (Company.query.filter(Company.deleted_at.is_(None))
+                 .order_by(Company.id).all())
+    rows = []
+    for co in companies:
+        rows.append({
+            "company": co,
+            "enabled": bool(getattr(co, "lead_auto_enabled", True)),
+            "superadmin_disabled": bool(getattr(
+                co, "lead_auto_superadmin_disabled", False)),
+            "reminders": LeadReminderLog.query.filter_by(
+                company_id=co.id).count(),
+            "escalations": LeadReminderLog.query.filter_by(
+                company_id=co.id, kind="LEAD_ESCALATION").count(),
+        })
+    stats = {
+        "companies": len(rows),
+        "active": sum(1 for r in rows
+                      if r["enabled"] and not r["superadmin_disabled"]),
+        "reminders": LeadReminderLog.query.count(),
+    }
+    return render_template("admin/leads_automation.html",
+                           rows=rows, stats=stats)
+
+
+@bp.route("/leads-automation/<int:company_id>/toggle",
+          methods=["POST"])
+@login_required
+@superadmin_required
+def leads_automation_toggle(company_id):
+    from app.models import Company
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.leads_automation_index"))
+    company.lead_auto_superadmin_disabled = not bool(
+        company.lead_auto_superadmin_disabled)
+    db.session.commit()
+    log_platform_action(
+        "leads_automation_toggle", target_company_id=company_id,
+        actor_id=current_user.id,
+        details=("disabled" if company.lead_auto_superadmin_disabled
+                 else "enabled"))
+    flash(f"أتمتة ليدز شركة {company.name}: "
+          + ("موقوفة من المنصة" if company.lead_auto_superadmin_disabled
+             else "مسموحة"), "success")
+    return redirect(url_for("superadmin.leads_automation_index"))
+
+
 @bp.route("/feature-flags", methods=["GET", "POST"])
 @login_required
 @superadmin_required

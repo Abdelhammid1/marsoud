@@ -3,7 +3,7 @@
 {% block content %}
 
 {# MARSOUD-CONTACT-STRIP — top-of-page contact bar #}
-{% with name=customer.name, phone=customer.phone, email=customer.email %}
+{% with name=customer.name, phone=customer.phone, email=customer.email, whatsapp_username=customer.whatsapp_username %}
   {% include "_contact_strip.html" %}
 {% endwith %}
 

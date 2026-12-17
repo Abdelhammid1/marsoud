@@ -1175,6 +1175,14 @@ def create_app(config_class=Config):
                 note = f"\n{cfg.invoice_footer_note}" if cfg.invoice_footer_note else ""
         return build_wa_me_url(phone, (text or "") + note, default_cc=cc)
 
+    # MARSOUD-LEADS-AUTOMATION-01 — wa.me/<username> link when the
+    # lead/customer has a WhatsApp username; None otherwise so
+    # templates fall back to their existing phone link unchanged.
+    @app.template_global("wa_username_url")
+    def _jinja_wa_username_url(username, text=None):
+        from app.services.leads_automation import whatsapp_username_url
+        return whatsapp_username_url(username, text)
+
     @app.context_processor
     def inject_today_date():
         """MARSOUD-OVERDUE-REMINDER — expose today's date to any

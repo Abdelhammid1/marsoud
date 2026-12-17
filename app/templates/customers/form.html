@@ -33,6 +33,10 @@
       </div>
     </div>
     <div>
+      <label class="block text-sm font-semibold text-slate-700 mb-2">يوزر نيم واتساب (اختياري)</label>
+      <input type="text" name="whatsapp_username" dir="ltr" value="{{ customer.whatsapp_username if customer and customer.whatsapp_username else '' }}" placeholder="@username" class="input font-mono">
+    </div>
+    <div>
       <label class="block text-sm font-semibold text-slate-700 mb-2">العنوان</label>
       <textarea name="address" rows="2" class="textarea">{{ customer.address if customer else '' }}</textarea>
     </div>

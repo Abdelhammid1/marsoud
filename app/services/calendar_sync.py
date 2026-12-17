@@ -308,14 +308,9 @@ def upsert_booking_lead(company_id: int, uid: str, starts_at: datetime,
     db.session.flush()
     try:
         when_lbl = starts_at.strftime("%Y-%m-%d %H:%M")
-        notify(
-            assignee_id,
-            company_id=company_id,
-            kind="NEW_LEAD",
-            title=f"📅 حجز جديد: {clean_name}",
-            body=f"تم تسجيل عميل محتمل من Google Bookings ({lead_num}) بموعد {when_lbl}",
-            link_url=f"/leads/{encode_id(lead.id)}",
-        )
+        # MARSOUD-LEADS-AUTOMATION-01 — unified arrival bell+Push.
+        from app.services.leads_automation import notify_new_lead
+        notify_new_lead(lead, channel="booking")
         if phone and phone != "غير محدد":
             from app.models import WhatsAppIntegration
             from app.services.whatsapp_sync import send_cloud_template

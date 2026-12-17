@@ -50,12 +50,12 @@
     <div class="p22-card {{ k }}">
       <div class="p22-top">
         <a class="p22-name" href="{{ url_for('leads.detail', lead_id=l.id) }}">{{ l.client_name }}</a>{% if it.temp %}<span class="p24-t p24-{{ it.temp.t }}" title="درجة {{ it.temp.score }}">{{ it.temp.icon }} {{ it.temp.label }}</span>{% endif %}
-        <span class="p22-sub">{{ l.phone }}{% if l.service_needed %} · {{ l.service_needed }}{% endif %}{% if all_view and l.assigned_to %} · {{ l.assigned_to.full_name }}{% endif %}</span>
+        <span class="p22-sub">{{ l.phone }}{% if l.whatsapp_username %} · <span dir="ltr">@{{ l.whatsapp_username }}</span>{% endif %}{% if l.service_needed %} · {{ l.service_needed }}{% endif %}{% if all_view and l.assigned_to %} · {{ l.assigned_to.full_name }}{% endif %}</span>
       </div>
       <div class="p22-why">{{ it.reason }}</div>
       <div class="p22-act">
         <a href="tel:{{ l.phone }}">اتصال</a>
-        <a class="wa js-today-wa-link" target="_blank" rel="noopener" data-wa-log-url="{{ url_for('leads.whatsapp_click', lead_id=l.id) }}" data-wa-text="{{ (it.wa_text or '') | e }}" href="https://wa.me/{{ l.phone | wa_digits }}{% if it.wa_text %}?text={{ it.wa_text | urlencode }}{% endif %}">واتساب</a>
+        <a class="wa js-today-wa-link" target="_blank" rel="noopener" data-wa-log-url="{{ url_for('leads.whatsapp_click', lead_id=l.id) }}" data-wa-text="{{ (it.wa_text or '') | e }}" href="{{ wa_username_url(l.whatsapp_username, it.wa_text) or ('https://wa.me/' ~ (l.phone | wa_digits) ~ ('?text=' ~ (it.wa_text | urlencode) if it.wa_text else '')) }}">واتساب</a>
         <a href="{{ url_for('leads.detail', lead_id=l.id) }}">فتح العميل</a>
         {% if it.can_snooze %}
         <form method="POST" action="{{ url_for('leads.set_followup', lead_id=l.id) }}">

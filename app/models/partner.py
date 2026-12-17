@@ -15,6 +15,9 @@ class Customer(db.Model):
     contact_person = db.Column(db.String(150), nullable=True)
     email = db.Column(db.String(150))
     phone = db.Column(db.String(50))
+    # MARSOUD-LEADS-AUTOMATION-01 — WhatsApp username carried over
+    # from the lead on conversion (no @).
+    whatsapp_username = db.Column(db.String(35), nullable=True, index=True)
     address = db.Column(db.Text)
     tax_number = db.Column(db.String(50))
     is_active = db.Column(db.Boolean, default=True)

@@ -1,0 +1,50 @@
+{% extends "admin/base.html" %}
+{% block page_title %}أتمتة متابعة الليدز — إدارة المنصة{% endblock %}
+{% block content %}
+{# MARSOUD-LEADS-AUTOMATION-01 (Abdelhamid 2026-12-17) #}
+<h2>⏰ أتمتة متابعة الليدز</h2>
+<p>إعدادات كل شركة وعتباتها من شاشتها (مركز علاقات العملاء ← أتمتة متابعة الليدز)؛
+  هنا رؤية عبر الشركات ومفتاح إيقاف منصّي لكل شركة لا تستطيع الشركة تجاوزه.
+  التذكيرات إشعارات داخلية فقط — لا إعادة إسناد ولا تواصل تلقائي مع الليد.</p>
+<div class="card p-6 mb-4">
+  <p>شركات: {{ stats.companies }} · الأتمتة فعالة في: {{ stats.active }} ·
+     إجمالي التذكيرات المرسلة: {{ stats.reminders }}</p>
+</div>
+<div class="card p-6">
+  <table class="data-table">
+    <thead><tr>
+      <th>الشركة</th><th>حالة الشركة</th><th>العتبات</th>
+      <th>تذكيرات</th><th>تصعيدات</th><th>مفتاح المنصة</th>
+    </tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td>{{ r.company.name }} (#{{ r.company.id }})</td>
+        <td>{% if r.superadmin_disabled %}<strong class="text-rose-600">موقوفة من المنصة</strong>
+            {% elif r.enabled %}مفعّلة{% else %}موقوفة من الشركة{% endif %}</td>
+        <td class="text-xs">
+          أول رد {{ r.company.lead_first_response_hours }}س ·
+          متابعة +{{ r.company.lead_followup_grace_hours }}س ·
+          ركود {{ r.company.lead_stale_days }}ي ·
+          اجتماع قبل {{ r.company.lead_meeting_reminder_hours }}س ·
+          تصعيد +{{ r.company.lead_escalation_hours }}س ·
+          عمل {{ r.company.lead_work_start }}–{{ r.company.lead_work_end }}
+        </td>
+        <td>{{ r.reminders }}</td>
+        <td>{{ r.escalations }}</td>
+        <td>
+          <form method="POST" action="{{ url_for('superadmin.leads_automation_toggle', company_id=r.company.id) }}"
+                onsubmit="return confirm('{{ 'إعادة السماح بأتمتة ليدز' if r.superadmin_disabled else 'إيقاف أتمتة ليدز' }} شركة {{ r.company.name }} من المنصة؟')">
+            <button class="btn-secondary text-xs">
+              {{ '▶️ إعادة سماح' if r.superadmin_disabled else '⏸️ إيقاف منصّي' }}
+            </button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6">لا شركات.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

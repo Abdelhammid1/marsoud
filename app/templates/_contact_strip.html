@@ -17,6 +17,8 @@
 {# Build the wa.me digits — strip everything except + and digits, then drop the + #}
 {# MARSOUD-CRM-P15 — international digits via the wa_digits filter (adds 20 / 966, drops leading 0); optional wa_text prefill #}
 {% set _wa_digits = _phone | wa_digits %}
+{# MARSOUD-LEADS-AUTOMATION-01 — username link wins over phone #}
+{% set _wa_user_url = wa_username_url(whatsapp_username, wa_text) if whatsapp_username is defined else none %}
 
 <div class="card p-3 mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm bg-gradient-to-r from-emerald-50 to-white border-r-4 border-emerald-500">
   {# Phone #}
@@ -38,11 +40,11 @@
     <span class="text-base">💬</span>
     <div>
       <div class="text-[10px] uppercase text-slate-500 leading-none">واتساب</div>
-      {% if _wa_digits %}
-      <a href="https://wa.me/{{ _wa_digits }}{% if wa_text %}?text={{ wa_text | urlencode }}{% endif %}" target="_blank" rel="noopener"
+      {% if _wa_user_url or _wa_digits %}
+      <a href="{{ _wa_user_url or ('https://wa.me/' ~ _wa_digits ~ ('?text=' ~ (wa_text | urlencode) if wa_text else '')) }}" target="_blank" rel="noopener"
          {% if lead_id %}data-wa-log-url="{{ url_for('leads.whatsapp_click', lead_id=lead_id) }}" data-wa-text="{{ (wa_text or '') | e }}" data-wa-kind="{{ (wa_kind or '') | e }}"{% endif %}
          title="فتح محادثة مع {{ name }}"
-         class="font-semibold text-emerald-700 hover:underline js-lead-wa-link">{% if wa_text %}واتساب: {{ wa_kind or 'رسالة جاهزة' }} ↗{% else %}فتح محادثة ↗{% endif %}{# MARSOUD-CRM-P17 #}</a>
+         class="font-semibold text-emerald-700 hover:underline js-lead-wa-link">{% if whatsapp_username is defined and whatsapp_username %}<span dir="ltr">@{{ whatsapp_username }}</span> ↗{% elif wa_text %}واتساب: {{ wa_kind or 'رسالة جاهزة' }} ↗{% else %}فتح محادثة ↗{% endif %}{# MARSOUD-CRM-P17 #}</a>
       {% if lead_id %}
       <script>
       (function(){

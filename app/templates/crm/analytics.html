@@ -5,8 +5,14 @@
 <div class="flex items-center justify-between mb-4">
   <div>
     <h2 class="font-bold text-navy-900">📈 تحليلات CRM</h2>
-    <p class="text-xs text-slate-500">أرقام الـ pipeline في نظرة واحدة.</p>
+    <p class="text-xs text-slate-500">أرقام الـ pipeline في نظرة واحدة.
+      نسبة التحويل = فوز ÷ (فوز + خسارة) في كل الجداول.</p>
   </div>
+  <form method="GET" class="flex items-end gap-2 text-xs">
+    <label>من <input type="date" name="from" value="{{ date_from }}" class="input text-xs"></label>
+    <label>إلى <input type="date" name="to" value="{{ date_to }}" class="input text-xs"></label>
+    <button class="btn-secondary text-xs">تصفية</button>
+  </form>
 </div>
 
 {# ─── Headline KPIs ─── #}
@@ -212,5 +218,77 @@
     </div>
   </div>
 </div>
+
+
+{# MARSOUD-LEADS-AUTOMATION-01 — per-source conversion, first
+   response, lost reasons, transition funnel #}
+{% if report %}
+<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+  <div class="card p-4 text-center">
+    <div class="text-xs text-slate-500">متوسط زمن أول رد</div>
+    <div class="text-2xl font-bold text-navy-900 font-mono">
+      {% if report.avg_first_response_hours is not none %}{{ report.avg_first_response_hours }} ساعة{% else %}—{% endif %}
+    </div>
+    <div class="text-[10px] text-slate-500 mt-1">
+      وسيط {{ report.median_first_response_hours if report.median_first_response_hours is not none else '—' }} ساعة ·
+      {{ report.responded }} تم الرد · {{ report.unresponded }} بلا رد
+    </div>
+  </div>
+</div>
+
+<div class="card p-6 mb-4">
+  <h3 class="font-bold text-navy-900 mb-3">🎯 التحويل لكل مصدر</h3>
+  {% if report.sources %}
+  <div style="overflow-x:auto">
+  <table class="data-table text-xs">
+    <thead><tr>
+      <th>المصدر</th><th class="text-center">Leads</th>
+      <th class="text-center">فوز</th><th class="text-center">خسارة</th>
+      <th class="text-center">نسبة التحويل</th>
+      <th class="text-center">متوسط أول رد (ساعة)</th>
+    </tr></thead>
+    <tbody>
+    {% for r in report.sources %}
+      <tr>
+        <td class="font-semibold">{{ r.source }}</td>
+        <td class="text-center font-mono">{{ r.leads }}</td>
+        <td class="text-center font-mono text-emerald-700">{{ r.won }}</td>
+        <td class="text-center font-mono">{{ r.lost }}</td>
+        <td class="text-center font-mono">{{ r.conversion_rate }}%</td>
+        <td class="text-center font-mono">{{ r.avg_first_response_hours if r.avg_first_response_hours is not none else '—' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<div class="text-center text-slate-500 py-4 text-sm">لا بيانات في الفترة.</div>{% endif %}
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-4">
+  <div class="card p-6">
+    <h3 class="font-bold text-navy-900 mb-3">🔻 قمع المراحل (من الانتقالات الفعلية)</h3>
+    <p class="text-[11px] text-slate-500 mb-2">عدد الليدز التي دخلت كل مرحلة فعلًا، لا لقطة الحالة الحالية.</p>
+    <div class="space-y-2">
+    {% for f in report.funnel %}
+      <div class="flex justify-between text-sm">
+        <span>{{ f.label_ar }}</span>
+        <span class="font-mono">{{ f.entered }}</span>
+      </div>
+    {% endfor %}
+    </div>
+  </div>
+  <div class="card p-6">
+    <h3 class="font-bold text-navy-900 mb-3">❌ أسباب الخسارة</h3>
+    {% if report.lost_reasons %}
+    <ul class="text-sm space-y-1">
+      {% for r in report.lost_reasons %}
+      <li class="flex justify-between"><span>{{ r.label }}</span>
+        <span class="font-mono text-slate-500">{{ r.count }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}<div class="text-center text-slate-500 py-4 text-sm">لا خسائر مصنفة في الفترة.</div>{% endif %}
+  </div>
+</div>
+{% endif %}
 
 {% endblock %}

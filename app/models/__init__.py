@@ -167,6 +167,7 @@ from app.models.leave import (
 )
 from app.models.crm import (
     Lead, LeadStatus, LeadType, LeadSource, LeadStatusEvent,
+    LeadReminderLog,
     Project, ProjectStatus, ProjectMember, Milestone, ProjectStatusEvent,
     PROJECT_TRANSITIONS,
     Task, TaskStatus, TaskPriority, KANBAN_ORDER,
@@ -319,6 +320,7 @@ __all__ = [
     "AttendanceViolationPolicy",
     "LatePermissionRequest", "PermissionStatus",
     "Lead", "LeadStatus", "LeadType", "LeadSource", "LeadStatusEvent",
+    "LeadReminderLog",
     "Campaign", "LeadContact", "LeadActivity", "LeadActivityType",
     "Project", "ProjectStatus", "ProjectMember", "Milestone", "ProjectStatusEvent",
     "PROJECT_TRANSITIONS",

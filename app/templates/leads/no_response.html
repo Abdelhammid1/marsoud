@@ -81,8 +81,9 @@
           {% if l.service_needed %}
           <div class="text-[11px] text-slate-500">{{ l.service_needed }}</div>
           {% endif %}
+          {% if l.whatsapp_username %}<div class="text-[11px] text-emerald-700" dir="ltr">@{{ l.whatsapp_username }}</div>{% endif %}
         </td>
-        <td class="font-mono text-xs" dir="ltr">{{ l.phone or '—' }}</td>
+        <td class="font-mono text-xs" dir="ltr">{{ l.phone or '—' }}{% if l.whatsapp_username or l.phone %} <a href="{{ wa_username_url(l.whatsapp_username) or ('https://wa.me/' ~ (l.phone | wa_digits)) }}" target="_blank" rel="noopener" title="واتساب">💬</a>{% endif %}</td>
         <td class="text-xs">{{ l.assigned_to.full_name if l.assigned_to else '—' }}</td>
         <td class="text-xs">{{ l.campaign.name if l.campaign else '—' }}</td>
         <td class="text-xs">

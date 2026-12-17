@@ -419,7 +419,7 @@ body.p30-touching{overscroll-behavior:contain}
               <a href="{{ url_for('leads.detail', lead_id=l.id) }}" class="lc-name">{{ l.client_name }}</a>{% set _t = (temps or {}).get(l.id) %}{% if _t %}<span class="p24-t p24-{{ _t.t }}" title="درجة {{ _t.score }}">{{ _t.icon }} {{ _t.label }}</span>{% endif %}
               {% if l.expected_value %}<span class="lc-value">{{ "{:,.0f}".format(l.expected_value|float) }}</span>{% endif %}
             </div>
-            <div class="lc-num">{{ l.number or ('#' ~ l.id) }}</div>
+            <div class="lc-num">{{ l.number or ('#' ~ l.id) }}{% if l.whatsapp_username %} · <span dir="ltr">@{{ l.whatsapp_username }}</span>{% endif %}</div>
             <div class="lc-svc1" title="{{ _sl|join('، ') if _sl else (l.service_needed or '') }}">{{ _sl|join('، ') if _sl else (l.service_needed or '—') }}</div>
             {% if l.unqualified_reasons_list %}
             <div class="lc-chips">
@@ -437,6 +437,7 @@ body.p30-touching{overscroll-behavior:contain}
               <div class="lc-actions">
                 <span class="lc-date">{{ l.created_at | company_dt('%Y-%m-%d') }}</span>
                 {% if l.phone %}<a href="tel:{{ l.phone }}" class="lc-call" dir="ltr" title="اتصال">📞</a>{% endif %}
+                {% if l.whatsapp_username or l.phone %}<a href="{{ wa_username_url(l.whatsapp_username) or ('https://wa.me/' ~ (l.phone | wa_digits)) }}" target="_blank" rel="noopener" class="lc-call" title="واتساب">💬</a>{% endif %}
               </div>
             </div>
             {% if has_permission('leads.manage') %}
@@ -486,11 +487,12 @@ body.p30-touching{overscroll-behavior:contain}
         <td>
           <a href="{{ url_for('leads.detail', lead_id=l.id) }}" class="font-semibold hover:text-brand-600">{{ l.client_name }}</a>{% set _t = (temps or {}).get(l.id) %}{% if _t %}<span class="p24-t p24-{{ _t.t }}" title="درجة {{ _t.score }}">{{ _t.icon }} {{ _t.label }}</span>{% endif %}
           {% if l.email %}<div class="text-xs text-slate-500" dir="ltr">{{ l.email }}</div>{% endif %}
+          {% if l.whatsapp_username %}<div class="text-xs text-emerald-700" dir="ltr">@{{ l.whatsapp_username }}</div>{% endif %}
         </td>
         <td class="text-sm">{{ l.systems_list|join("، ") if l.systems_list else l.service_needed }}</td>
           <td class="text-sm">{{ l.industry or "—" }}</td>
         <td class="text-sm">{{ l.assigned_to.full_name if l.assigned_to else '—' }}</td>
-        <td class="text-sm font-mono" dir="ltr">{{ l.phone }}</td>
+        <td class="text-sm font-mono" dir="ltr">{{ l.phone }}{% if l.whatsapp_username or l.phone %} <a href="{{ wa_username_url(l.whatsapp_username) or ('https://wa.me/' ~ (l.phone | wa_digits)) }}" target="_blank" rel="noopener" title="واتساب">💬</a>{% endif %}</td>
         <td><span class="badge {{ l.status.badge_class }}">{{ l.status.label_ar }}</span></td>
         <td class="text-xs font-mono">{{ l.next_meeting | company_dt('%Y-%m-%d %H:%M') if l.next_meeting else '—' }}</td>
         <td class="text-xs text-slate-500">{{ l.created_at | company_dt('%Y-%m-%d') }}</td>
