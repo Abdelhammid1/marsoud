@@ -50,6 +50,13 @@ _PUSH_ENABLED_KINDS = frozenset({
     "NEW_LEAD",
     "LEAD_REMINDER",
     "LEAD_ESCALATION",
+    # MARSOUD-WHATSAPP-REPORTS-01 (batch 6) — mobile push with a
+    # deep link straight to the conversation (/whatsapp/<id>):
+    # new inbound message, SLA breach-risk warning, catalog order,
+    # number-quality alert, smart-reply handoff.
+    "WHATSAPP_MESSAGE",
+    "WHATSAPP_QUALITY",
+    "WHATSAPP_AI",
 })
 
 

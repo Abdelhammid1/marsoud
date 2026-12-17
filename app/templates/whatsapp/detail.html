@@ -271,6 +271,73 @@
     </div>
   </details>
 
+  {# MARSOUD-WHATSAPP-REPORTS-01 (batch 6) #}
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">🛍️ كتالوج وطلب ونموذج وبيانات العميل</summary>
+    <div class="space-y-4 pt-3">
+      {% if wa_catalog %}
+      <form method="POST" action="{{ url_for('whatsapp_reports.catalog_send', conv_id=conv.id) }}" class="space-y-2">
+        <p class="text-sm font-semibold">إرسال كتالوج منتجات المخزون للعميل (اختياره يعمل طلب مسودة عندك):</p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {% for entry in wa_catalog[:10] %}
+          <label class="inline-flex items-center gap-2 border rounded-lg p-3 min-h-[52px] cursor-pointer">
+            <input type="checkbox" name="product_ids" value="{{ entry.product.id }}" class="w-5 h-5 accent-emerald-600">
+            <span class="text-sm">{{ entry.product.name }} — {{ entry.price }}</span></label>
+          {% endfor %}
+        </div>
+        <button class="btn btn-primary w-full min-h-[52px] px-6">إرسال الكتالوج هنا</button>
+      </form>
+      <form method="POST" action="{{ url_for('whatsapp_reports.catalog_order', conv_id=conv.id) }}" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <label class="block md:col-span-2"><span class="text-sm font-semibold">أو جهّز طلب مسودة بنفسك</span>
+          <select name="product_id" class="input w-full min-h-[52px]" required>
+            {% for entry in wa_catalog %}<option value="{{ entry.product.id }}">{{ entry.product.name }} — {{ entry.price }}</option>{% endfor %}
+          </select></label>
+        <label class="block"><span class="text-sm font-semibold">الكمية</span>
+          <input type="number" name="qty" value="1" min="1" class="input w-full min-h-[52px]"></label>
+        <div class="md:col-span-3"><button class="btn btn-secondary w-full min-h-[52px] px-6">تجهيز طلب مسودة</button></div>
+      </form>
+      {% else %}
+      <p class="text-sm text-slate-600">لا منتجات نشطة في المخزون بعد — أضف منتجًا من المخزون أولًا.</p>
+      {% endif %}
+      {% if wa_flows %}
+      <form method="POST" action="{{ url_for('whatsapp_reports.flow_send', conv_id=conv.id) }}" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <label class="block md:col-span-2"><span class="text-sm font-semibold">إرسال نموذج واتساب (حجز/طلب داخل واتساب)</span>
+          <select name="flow_id" class="input w-full min-h-[52px]" required>
+            {% for f in wa_flows %}<option value="{{ f.id }}">{{ f.name }} — {{ f.status_label_ar }}</option>{% endfor %}
+          </select></label>
+        <div class="flex items-end"><button class="btn btn-secondary w-full min-h-[52px] px-6">إرسال النموذج</button></div>
+      </form>
+      {% endif %}
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <form method="POST" action="{{ url_for('whatsapp_reports.csat_send', conv_id=conv.id) }}">
+          <button class="btn btn-secondary w-full min-h-[52px] px-6">⭐ إرسال تقييم رضا (بعد الإغلاق)</button>
+        </form>
+        <form method="POST" action="{{ url_for('whatsapp_reports.identity_unify', conv_id=conv.id) }}">
+          <button class="btn btn-secondary w-full min-h-[52px] px-6">🪪 توحيد هوية العميل في ملف واحد</button>
+        </form>
+      </div>
+      {% if can_manage %}
+      <details>
+        <summary class="text-sm font-semibold cursor-pointer py-2">متقدم: تصدير/حذف بيانات العميل عند الطلب</summary>
+        <div class="space-y-3 pt-2">
+          <form method="POST" action="{{ url_for('whatsapp_reports.data_export', conv_id=conv.id) }}" class="flex flex-col sm:flex-row gap-2">
+            <input type="text" name="reason" required class="input flex-1 min-h-[52px]" placeholder="سبب التصدير (يُوثَّق)">
+            <button class="btn btn-secondary min-h-[52px] px-6">تصدير بياناته JSON</button>
+          </form>
+          <form method="POST" action="{{ url_for('whatsapp_reports.data_delete', conv_id=conv.id) }}" class="flex flex-col sm:flex-row gap-2"
+                onsubmit="return confirm('حذف بيانات العميل من واتساب نهائيًا؟ لا يمكن التراجع.')">
+            <input type="text" name="reason" required class="input flex-1 min-h-[52px]" placeholder="سبب الحذف (طلب العميل بتاريخ…)">
+            <label class="inline-flex items-center gap-2 min-h-[52px] cursor-pointer">
+              <input type="checkbox" name="confirm" value="1" required class="w-5 h-5 accent-rose-600">
+              <span class="text-sm font-semibold">أؤكد الحذف</span></label>
+            <button class="btn btn-secondary min-h-[52px] px-6">حذف بياناته</button>
+          </form>
+        </div>
+      </details>
+      {% endif %}
+    </div>
+  </details>
+
   <details class="card p-4">
     <summary class="font-bold cursor-pointer py-2">ملاحظات داخلية (لا تصل للعميل) — {{ notes | length }}</summary>
     <div class="space-y-2 pt-3">

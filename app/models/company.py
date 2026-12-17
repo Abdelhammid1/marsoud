@@ -176,6 +176,17 @@ class Company(db.Model):
         db.Boolean, default=True, nullable=False)
     whatsapp_external_superadmin_disabled = db.Column(
         db.Boolean, default=False, nullable=False)
+    # MARSOUD-WHATSAPP-REPORTS-01 (batch 6) — reports completion:
+    # post-close CSAT survey (OFF by default: it messages the
+    # customer, so the company opts in), safe segmented broadcast
+    # master switch + platform kill switch the company cannot
+    # override (broadcast stops; manual inbox keeps working).
+    whatsapp_csat_enabled = db.Column(
+        db.Boolean, default=False, nullable=False)
+    whatsapp_broadcast_enabled = db.Column(
+        db.Boolean, default=True, nullable=False)
+    whatsapp_broadcast_superadmin_disabled = db.Column(
+        db.Boolean, default=False, nullable=False)
     client_portal_sections = db.Column(
         db.String(200),
         default="projects,contracts,invoices,quotes,files,support",

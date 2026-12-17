@@ -121,6 +121,14 @@ class WhatsAppConversation(db.Model):
         nullable=True, index=True)
     external_customer_id = db.Column(db.String(120), nullable=True,
                                      index=True)
+    # MARSOUD-WHATSAPP-REPORTS-01 (batch 6): unified identity
+    # profile, SLA breach-risk warning dedup, close timestamp
+    # (CSAT cycle key).
+    identity_profile_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_identity_profiles.id"),
+        nullable=True, index=True)
+    sla_risk_notified_at = db.Column(db.DateTime, nullable=True)
+    closed_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow,
                            nullable=False)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow,
@@ -1157,3 +1165,460 @@ class WhatsAppExternalApiCall(db.Model):
     detail = db.Column(db.String(300), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow,
                            nullable=False, index=True)
+
+
+# ─── MARSOUD-WHATSAPP-REPORTS-01 (Abdelhamid 2026-12-17) ───────
+# Batch 6 (final): reports + CSAT + safe segmented broadcast +
+# catalog/orders + WhatsApp Flows + unified identity + customer
+# data export/delete + superadmin completion. Every table is
+# company-scoped; sends go through the batch-2 queue (mocked in
+# audits — nothing real is ever sent while building).
+CSAT_STATUS_LABELS_AR = {
+    "sent": "أُرسل للعميل وبانتظار تقييمه",
+    "answered": "قيّم العميل",
+    "expired": "انتهت مهلة التقييم بلا رد",
+    "failed": "تعذّر إرسال التقييم",
+}
+CSAT_SCORE_LABELS_AR = {5: "ممتاز", 3: "جيد", 1: "يحتاج تحسين"}
+BROADCAST_STATUS_LABELS_AR = {
+    "draft": "مسودة — لم تُرسل بعد",
+    "running": "جارية — تُرسل على دفعات صغيرة",
+    "paused": "موقوفة مؤقتًا",
+    "stopped": "أُوقفت (يدويًا أو لحماية الرقم)",
+    "completed": "اكتملت",
+}
+BROADCAST_RECIPIENT_LABELS_AR = {
+    "pending": "بانتظار دوره",
+    "sent": "أُرسلت",
+    "failed": "فشل الإرسال",
+    "skipped": "تُخطّي (لا موافقة/محظور/أوقف الرسائل)",
+    "opted_out": "طلب إيقاف الرسائل بعد الحملة",
+    "complained": "اشتكى/حظر بعد الحملة",
+}
+ORDER_STATUS_LABELS_AR = {
+    "draft": "طلب مسودة — راجعه قبل تحويله لفاتورة",
+    "converted": "حُوّل لفاتورة مسودة",
+    "cancelled": "ملغي",
+}
+FLOW_KIND_LABELS_AR = {
+    "booking": "حجز موعد",
+    "order": "طلب منتج/خدمة",
+    "survey": "استبيان قصير",
+}
+FLOW_STATUS_LABELS_AR = {
+    "draft": "مسودة عندنا — لم تُنشر في Meta بعد",
+    "published": "منشور في Meta وجاهز للإرسال",
+    "disabled": "موقوف",
+}
+DATA_REQUEST_LABELS_AR = {
+    "export": "تصدير بيانات العميل",
+    "delete": "حذف بيانات العميل من واتساب",
+}
+
+
+class WhatsAppCsatSurvey(db.Model):
+    """Post-close satisfaction survey sent with quick-reply
+    buttons (ممتاز/جيد/يحتاج تحسين). One per conversation close
+    cycle (closed_key); the button reply lands here, snapshotting
+    the assignee + department for the per-staff/department report."""
+    __tablename__ = "whatsapp_csat_surveys"
+    __table_args__ = (
+        db.UniqueConstraint("company_id", "conversation_id",
+                            "closed_key",
+                            name="uq_wa_csat_company_conv_close"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=False, index=True)
+    closed_key = db.Column(db.String(40), nullable=False)
+    assigned_to_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                               nullable=True, index=True)
+    department = db.Column(db.String(80), nullable=True, index=True)
+    status = db.Column(db.String(16), default="sent",
+                       nullable=False, index=True)
+    score = db.Column(db.Integer, nullable=True)  # 5 / 3 / 1
+    comment = db.Column(db.Text, nullable=True)
+    message_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_messages.id"),
+        nullable=True)
+    sent_at = db.Column(db.DateTime, default=datetime.utcnow,
+                        nullable=False)
+    answered_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)
+
+    conversation = db.relationship("WhatsAppConversation",
+                                   foreign_keys=[conversation_id])
+
+    @property
+    def status_label_ar(self):
+        return CSAT_STATUS_LABELS_AR.get(self.status, self.status)
+
+    @property
+    def score_label_ar(self):
+        return CSAT_SCORE_LABELS_AR.get(self.score or 0, "—")
+
+
+class WhatsAppBroadcast(db.Model):
+    """Safe segmented broadcast to an OPT-IN list only: gradual
+    batches (batch_size per run, daily_cap per day), auto-stop
+    when opt-out/complaint rate crosses the company threshold,
+    optional A/B between two approved templates. Starting needs
+    an explicit confirm guard + documented reason."""
+    __tablename__ = "whatsapp_broadcasts"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    integration_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_integrations.id"),
+        nullable=True, index=True)
+    name = db.Column(db.String(150), nullable=False)
+    template_a_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_templates.id"),
+        nullable=False, index=True)
+    template_b_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_templates.id"),
+        nullable=True, index=True)
+    params_json = db.Column(db.Text, nullable=True)
+    # Segment: tag / department / source_label filters (all optional;
+    # empty = every opted-in conversation of the company).
+    segment_tag = db.Column(db.String(40), nullable=True)
+    segment_department = db.Column(db.String(80), nullable=True)
+    segment_source = db.Column(db.String(80), nullable=True)
+    status = db.Column(db.String(16), default="draft",
+                       nullable=False, index=True)
+    batch_size = db.Column(db.Integer, default=20, nullable=False)
+    daily_cap = db.Column(db.Integer, default=100, nullable=False)
+    # Auto-stop guard: % of sent who opt out / complain.
+    stop_rate_pct = db.Column(db.Integer, default=5, nullable=False)
+    stop_reason = db.Column(db.String(300), nullable=True)
+    reason = db.Column(db.String(500), nullable=True)
+    confirmed_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                                nullable=True)
+    confirmed_at = db.Column(db.DateTime, nullable=True)
+    started_at = db.Column(db.DateTime, nullable=True)
+    finished_at = db.Column(db.DateTime, nullable=True)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                              nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           onupdate=datetime.utcnow, nullable=False)
+
+    template_a = db.relationship("WhatsAppTemplate",
+                                 foreign_keys=[template_a_id])
+    template_b = db.relationship("WhatsAppTemplate",
+                                 foreign_keys=[template_b_id])
+
+    @property
+    def status_label_ar(self):
+        return BROADCAST_STATUS_LABELS_AR.get(self.status,
+                                              self.status)
+
+    def params(self):
+        import json as _json
+        try:
+            return _json.loads(self.params_json or "[]") or []
+        except (ValueError, TypeError):
+            return []
+
+
+class WhatsAppBroadcastRecipient(db.Model):
+    """One recipient of a broadcast (opt-in verified at build AND
+    again at send). Variant A/B is assigned deterministically."""
+    __tablename__ = "whatsapp_broadcast_recipients"
+    __table_args__ = (
+        db.UniqueConstraint("broadcast_id", "wa_id",
+                            name="uq_wa_broadcast_recipient"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    broadcast_id = db.Column(
+        db.Integer,
+        db.ForeignKey("whatsapp_broadcasts.id", ondelete="CASCADE"),
+        nullable=False, index=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=True, index=True)
+    wa_id = db.Column(db.String(32), nullable=False, index=True)
+    variant = db.Column(db.String(1), default="A", nullable=False)
+    status = db.Column(db.String(16), default="pending",
+                       nullable=False, index=True)
+    message_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_messages.id"),
+        nullable=True)
+    error_message = db.Column(db.Text, nullable=True)
+    sent_at = db.Column(db.DateTime, nullable=True)
+    reacted_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)
+
+    broadcast = db.relationship("WhatsAppBroadcast",
+                                foreign_keys=[broadcast_id])
+    conversation = db.relationship("WhatsAppConversation",
+                                   foreign_keys=[conversation_id])
+
+    @property
+    def status_label_ar(self):
+        return BROADCAST_RECIPIENT_LABELS_AR.get(self.status,
+                                                 self.status)
+
+
+class WhatsAppCatalogOrder(db.Model):
+    """Draft order built from Marsoud inventory inside a WhatsApp
+    conversation (staff-picked or customer list-reply / Flow).
+    Converting creates a DRAFT invoice behind a confirm guard —
+    never a posted sale by itself."""
+    __tablename__ = "whatsapp_catalog_orders"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=False, index=True)
+    lead_id = db.Column(db.Integer, db.ForeignKey("leads.id"),
+                        nullable=True, index=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"),
+                            nullable=True, index=True)
+    status = db.Column(db.String(16), default="draft",
+                       nullable=False, index=True)
+    # [{product_id, name, qty, unit_price, line_total}]
+    items_json = db.Column(db.Text, nullable=False, default="[]")
+    total = db.Column(db.Numeric(15, 2), default=0, nullable=False)
+    currency = db.Column(db.String(8), default="SAR",
+                         nullable=False)
+    # staff / customer_list / flow
+    source = db.Column(db.String(20), default="staff",
+                       nullable=False)
+    invoice_id = db.Column(db.Integer, db.ForeignKey("invoices.id"),
+                           nullable=True, index=True)
+    note = db.Column(db.String(500), nullable=True)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                              nullable=True)
+    converted_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                                nullable=True)
+    converted_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           onupdate=datetime.utcnow, nullable=False)
+
+    conversation = db.relationship("WhatsAppConversation",
+                                   foreign_keys=[conversation_id])
+
+    @property
+    def status_label_ar(self):
+        return ORDER_STATUS_LABELS_AR.get(self.status, self.status)
+
+    def items(self):
+        import json as _json
+        try:
+            return _json.loads(self.items_json or "[]") or []
+        except (ValueError, TypeError):
+            return []
+
+
+class WhatsAppFlow(db.Model):
+    """WhatsApp Flow definition (booking/order/survey) kept in
+    Marsoud. Sending needs the flow PUBLISHED in Meta first
+    (meta_flow_id) — Marsoud never publishes silently; the send
+    payload + nfm_reply handling are built and simulated in
+    audits. See docs/whatsapp-flows.md for the explicit plan."""
+    __tablename__ = "whatsapp_flows"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    integration_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_integrations.id"),
+        nullable=True, index=True)
+    name = db.Column(db.String(150), nullable=False)
+    kind = db.Column(db.String(16), default="booking",
+                     nullable=False, index=True)
+    meta_flow_id = db.Column(db.String(80), nullable=True)
+    status = db.Column(db.String(16), default="draft",
+                       nullable=False, index=True)
+    # {screens:[{id,title,fields:[{name,label,type,required}]}],
+    #  cta_text, body_text}
+    definition_json = db.Column(db.Text, nullable=True)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                              nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           onupdate=datetime.utcnow, nullable=False)
+
+    @property
+    def kind_label_ar(self):
+        return FLOW_KIND_LABELS_AR.get(self.kind, self.kind)
+
+    @property
+    def status_label_ar(self):
+        return FLOW_STATUS_LABELS_AR.get(self.status, self.status)
+
+    def definition(self):
+        import json as _json
+        try:
+            return _json.loads(self.definition_json or "{}") or {}
+        except (ValueError, TypeError):
+            return {}
+
+
+class WhatsAppFlowResponse(db.Model):
+    """One completed Flow (nfm_reply) from a customer, linked to
+    the conversation and to what it created (draft order / lead
+    activity). Unique per inbound message: replay never doubles."""
+    __tablename__ = "whatsapp_flow_responses"
+    __table_args__ = (
+        db.UniqueConstraint("company_id", "message_id",
+                            name="uq_wa_flow_response_message"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    flow_id = db.Column(db.Integer, db.ForeignKey("whatsapp_flows.id"),
+                        nullable=True, index=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=False, index=True)
+    message_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_messages.id"),
+        nullable=True, index=True)
+    data_json = db.Column(db.Text, nullable=True)
+    order_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_catalog_orders.id"),
+        nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)
+
+    flow = db.relationship("WhatsAppFlow", foreign_keys=[flow_id])
+    conversation = db.relationship("WhatsAppConversation",
+                                   foreign_keys=[conversation_id])
+
+    def data(self):
+        import json as _json
+        try:
+            return _json.loads(self.data_json or "{}") or {}
+        except (ValueError, TypeError):
+            return {}
+
+
+class WhatsAppIdentityProfile(db.Model):
+    """ONE unified customer identity across phone number, WhatsApp
+    username and external systems. Conversations point here;
+    links (below) carry every identifier that resolves to it, so
+    the same person never becomes two leads."""
+    __tablename__ = "whatsapp_identity_profiles"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    display_name = db.Column(db.String(150), nullable=True)
+    lead_id = db.Column(db.Integer, db.ForeignKey("leads.id"),
+                        nullable=True, index=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"),
+                            nullable=True, index=True)
+    merged_into_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_identity_profiles.id"),
+        nullable=True, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           onupdate=datetime.utcnow, nullable=False)
+
+    lead = db.relationship("Lead", foreign_keys=[lead_id])
+    customer = db.relationship("Customer", foreign_keys=[customer_id])
+
+    @property
+    def name_label(self):
+        if self.customer is not None:
+            return self.customer.name
+        if self.lead is not None:
+            return self.lead.client_name
+        return self.display_name or f"ملف هوية #{self.id}"
+
+
+class WhatsAppIdentityLink(db.Model):
+    """One identifier → identity profile. kind: phone (wa_id) /
+    username (@handle, lowercased, no @) / external (system id +
+    external_customer_id in value as "<system_id>:<customer>")."""
+    __tablename__ = "whatsapp_identity_links"
+    __table_args__ = (
+        db.UniqueConstraint("company_id", "kind", "value",
+                            name="uq_wa_identity_company_kind_value"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    profile_id = db.Column(
+        db.Integer,
+        db.ForeignKey("whatsapp_identity_profiles.id",
+                      ondelete="CASCADE"),
+        nullable=False, index=True)
+    kind = db.Column(db.String(16), nullable=False, index=True)
+    value = db.Column(db.String(200), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)
+
+    profile = db.relationship("WhatsAppIdentityProfile",
+                              foreign_keys=[profile_id])
+
+    @property
+    def kind_label_ar(self):
+        return {"phone": "رقم هاتف", "username": "يوزر نيم واتساب",
+                "external": "نظام خارجي"}.get(self.kind, self.kind)
+
+
+class WhatsAppDataRequest(db.Model):
+    """Customer data export / deletion request, executed behind a
+    confirm guard with a documented reason. The row itself (no
+    message bodies) is the evidence that it happened."""
+    __tablename__ = "whatsapp_data_requests"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=True, index=True)
+    wa_id_snapshot = db.Column(db.String(32), nullable=True)
+    kind = db.Column(db.String(16), nullable=False, index=True)
+    reason = db.Column(db.String(500), nullable=False)
+    status = db.Column(db.String(16), default="done",
+                       nullable=False)
+    summary_json = db.Column(db.Text, nullable=True)
+    requested_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                                nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)
+    completed_at = db.Column(db.DateTime, nullable=True)
+
+    @property
+    def kind_label_ar(self):
+        return DATA_REQUEST_LABELS_AR.get(self.kind, self.kind)
+
+
+class WhatsAppCostRate(db.Model):
+    """Company-entered ESTIMATE rate for report costing (Meta
+    prices vary by country/category and change; Marsoud never
+    presents these as Meta's invoice). Keyed by category, with
+    optional template / external-system overrides."""
+    __tablename__ = "whatsapp_cost_rates"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    category = db.Column(db.String(24), default="UTILITY",
+                         nullable=False, index=True)
+    template_name = db.Column(db.String(120), nullable=True,
+                              index=True)
+    external_system_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_external_systems.id"),
+        nullable=True, index=True)
+    rate = db.Column(db.Numeric(12, 4), default=0, nullable=False)
+    currency = db.Column(db.String(8), default="SAR",
+                         nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           onupdate=datetime.utcnow, nullable=False)

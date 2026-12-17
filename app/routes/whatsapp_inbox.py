@@ -221,10 +221,16 @@ def detail(conv_id):
     ai_drafts = (WhatsAppAiDraft.query.filter_by(
         company_id=_cid(), conversation_id=conv.id)
         .order_by(WhatsAppAiDraft.id.desc()).limit(10).all())
+    # MARSOUD-WHATSAPP-REPORTS-01 (batch 6): catalog + flows.
+    from app.models import WhatsAppFlow
+    from app.services.whatsapp_reports import catalog_products
+    wa_flows = (WhatsAppFlow.query.filter_by(company_id=_cid())
+                .order_by(WhatsAppFlow.id.desc()).all())
     return render_template(
         "whatsapp/detail.html", conv=conv, messages=messages,
         followups=followups, invoices=invoices,
         button_actions=button_actions, ai_drafts=ai_drafts,
+        wa_catalog=catalog_products(_cid()), wa_flows=wa_flows,
         ai_integration=_integration_for(conv),
         notes=notes, templates=templates,
         quick_replies=quick_replies, members=_members(),
@@ -351,7 +357,15 @@ def set_status(conv_id):
     if status not in ("open", "pending", "resolved"):
         return _fail("حالة غير معروفة.", conv)
     conv.status = status
+    # MARSOUD-WHATSAPP-REPORTS-01 (batch 6): close timestamp +
+    # post-close CSAT buttons when the company opted in.
+    from datetime import datetime as _dt
+    conv.closed_at = _dt.utcnow() if status == "resolved" else None
     db.session.commit()
+    if status == "resolved":
+        from app.services.whatsapp_reports import (
+            maybe_send_csat_on_close)
+        maybe_send_csat_on_close(conv, actor_id=current_user.id)
     flash(f"المحادثة الآن: {conv.status_label_ar}.", "success")
     return redirect(url_for("whatsapp_inbox.detail",
                             conv_id=conv.id))

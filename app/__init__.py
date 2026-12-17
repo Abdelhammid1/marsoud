@@ -155,6 +155,8 @@ def create_app(config_class=Config):
         bp as whatsapp_external_bp,
         api_bp as whatsapp_external_api_bp,
     )
+    from app.routes.whatsapp_reports import (  # MARSOUD-WHATSAPP-REPORTS-01
+        bp as whatsapp_reports_bp)
     from app.services.whatsapp_automation import register_event_hooks as _wa_hooks
     _wa_hooks()
     from app.routes.settings_roles import bp as settings_roles_bp
@@ -262,6 +264,7 @@ def create_app(config_class=Config):
     app.register_blueprint(whatsapp_ai_bp)
     app.register_blueprint(whatsapp_external_bp)
     app.register_blueprint(whatsapp_external_api_bp)
+    app.register_blueprint(whatsapp_reports_bp)
     app.register_blueprint(settings_roles_bp, url_prefix="/settings/roles")
     app.register_blueprint(hr_ss_bp, url_prefix="/hr/accounts")
     app.register_blueprint(portal_emp_bp, url_prefix="/my")

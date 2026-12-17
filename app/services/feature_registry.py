@@ -235,7 +235,8 @@ _MODULES: tuple = (
                                "whatsapp_automation",
                                "whatsapp_ai",
                                "whatsapp_external",
-                               "whatsapp_external_api"),
+                               "whatsapp_external_api",
+                               "whatsapp_reports"),
            permission_prefixes=("whatsapp.",)),
     Module("settings", "الإعدادات والنظام", "Settings",
            "المستخدمين والأدوار وإعدادات الشركة وسجل التدقيق",
@@ -461,6 +462,11 @@ _FEATURES: tuple = (
              "الأنظمة الخارجية والودجت",
              endpoints=("whatsapp_external.external_settings",),
              permissions=("whatsapp.manage",), icon="🔌"),
+    # MARSOUD-WHATSAPP-REPORTS-01 (batch 6) — reports + completion.
+    Feature("whatsapp_reports", "whatsapp",
+             "تقارير واتساب والإكمال",
+             endpoints=("whatsapp_reports.reports",),
+             permissions=("whatsapp.manage",), icon="📊"),
 
     # ─── Workflow (tasks + projects + calendar — under crm module) ─
     Feature("tasks_index", "crm", "المهام",

@@ -334,6 +334,10 @@ def _extract_body(msg):
         button_id = reply.get("id")
         button_title = reply.get("title")
         body = button_title or inter.get("type")
+        # MARSOUD-WHATSAPP-REPORTS-01 (batch 6): completed Flow.
+        if inter.get("type") == "nfm_reply":
+            button_id = "flow:response"
+            body = "نموذج واتساب مكتمل"
         mtype = "interactive"
     elif mtype == "reaction":
         body = (msg.get("reaction") or {}).get("emoji")
@@ -531,6 +535,22 @@ def _handle_inbound_message(integration, value, msg, contacts):
     except Exception:
         db.session.rollback()
         log.exception("whatsapp external inbound hook failed")
+    # MARSOUD-WHATSAPP-REPORTS-01 (batch 6): unified identity,
+    # CSAT button, catalog pick, Flow completion, broadcast
+    # opt-out reaction. Never breaks receiving.
+    try:
+        from app.services import whatsapp_reports as _reports
+        _reports.unify_conversation_identity(conv)
+        if stats.get("opt_out"):
+            _reports.note_broadcast_reaction(
+                company_id, wa_id, "opted_out")
+        _reports.handle_csat_reply(conv, message)
+        _reports.handle_catalog_reply(conv, message)
+        if (message.button_id or "") == "flow:response":
+            _reports.handle_flow_response(conv, message, raw=msg)
+    except Exception:
+        db.session.rollback()
+        log.exception("whatsapp reports inbound hook failed")
     return stats
 
 

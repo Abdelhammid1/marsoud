@@ -67,6 +67,11 @@ from app.models.whatsapp import (
     WhatsAppExternalSystem, WhatsAppExternalApiKey,
     WhatsAppExternalIdentity, WhatsAppExternalEvent,
     WhatsAppExternalApiCall,
+    # MARSOUD-WHATSAPP-REPORTS-01 (batch 6)
+    WhatsAppCsatSurvey, WhatsAppBroadcast,
+    WhatsAppBroadcastRecipient, WhatsAppCatalogOrder,
+    WhatsAppFlow, WhatsAppFlowResponse, WhatsAppIdentityProfile,
+    WhatsAppIdentityLink, WhatsAppDataRequest, WhatsAppCostRate,
 )
 from app.models.invoice_integration import InvoiceIntegration
 # MARSOUD-RECURRING-INVOICE-01 (Abdelhamid 2026-07-24).
