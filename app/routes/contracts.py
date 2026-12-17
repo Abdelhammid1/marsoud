@@ -4,7 +4,7 @@ from datetime import datetime, date
 from decimal import Decimal, InvalidOperation
 
 from flask import (Blueprint, render_template, redirect, url_for, flash,
-                   request, g, abort)
+                   request, g, abort, jsonify)
 from flask_login import login_required, current_user
 
 from app import db
@@ -53,6 +53,16 @@ def _dec(raw, default="0"):
         return Decimal(str(raw or default))
     except InvalidOperation:
         return Decimal(default)
+
+
+def _valid_currency(raw):
+    from app.services.currency import CURRENCY_ORDER
+    code = (raw or "").strip().upper()
+    if code in CURRENCY_ORDER:
+        return code
+    company = g.active_company
+    return (company.base_currency if company and
+            company.base_currency in CURRENCY_ORDER else "SAR")
 
 
 def _company_users():
@@ -104,7 +114,7 @@ def new():
             title=title, contract_number=(request.form.get("contract_number")
                                           or None),
             value=_dec(request.form.get("value")),
-            currency=(request.form.get("currency") or "SAR").strip(),
+            currency=_valid_currency(request.form.get("currency")),
             start_date=start,
             review_days=request.form.get("review_days", type=int) or 5,
             rereview_days=request.form.get("rereview_days", type=int) or 3,
@@ -126,11 +136,7 @@ def new():
                            projects=projects)
 
 
-@bp.route("/<hid:contract_id>")
-@login_required
-@require_permission("contracts.view")
-def detail(contract_id):
-    c = _contract_or_404(contract_id)
+def _detail_context(c, new_portal_url=None):
     progress = {s.id: svc.sprint_progress(s) for s in c.sprints}
     tasks = {}
     for s in c.sprints:
@@ -139,34 +145,69 @@ def detail(contract_id):
                 company_id=_cid(), milestone_id=s.milestone_id)
                 .filter(Task.archived_at.is_(None))
                 .order_by(Task.created_at).all())
-    for p in c.payments:
-        if p.invoice_id:
-            svc.sync_payment_invoice_status(c, p)
-    db.session.commit()
     pct, done, total = svc.contract_progress(c)
-    return render_template(
-        "contracts/detail.html", contract=c, ball=svc.ball_in_court(c),
-        progress=progress, tasks=tasks, users=_company_users(),
-        task_types=TASK_TYPES, task_type_labels=TASK_TYPE_LABELS_AR,
-        next_payment=svc.next_due_payment(c),
-        overall_pct=pct, overall_done=done, overall_total=total,
+    from app.services.currency import currency_choices
+    return dict(
+        contract=c, ball=svc.responsibility(c), progress=progress,
+        tasks=tasks, users=_company_users(), task_types=TASK_TYPES,
+        task_type_labels=TASK_TYPE_LABELS_AR,
+        task_statuses=list(TaskStatus),
+        next_payment=svc.next_due_payment(c), overall_pct=pct,
+        overall_done=done, overall_total=total,
         timeline=svc.timeline_rows(c), next_action=svc.next_action(c),
         payment_sprints={p.id: svc.payment_sprints(p) for p in c.payments},
         portal_tokens=ContractPortalToken.query.filter_by(
             contract_id=c.id, company_id=_cid())
         .order_by(ContractPortalToken.created_at.desc()).all(),
-        new_portal_url=request.args.get("portal_url"))
+        new_portal_url=new_portal_url,
+        currency_choices=currency_choices(),
+        sprint_name=svc.sprint_name, money_ar=svc.money_ar,
+        event_label_ar=svc.event_label_ar,
+        email_status_ar=svc.EMAIL_STATUS_AR)
 
 
-def _action(contract_id, fn, success):
+@bp.route("/<hid:contract_id>")
+@login_required
+@require_permission("contracts.view")
+def detail(contract_id):
+    c = _contract_or_404(contract_id)
+    for p in c.payments:
+        if p.invoice_id:
+            svc.sync_payment_invoice_status(c, p)
+    db.session.commit()
+    return render_template(
+        "contracts/detail.html",
+        **_detail_context(c, request.args.get("portal_url")))
+
+
+def _wants_ajax():
+    return (request.headers.get("X-Requested-With") == "XMLHttpRequest"
+            or "application/json" in (request.headers.get("Accept") or ""))
+
+
+def _action(contract_id, fn, success, extra=None):
+    """MARSOUD-CONTRACTS-UX-02 — AJAX actions return the re-rendered
+    detail body fragment; the page swaps it in place (no reload,
+    tab/scroll/open sprints preserved client-side)."""
     c = _contract_or_404(contract_id)
     try:
         fn(c)
         db.session.commit()
-        flash(success, "success")
     except svc.ContractError as e:
         db.session.rollback()
+        if _wants_ajax():
+            return jsonify(ok=False, message=str(e)), 422
         flash(str(e), "danger")
+        return redirect(url_for("contracts.detail", contract_id=c.id))
+    if _wants_ajax():
+        payload = {"ok": True, "message": success,
+                   "html": render_template(
+                       "contracts/_detail_body.html",
+                       **_detail_context(c))}
+        if extra:
+            payload.update(extra(c) if callable(extra) else extra)
+        return jsonify(payload)
+    flash(success, "success")
     return redirect(url_for("contracts.detail", contract_id=c.id))
 
 
@@ -378,7 +419,7 @@ def payment_status(contract_id, payment_id):
                       sprint=p.sprint)
         if p.status == PaymentStatus.DUE:
             svc.notify_client(c, "payment_due", f"استحقت دفعة: {p.title}",
-                              [f"المبلغ: {p.amount} {c.currency}"],
+                              [f"المبلغ: {svc.money_ar(p.amount, c.currency)}"],
                               sprint=p.sprint)
     return _action(contract_id, fn, "تم تحديث الدفعة.")
 
@@ -422,6 +463,111 @@ def weekly_digest(contract_id):
     return _action(contract_id, lambda c: svc.weekly_progress_digest(c),
                    "تم إرسال ملخص التقدم للعميل (أو تسجيله).")
 
+
+
+# ─── MARSOUD-CONTRACTS-UX-02: acceptance/task inline CRUD ────────────
+def _acceptance_or_404(contract, item_id):
+    item = SprintAcceptanceItem.query.filter_by(
+        id=item_id, company_id=_cid()).first()
+    if item is None or item.sprint.contract_id != contract.id:
+        abort(404)
+    return item
+
+
+@bp.route("/<hid:contract_id>/acceptance/<hid:item_id>/edit",
+          methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def acceptance_edit(contract_id, item_id):
+    def fn(c):
+        item = _acceptance_or_404(c, item_id)
+        text = (request.form.get("text") or "").strip()
+        if text:
+            item.text = text
+    return _action(contract_id, fn, "تم تعديل بند القبول.")
+
+
+@bp.route("/<hid:contract_id>/acceptance/<hid:item_id>/delete",
+          methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def acceptance_delete(contract_id, item_id):
+    def fn(c):
+        db.session.delete(_acceptance_or_404(c, item_id))
+    return _action(contract_id, fn, "تم حذف بند القبول.")
+
+
+@bp.route("/<hid:contract_id>/acceptance/<hid:item_id>/move",
+          methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def acceptance_move(contract_id, item_id):
+    def fn(c):
+        item = _acceptance_or_404(c, item_id)
+        items = sorted(item.sprint.acceptance_items, key=lambda i: i.seq)
+        idx = items.index(item)
+        step = -1 if request.form.get("dir") == "up" else 1
+        j = idx + step
+        if 0 <= j < len(items):
+            items[idx], items[j] = items[j], items[idx]
+            for n, it in enumerate(items, 1):
+                it.seq = n
+    return _action(contract_id, fn, "تم ترتيب بنود القبول.")
+
+
+def _task_or_404(contract, task_id):
+    t = Task.query.filter_by(id=task_id, company_id=_cid()).first()
+    sprint_ids = {s.milestone_id for s in contract.sprints}
+    if t is None or t.milestone_id not in sprint_ids:
+        abort(404)
+    return t
+
+
+@bp.route("/<hid:contract_id>/tasks/<hid:task_id>/edit", methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def sprint_task_edit(contract_id, task_id):
+    def fn(c):
+        t = _task_or_404(c, task_id)
+        if request.form.get("title"):
+            t.title = request.form["title"].strip()
+        if request.form.get("task_type") in TASK_TYPES:
+            t.task_type = request.form["task_type"]
+        if request.form.get("status"):
+            try:
+                t.status = TaskStatus(request.form["status"])
+            except ValueError:
+                raise svc.ContractError("حالة مهمة غير صالحة")
+            t.completed_at = (datetime.utcnow()
+                              if t.status == TaskStatus.DONE else None)
+        if "start_date" in request.form:
+            t.start_date = _parse_date(request.form.get("start_date"))
+        if "deadline" in request.form:
+            t.deadline = _parse_date(request.form.get("deadline"))
+        if request.form.get("assigned_to_id", type=int):
+            t.assigned_to_id = request.form["assigned_to_id"]
+    return _action(contract_id, fn, "تم تحديث المهمة.")
+
+
+@bp.route("/<hid:contract_id>/tasks/<hid:task_id>/delete",
+          methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def sprint_task_delete(contract_id, task_id):
+    def fn(c):
+        t = _task_or_404(c, task_id)
+        t.archived_at = datetime.utcnow()
+    return _action(contract_id, fn, "تم حذف المهمة.")
+
+
+@bp.route("/<hid:contract_id>/resume", methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def resume(contract_id):
+    def fn(c):
+        c.status = ContractStatus.ACTIVE
+        svc.log_event(c, "contract_activated", "استُؤنف تنفيذ العقد.")
+    return _action(contract_id, fn, "تم استئناف العقد.")
 
 # ─── MARSOUD-CONTRACTS-UX-01: invoices, settings, client portal ──────
 def _payment_or_404(contract, payment_id):
@@ -472,6 +618,8 @@ def contract_settings(contract_id):
         mode = request.form.get("invoice_mode") or "draft"
         c.invoice_mode = mode if mode in ("draft", "auto_send") else "draft"
         c.notify_client = bool(request.form.get("notify_client"))
+        if request.form.get("currency"):
+            c.currency = _valid_currency(request.form.get("currency"))
         svc.log_event(c, "contract_settings",
                       f"حُدّثت إعدادات العقد: مهلة سداد "
                       f"{svc.payment_terms_days(c)} أيام عمل، "
@@ -492,11 +640,17 @@ def portal_link_new(contract_id):
     url = url_for("contracts.portal", token=raw, _external=True)
     if request.form.get("email_client"):
         svc.notify_client(
-            c, "portal_link", f"بوابة متابعة عقدك: {c.title}",
+            c, "portal_link", "بوابة متابعة عقدكم",
             ["يمكنكم متابعة تقدم السبرنتات والدفعات وقبول التسليمات "
              "أو التعليق عليها من بوابة العقد."],
             cta_url=url, cta_label="فتح بوابة العقد")
         db.session.commit()
+    if _wants_ajax():
+        return jsonify(
+            ok=True, portal_url=url,
+            message="أُنشئ رابط بوابة العميل — انسخه الآن، لن يظهر مرة أخرى.",
+            html=render_template("contracts/_detail_body.html",
+                                 **_detail_context(c, url)))
     flash("أُنشئ رابط بوابة العميل — انسخه الآن، لن يظهر مرة أخرى.",
           "success")
     return redirect(url_for("contracts.detail", contract_id=c.id,

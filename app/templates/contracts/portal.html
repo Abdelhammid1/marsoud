@@ -37,13 +37,13 @@ textarea{width:100%;border:1px solid #CBD5E1;border-radius:10px;padding:10px;box
 <div class="card"><h2>السبرنتات</h2>
 <table><tr><th>السبرنت</th><th>الحالة</th><th>الموعد المتوقع</th><th>الإنجاز</th></tr>
 {% for s in contract.sprints %}
-<tr><td>{{ s.seq }}. {{ s.title }}</td><td>{{ s.status.label_ar }}</td>
+<tr><td><strong>{{ s.seq }}</strong> — {{ s.title | replace('سبرنت ' ~ s.seq ~ ' — ','') }}</td><td>{{ s.status.label_ar }}</td>
 <td>{{ s.forecast_start or '—' }} ← {{ s.forecast_end or '—' }}</td>
 <td>{{ progress[s.id][0] }}%</td></tr>
 {% endfor %}</table></div>
 
 {% for s in contract.sprints if s.status.value == 'in_review' %}
-<div class="card"><h2>تسليم بانتظار مراجعتكم: {{ s.title }}</h2>
+<div class="card"><h2>تسليم بانتظار مراجعتكم: {{ s.seq }} — {{ s.title | replace('سبرنت ' ~ s.seq ~ ' — ','') }}</h2>
 {% if s.acceptance_items %}<p class="muted">بنود القبول:</p><ul>
 {% for i in s.acceptance_items %}<li>{{ i.text }}</li>{% endfor %}</ul>{% endif %}
 <form method="POST" action="{{ url_for('contracts.portal_reply', token=token, sprint_id=s.id) }}">
@@ -59,8 +59,8 @@ textarea{width:100%;border:1px solid #CBD5E1;border-radius:10px;padding:10px;box
 <table><tr><th>الدفعة</th><th>السبرنتات</th><th>المبلغ</th><th>الحالة</th><th>الاستحقاق</th><th>الفاتورة</th></tr>
 {% for p in contract.payments %}
 <tr><td>{{ p.title }}</td>
-<td>{% for s in payment_sprints[p.id] %}{{ s.title }}{% if not loop.last %} + {% endif %}{% endfor %}</td>
-<td>{{ p.amount }} {{ contract.currency }}</td><td>{{ p.status.label_ar }}</td>
+<td>{% for s in payment_sprints[p.id] %}{{ s.seq }}{% if not loop.last %} + {% endif %}{% endfor %}</td>
+<td>{{ p.amount|amount_ar(contract.currency) }}</td><td>{{ p.status.label_ar }}</td>
 <td>{{ (p.invoice.due_date if p.invoice else p.due_date) or 'عند قبول السبرنتات' }}</td>
 <td>{{ p.invoice.number if p.invoice else '—' }}</td></tr>
 {% endfor %}</table>

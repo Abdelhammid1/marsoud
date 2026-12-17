@@ -1,0 +1,359 @@
+{# MARSOUD-CONTRACTS-UX-02 — contract detail body; re-rendered by AJAX
+   actions and swapped in place (no page reload). #}
+<style>
+.cx-wrap{letter-spacing:0}
+.cx-wrap h3,.cx-wrap strong,.cx-wrap .cx-big{text-align:start;letter-spacing:0}
+.cx-head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:13px}
+.cx-cards{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px}
+@media(min-width:900px){.cx-cards{grid-template-columns:repeat(4,1fr)}}
+.cx-card{border:1px solid var(--ms-border,#E2E8F0);border-radius:14px;padding:12px 14px;background:var(--ms-surface,#fff);min-width:0}
+.cx-card .lbl{font-size:11.5px;color:#64748B;font-weight:700;margin-bottom:4px}
+.cx-card .val{font-size:19px;font-weight:800;line-height:1.35;overflow-wrap:anywhere}
+.cx-card .hint{font-size:12px;color:#64748B;margin-top:3px;line-height:1.6}
+.cx-num{direction:ltr;unicode-bidi:embed;font-variant-numeric:tabular-nums}
+.cx-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}
+.cx-tab{padding:8px 16px;border-radius:999px;border:1px solid var(--ms-border,#E2E8F0);background:var(--ms-surface,#fff);cursor:pointer;font-weight:700;font-size:13px}
+.cx-tab.active{background:#059669;color:#fff;border-color:#059669}
+.cx-pane{display:none}.cx-pane.active{display:block}
+.cx-bar{background:#E2E8F0;border-radius:8px;height:8px;overflow:hidden}
+.cx-bar>div{background:#059669;height:8px;transition:width .3s}
+.cx-tl-row{display:flex;align-items:center;gap:10px;margin:7px 0;font-size:12px}
+.cx-tl-name{width:170px;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cx-tl-track{position:relative;flex:1;height:15px;background:#F1F5F9;border-radius:8px;min-width:60px}
+.cx-tl-seg{position:absolute;top:2px;height:11px;border-radius:6px;background:#059669;min-width:14px}
+.cx-tl-seg.late{background:#DC2626}.cx-tl-seg.delayed{background:#D97706}
+.cx-tl-seg.accepted{background:#065F46}.cx-tl-seg.review{background:#2563EB}
+details.cx-sprint{border:1px solid var(--ms-border,#E2E8F0);border-radius:14px;padding:12px 14px;margin-bottom:10px;background:var(--ms-surface,#fff)}
+details.cx-sprint summary{cursor:pointer;list-style:none}
+.cx-seq{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 6px;border-radius:8px;background:#ECFDF5;color:#065F46;font-weight:800;font-size:13px}
+.cx-row{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid #EEF2F7;border-radius:10px;margin-bottom:6px;font-size:13px;flex-wrap:wrap}
+.cx-row.done{opacity:.62}.cx-row.done .cx-title{text-decoration:line-through}
+.cx-title{flex:1;min-width:140px;line-height:1.6}
+.cx-meta{font-size:11.5px;color:#64748B;white-space:nowrap}
+.cx-icon-btn{border:1px solid #E2E8F0;background:#fff;border-radius:8px;padding:3px 9px;font-size:12px;cursor:pointer}
+.cx-check{width:22px;height:22px;border-radius:7px;border:1.5px solid #CBD5E1;background:#fff;cursor:pointer;font-size:13px;line-height:1;flex-shrink:0}
+.cx-check.met{background:#059669;border-color:#059669;color:#fff}
+.cx-tools{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.cx-tools input[type=search]{flex:1;min-width:130px}
+.cx-log{position:relative;margin-inline-start:8px;padding-inline-start:20px}
+.cx-log:before{content:"";position:absolute;inset-inline-start:5px;top:6px;bottom:6px;width:2px;background:#E2E8F0}
+.cx-ev{position:relative;padding:8px 0;border-bottom:1px dashed #EEF2F7}
+.cx-ev:last-child{border-bottom:0}
+.cx-dot{position:absolute;inset-inline-start:-20px;top:12px;width:12px;height:12px;border-radius:50%;background:#94A3B8;border:2px solid #fff}
+.cx-dot.ok{background:#059669}.cx-dot.warn{background:#D97706}.cx-dot.bad{background:#DC2626}.cx-dot.info{background:#2563EB}.cx-dot.money{background:#7C3AED}
+.cx-ev-head{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
+.cx-ev-when{font-size:11.5px;color:#94A3B8}
+.cx-ev-body{font-size:13px;color:#334155;line-height:1.7;margin-top:2px}
+.cx-filter{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+.cx-filter button{padding:5px 14px;border-radius:999px;border:1px solid #E2E8F0;background:#fff;font-size:12.5px;font-weight:700;cursor:pointer}
+.cx-filter button.active{background:#0F172A;color:#fff}
+@media(max-width:640px){.cx-tl-name{width:96px}.cx-card .val{font-size:16px}}
+</style>
+<div class="cx-wrap">
+<div class="card p-5 mb-4">
+  <div class="cx-head">
+    <span class="badge {{ contract.status.badge_class }}">{{ contract.status.label_ar }}</span>
+    <span>القيمة المعدّلة: <strong class="cx-num">{{ money_ar(contract.adjusted_value, contract.currency) }}</strong></span>
+    <span>المشروع: {% if contract.project %}<a href="{{ url_for('projects.detail', project_id=contract.project.id) }}">{{ contract.project.name }}</a>{% else %}—{% endif %}</span>
+    <span>مراجعة العميل {{ contract.review_days }} أيام عمل · إعادة المراجعة {{ contract.rereview_days }}</span>
+  </div>
+  <div class="cx-cards">
+    <div class="cx-card"><div class="lbl">الإنجاز الكلي</div>
+      <div class="val"><span class="cx-num">{{ overall_pct }}%</span></div>
+      <div class="hint">{{ overall_done }} من {{ overall_total }} مهمة</div>
+      <div class="cx-bar mt-2"><div style="width:{{ overall_pct }}%"></div></div></div>
+    <div class="cx-card"><div class="lbl">المسؤولية الحالية</div>
+      <div class="val">{{ ball.short }}</div>
+      <div class="hint">{{ ball.label }}{% if ball.days_left is not none and ball.days_left >= 0 %} · متبقٍ {{ ball.days_left }} يوم عمل{% endif %}</div></div>
+    <div class="cx-card"><div class="lbl">الدفعة التالية</div>
+      <div class="val">{% if next_payment %}<span class="cx-num">{{ money_ar(next_payment.amount, contract.currency) }}</span>{% else %}—{% endif %}</div>
+      <div class="hint">{% if next_payment %}{{ next_payment.title }} · {{ next_payment.status.label_ar }}{% endif %}</div></div>
+    <div class="cx-card"><div class="lbl">الإجراء التالي</div>
+      <div class="val" style="font-size:15px">{{ next_action.label }}</div></div>
+  </div>
+  {% if new_portal_url %}<p class="mt-3 text-sm">رابط بوابة العميل (انسخه الآن، لن يظهر مرة أخرى):
+    <input readonly value="{{ new_portal_url }}" class="input text-sm" style="width:100%" onclick="this.select()"></p>{% endif %}
+  {% if has_permission('contracts.manage') %}
+  <div class="flex flex-wrap gap-2 mt-4">
+    {% if contract.status.value == 'draft' %}
+    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.activate', contract_id=contract.id) }}"><button class="btn-primary text-sm">تفعيل العقد</button></form>
+    {% endif %}
+    {% if contract.status.value == 'paused' %}
+    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.resume', contract_id=contract.id) }}"><button class="btn-primary text-sm">استئناف العقد</button></form>
+    {% endif %}
+    {% if contract.status.value == 'active' %}
+    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.pause', contract_id=contract.id) }}"><button class="btn-secondary text-sm">إيقاف مؤقت</button></form>
+    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.weekly_digest', contract_id=contract.id) }}"><button class="btn-secondary text-sm">إرسال ملخص تقدم + PDF للعميل</button></form>
+    {% endif %}
+    <form method="POST" action="{{ url_for('contracts.delete', contract_id=contract.id) }}" onsubmit="return confirm('حذف العقد؟')"><button class="btn-secondary text-sm">حذف</button></form>
+  </div>
+  <form class="cx-ajax flex flex-wrap gap-2 mt-3 items-end" method="POST" action="{{ url_for('contracts.contract_settings', contract_id=contract.id) }}">
+    <label class="text-xs">عملة العقد
+      <select name="currency" class="select text-sm">
+        {% for code,label in currency_choices %}<option value="{{ code }}" {% if contract.currency==code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <label class="text-xs">مهلة سداد الفاتورة (أيام عمل)
+      <input type="number" name="payment_terms_business_days" min="1" class="input text-sm"
+             value="{{ contract.payment_terms_business_days or '' }}" placeholder="افتراضي الشركة"></label>
+    <label class="text-xs">وضع الفوترة عند الاستحقاق
+      <select name="invoice_mode" class="select text-sm">
+        <option value="draft" {% if contract.invoice_mode!='auto_send' %}selected{% endif %}>مسودة لاعتمادك ثم إصدار</option>
+        <option value="auto_send" {% if contract.invoice_mode=='auto_send' %}selected{% endif %}>إصدار وترحيل وإرسال تلقائي</option>
+      </select></label>
+    <label class="text-xs"><input type="checkbox" name="notify_client" {% if contract.notify_client %}checked{% endif %}> إيميلات العميل</label>
+    <button class="btn-secondary text-sm">حفظ الإعدادات</button>
+  </form>
+  <form class="cx-ajax flex flex-wrap gap-2 mt-3 items-end" method="POST" action="{{ url_for('contracts.portal_link_new', contract_id=contract.id) }}">
+    <input name="label" placeholder="اسم رابط البوابة (اختياري)" class="input text-sm">
+    <label class="text-xs">صلاحية (يوم)<input type="number" name="days" value="90" min="1" class="input text-sm"></label>
+    <label class="text-xs"><input type="checkbox" name="email_client"> إرساله للعميل بإيميل</label>
+    <button class="btn-secondary text-sm">+ رابط بوابة عميل</button>
+  </form>
+  {% if portal_tokens %}<div class="text-sm mt-2 flex flex-wrap gap-2 items-center">روابط بوابة:
+    {% for t in portal_tokens %}<span class="badge {{ 'badge-paid' if t.is_active else 'badge-cancelled' }}">
+      {{ t.label or 'رابط' }} — {{ 'نشط حتى ' ~ t.expires_at.strftime('%d-%m-%Y') if t.is_active and t.expires_at else ('نشط' if t.is_active else 'ملغي/منتهي') }}</span>
+    {% if t.is_active %}<form class="cx-ajax inline" method="POST" action="{{ url_for('contracts.portal_link_revoke', contract_id=contract.id, token_id=t.id) }}">
+      <button class="btn-secondary text-xs">إلغاء</button></form>{% endif %}
+    {% endfor %}</div>{% endif %}
+  {% endif %}
+</div>
+
+<nav class="cx-tabs">
+  <button class="cx-tab active" data-pane="overview">نظرة عامة</button>
+  <button class="cx-tab" data-pane="sprints">السبرنتات</button>
+  <button class="cx-tab" data-pane="payments">الدفعات والفواتير</button>
+  <button class="cx-tab" data-pane="changes">طلبات التغيير</button>
+  <button class="cx-tab" data-pane="log">سجل الأحداث والإيميلات</button>
+</nav>
+
+<section class="cx-pane active" id="pane-overview">
+<div class="card p-5 mb-4"><h3 class="font-bold mb-3">الخط الزمني</h3>
+{% if timeline %}<div>
+{% for r in timeline %}
+<div class="cx-tl-row"><div class="cx-tl-name"><span class="cx-seq">{{ r.sprint.seq }}</span> {{ sprint_name(r.sprint) }}</div>
+<div class="cx-tl-track"><div class="cx-tl-seg {{ 'late' if r.late else ('delayed' if r.delay_days else ('accepted' if r.sprint.status.value=='accepted' else ('review' if r.sprint.status.value=='in_review' else ''))) }}"
+  style="inset-inline-start:{{ r.offset_pct }}%;width:{{ r.width_pct }}%"
+  title="{{ r.sprint.forecast_start }} ← {{ r.sprint.forecast_end }}"></div></div>
+<div>{{ r.sprint.status.label_ar }}{% if r.delay_days %} (+{{ r.delay_days }} يوم){% endif %}{% if r.late %} — متأخر{% endif %}</div></div>
+{% endfor %}</div>
+{% else %}<p>فعّل العقد لتثبيت التواريخ وعرض الخط الزمني.</p>{% endif %}
+</div></section>
+
+<section class="cx-pane" id="pane-sprints">
+{% for s in contract.sprints %}
+<details class="cx-sprint" data-sprint-id="{{ s.id }}" {% if s.status.value in ('in_progress','in_review','rework') %}open{% endif %}>
+<summary><div class="flex flex-wrap gap-2 items-center">
+  <span class="cx-seq">{{ s.seq }}</span><strong>{{ sprint_name(s) }}</strong>
+  <span class="badge {{ s.status.badge_class }}">{{ s.status.label_ar }}</span>
+  <span class="cx-meta">الأساسي <span class="cx-num">{{ s.baseline_start.strftime('%d-%m-%Y') if s.baseline_start else '—' }} ← {{ s.baseline_end.strftime('%d-%m-%Y') if s.baseline_end else '—' }}</span></span>
+  <span class="cx-meta">المتوقع <span class="cx-num">{{ s.forecast_start.strftime('%d-%m-%Y') if s.forecast_start else '—' }} ← {{ s.forecast_end.strftime('%d-%m-%Y') if s.forecast_end else '—' }}</span></span>
+  <span class="cx-meta">{{ progress[s.id][0] }}% ({{ progress[s.id][1] }}/{{ progress[s.id][2] }})</span>
+</div><div class="cx-bar mt-2"><div style="width:{{ progress[s.id][0] }}%"></div></div></summary>
+{% if s.goal %}<p class="text-sm mt-3">{{ s.goal }}</p>{% endif %}
+
+<div class="mt-3"><strong class="text-sm">بنود القبول</strong>
+  <div class="mt-2">
+  {% for i in s.acceptance_items|sort(attribute='seq') %}
+  <div class="cx-row {{ 'done' if i.is_met }}">
+    {% if has_permission('contracts.manage') %}
+    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.acceptance_toggle', contract_id=contract.id, item_id=i.id) }}">
+      <button class="cx-check {{ 'met' if i.is_met }}" title="{{ 'إلغاء التحقق' if i.is_met else 'تحقق' }}">{{ '✓' if i.is_met }}</button></form>
+    {% else %}<span class="cx-check {{ 'met' if i.is_met }}">{{ '✓' if i.is_met }}</span>{% endif %}
+    <span class="cx-title">{{ i.text }}</span>
+    {% if has_permission('contracts.manage') %}
+    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.acceptance_move', contract_id=contract.id, item_id=i.id) }}">
+      <input type="hidden" name="dir" value="up"><button class="cx-icon-btn" title="لأعلى">↑</button></form>
+    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.acceptance_move', contract_id=contract.id, item_id=i.id) }}">
+      <input type="hidden" name="dir" value="down"><button class="cx-icon-btn" title="لأسفل">↓</button></form>
+    <button type="button" class="cx-icon-btn cx-edit-toggle" data-target="acc-edit-{{ i.id }}">تعديل</button>
+    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.acceptance_delete', contract_id=contract.id, item_id=i.id) }}" data-confirm="حذف بند القبول؟">
+      <button class="cx-icon-btn">حذف</button></form>
+    {% endif %}
+  </div>
+  {% if has_permission('contracts.manage') %}
+  <form id="acc-edit-{{ i.id }}" class="cx-ajax cx-row" style="display:none" method="POST"
+        action="{{ url_for('contracts.acceptance_edit', contract_id=contract.id, item_id=i.id) }}">
+    <input name="text" value="{{ i.text }}" class="input text-sm cx-title">
+    <button class="btn-primary text-xs">حفظ</button></form>
+  {% endif %}
+  {% else %}<p class="text-sm cx-meta">لا بنود قبول بعد.</p>{% endfor %}
+  </div>
+  {% if has_permission('contracts.manage') %}
+  <form class="cx-ajax flex gap-2 mt-2" method="POST" action="{{ url_for('contracts.acceptance_new', contract_id=contract.id, sprint_id=s.id) }}">
+    <input name="text" placeholder="بند قبول جديد" required class="input text-sm flex-1">
+    <button class="btn-secondary text-sm">+ بند قبول</button></form>
+  {% endif %}
+</div>
+
+<div class="mt-4"><strong class="text-sm">المهام الداخلية</strong>
+  <div class="cx-tools">
+    <input type="search" class="input text-sm cx-task-search" data-sprint="{{ s.id }}" placeholder="بحث في مهام السبرنت…">
+    <select class="select text-sm cx-task-filter" data-sprint="{{ s.id }}">
+      <option value="">كل الحالات</option>
+      {% for st in task_statuses %}<option value="{{ st.value }}">{{ st.label_ar }}</option>{% endfor %}
+    </select>
+    <label class="text-xs flex items-center gap-1"><input type="checkbox" class="cx-task-hide-done" data-sprint="{{ s.id }}" checked> طيّ المنجزة</label>
+  </div>
+  <div class="cx-task-list" data-sprint="{{ s.id }}">
+  {% for t in tasks.get(s.id, []) %}
+  <div class="cx-row cx-task {{ 'done' if t.status.value=='DONE' }}" data-status="{{ t.status.value }}" data-title="{{ t.title }}">
+    {% if has_permission('contracts.manage') %}
+    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.sprint_task_edit', contract_id=contract.id, task_id=t.id) }}">
+      <input type="hidden" name="status" value="{{ 'TODO' if t.status.value=='DONE' else 'DONE' }}">
+      <button class="cx-check {{ 'met' if t.status.value=='DONE' }}" title="تبديل الإنجاز">{{ '✓' if t.status.value=='DONE' }}</button></form>
+    {% endif %}
+    <span class="cx-title">{{ t.title }}</span>
+    <span class="cx-meta">{{ task_type_labels.get(t.task_type, 'غير مصنفة') }}</span>
+    <span class="cx-meta cx-num">{{ t.start_date.strftime('%d-%m-%Y') if t.start_date else '—' }} ← {{ t.deadline.strftime('%d-%m-%Y') if t.deadline else '—' }}{% if t.is_scheduled %} · مجدولة{% endif %}</span>
+    <span class="badge">{{ t.status.label_ar }}</span>
+    {% if has_permission('contracts.manage') %}
+    <button type="button" class="cx-icon-btn cx-edit-toggle" data-target="task-edit-{{ t.id }}">تعديل</button>
+    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.sprint_task_delete', contract_id=contract.id, task_id=t.id) }}" data-confirm="حذف المهمة؟">
+      <button class="cx-icon-btn">حذف</button></form>
+    {% endif %}
+  </div>
+  {% if has_permission('contracts.manage') %}
+  <form id="task-edit-{{ t.id }}" class="cx-ajax cx-row" style="display:none" method="POST"
+        action="{{ url_for('contracts.sprint_task_edit', contract_id=contract.id, task_id=t.id) }}">
+    <input name="title" value="{{ t.title }}" class="input text-sm" style="flex:1;min-width:160px">
+    <select name="task_type" class="select text-sm">{% for tt in task_types %}<option value="{{ tt }}" {% if t.task_type==tt %}selected{% endif %}>{{ task_type_labels[tt] }}</option>{% endfor %}</select>
+    <select name="status" class="select text-sm">{% for st in task_statuses %}<option value="{{ st.value }}" {% if t.status==st %}selected{% endif %}>{{ st.label_ar }}</option>{% endfor %}</select>
+    <input type="date" name="start_date" value="{{ t.start_date or '' }}" class="input text-sm">
+    <input type="date" name="deadline" value="{{ t.deadline or '' }}" class="input text-sm">
+    <select name="assigned_to_id" class="select text-sm">{% for u in users %}<option value="{{ u.id }}" {% if t.assigned_to_id==u.id %}selected{% endif %}>{{ u.full_name }}</option>{% endfor %}</select>
+    <button class="btn-primary text-xs">حفظ</button></form>
+  {% endif %}
+  {% else %}<p class="text-sm cx-meta">لا مهام داخلية بعد.</p>{% endfor %}
+  </div>
+  {% if has_permission('contracts.manage') %}
+  <form class="cx-ajax flex flex-wrap gap-2 mt-2" method="POST" action="{{ url_for('contracts.sprint_task_new', contract_id=contract.id, sprint_id=s.id) }}">
+    <input name="title" placeholder="مهمة داخلية جديدة" required class="input text-sm flex-1">
+    <select name="task_type" class="select text-sm">{% for tt in task_types %}<option value="{{ tt }}">{{ task_type_labels[tt] }}</option>{% endfor %}</select>
+    <select name="assigned_to_id" class="select text-sm">{% for u in users %}<option value="{{ u.id }}">{{ u.full_name }}</option>{% endfor %}</select>
+    <button class="btn-secondary text-sm">+ مهمة</button></form>
+  {% endif %}
+</div>
+
+{% if s.deliveries %}<div class="mt-3 text-sm"><strong>دورات التسليم</strong>
+  {% for d in s.deliveries %}<div class="cx-row"><span class="cx-seq">{{ d.cycle_no }}</span>
+  <span class="cx-title">سُلّم <span class="cx-num">{{ d.delivered_at.strftime('%d-%m-%Y') }}</span> · مهلة المراجعة حتى
+  <span class="cx-num">{{ d.review_deadline.strftime('%d-%m-%Y') if d.review_deadline else '—' }}</span></span>
+  <span class="badge">{{ d.status.label_ar }}</span>
+  {% if d.client_replied_at %}<span class="cx-meta">رد العميل <span class="cx-num">{{ d.client_replied_at.strftime('%d-%m-%Y') }}</span></span>{% endif %}</div>{% endfor %}</div>{% endif %}
+
+{% if has_permission('contracts.manage') %}
+<div class="flex flex-wrap gap-2 mt-3">
+  {% if s.status.value == 'planned' %}
+  <form class="cx-ajax" method="POST" action="{{ url_for('contracts.sprint_start', contract_id=contract.id, sprint_id=s.id) }}">
+    <button class="btn-primary text-sm">بدء السبرنت</button></form>{% endif %}
+  {% if s.status.value in ('in_progress','rework') %}
+  <form class="cx-ajax flex gap-2 items-center flex-wrap" method="POST" action="{{ url_for('contracts.sprint_deliver', contract_id=contract.id, sprint_id=s.id) }}">
+    <button class="btn-primary text-sm">{{ 'إعادة تسليم' if s.status.value=='rework' else 'تسليم للعميل' }}</button>
+    <label class="text-xs"><input type="checkbox" name="force"> تجاوز بوابة التسليم</label>
+    <input name="force_reason" placeholder="سبب التجاوز (إلزامي عند التجاوز)" class="input text-sm"></form>{% endif %}
+</div>
+{% if s.status.value == 'in_review' %}
+<form class="cx-ajax flex flex-wrap gap-2 mt-3 items-end" method="POST" action="{{ url_for('contracts.sprint_reply', contract_id=contract.id, sprint_id=s.id) }}">
+  <select name="reply_type" class="select text-sm"><option value="accepted">قبول العميل</option><option value="issues">ملاحظات</option></select>
+  <input type="date" name="replied_on" class="input text-sm">
+  <select name="classification" class="select text-sm"><option value="defect">عيب</option><option value="change_request">طلب تغيير</option><option value="mixed">مختلط</option></select>
+  <input type="number" name="fix_days" placeholder="أيام إصلاح" class="input text-sm">
+  <input name="issues_text" placeholder="نص الملاحظات" class="input text-sm flex-1">
+  <button class="btn-primary text-sm">تسجيل رد العميل</button></form>{% endif %}
+{% endif %}
+</details>
+{% else %}<div class="card p-5">لا سبرنتات بعد.</div>{% endfor %}
+{% if has_permission('contracts.manage') %}
+<form class="cx-ajax flex flex-wrap gap-2 card p-4" method="POST" action="{{ url_for('contracts.sprint_new', contract_id=contract.id) }}">
+  <input name="title" placeholder="اسم السبرنت (بدون رقم — يُضاف تلقائيًا)" required class="input text-sm flex-1">
+  <input name="goal" placeholder="الهدف" class="input text-sm flex-1">
+  <input type="number" name="duration_days" value="5" min="1" class="input text-sm">
+  <button class="btn-primary text-sm">+ سبرنت</button></form>{% endif %}
+</section>
+
+<section class="cx-pane" id="pane-payments"><div class="card p-5 mb-4">
+<h3 class="font-bold mb-3">الدفعات والفواتير</h3>
+<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>الدفعة</th><th>السبرنتات</th><th>المبلغ</th>
+<th>المحفز</th><th>الاستحقاق</th><th>الحالة</th><th>الفاتورة</th><th></th></tr></thead>
+<tbody>{% for p in contract.payments %}<tr>
+<td>{{ p.title }}</td>
+<td>{% for s in payment_sprints[p.id] %}<span class="cx-seq">{{ s.seq }}</span>{% if not loop.last %} + {% endif %}{% else %}—{% endfor %}</td>
+<td class="cx-num">{{ money_ar(p.amount, contract.currency) }}</td>
+<td>{{ {'on_acceptance':'عند القبول','on_delivery':'عند التسليم','fixed_date':'تاريخ ثابت'}.get(p.trigger, p.trigger) }}</td>
+<td class="cx-num">{{ (p.invoice.due_date if p.invoice else p.due_date).strftime('%d-%m-%Y') if (p.invoice and p.invoice.due_date) or p.due_date else 'عند القبول' }}</td>
+<td><span class="badge {{ p.status.badge_class }}">{{ p.status.label_ar }}</span></td>
+<td>{% if p.invoice %}<a href="{{ url_for('invoices.view', invoice_id=p.invoice.id) }}">{{ p.invoice.number }}</a>
+  ({{ p.invoice.status.label_ar if p.invoice.status.label_ar is defined else p.invoice.status.value }}){% else %}—{% endif %}</td>
+<td>{% if has_permission('contracts.manage') %}<div class="flex gap-1 flex-wrap">
+  {% if not p.invoice %}<form class="cx-ajax" method="POST" action="{{ url_for('contracts.payment_invoice_generate', contract_id=contract.id, payment_id=p.id) }}">
+    <button class="btn-secondary text-xs">توليد فاتورة</button></form>{% endif %}
+  {% if p.invoice and p.invoice.status.value == 'DRAFT' %}
+  <form class="cx-ajax" method="POST" action="{{ url_for('contracts.payment_invoice_issue', contract_id=contract.id, payment_id=p.id) }}">
+    <button class="btn-primary text-xs">إصدار وإرسال الفاتورة</button></form>{% endif %}
+  <form class="cx-ajax flex gap-1" method="POST" action="{{ url_for('contracts.payment_status', contract_id=contract.id, payment_id=p.id) }}">
+    <select name="status" class="select text-xs"><option value="due">مستحقة</option><option value="paid">مدفوعة</option><option value="waived">معفاة</option><option value="scheduled">مجدولة</option></select>
+    <button class="btn-secondary text-xs">تحديث</button></form></div>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+{% if has_permission('contracts.manage') %}
+<form class="cx-ajax flex flex-wrap gap-2 mt-3 items-end" method="POST" action="{{ url_for('contracts.payment_new', contract_id=contract.id) }}">
+  <input name="title" placeholder="عنوان الدفعة" required class="input text-sm">
+  <input type="number" step="0.01" name="amount" placeholder="المبلغ" class="input text-sm">
+  <input type="number" step="0.01" name="percent" placeholder="أو نسبة %" class="input text-sm">
+  <select name="trigger" class="select text-sm"><option value="on_acceptance">عند قبول سبرنتات</option><option value="on_delivery">عند التسليم</option><option value="fixed_date">تاريخ ثابت</option></select>
+  <label class="text-xs">السبرنتات المرتبطة
+    <select name="sprint_ids" multiple size="3" class="select text-sm">
+    {% for s in contract.sprints %}<option value="{{ s.id }}">{{ s.seq }} — {{ sprint_name(s) }}</option>{% endfor %}</select></label>
+  <input type="date" name="due_date" class="input text-sm">
+  <button class="btn-primary text-sm">+ دفعة</button></form>{% endif %}
+</div></section>
+
+<section class="cx-pane" id="pane-changes"><div class="card p-5 mb-4">
+<h3 class="font-bold mb-3">طلبات التغيير</h3>
+{% for cr in contract.change_requests %}
+<div class="cx-row"><strong class="cx-title">{{ cr.title }}</strong>
+<span class="badge {{ cr.status.badge_class }}">{{ cr.status.label_ar }}</span>
+<span class="cx-meta">{{ cr.days_impact }} يوم · <span class="cx-num">{{ money_ar(cr.value_impact, contract.currency) }}</span></span>
+{% if cr.status.value=='proposed' and has_permission('contracts.manage') %}
+<form class="cx-ajax flex gap-1" method="POST" action="{{ url_for('contracts.change_request_decide', contract_id=contract.id, cr_id=cr.id) }}">
+<button name="decision" value="approve" class="btn-primary text-xs">اعتماد</button>
+<button name="decision" value="reject" class="btn-secondary text-xs">رفض</button></form>{% endif %}</div>
+{% else %}<p>لا طلبات تغيير.</p>{% endfor %}
+{% if has_permission('contracts.manage') %}
+<form class="cx-ajax flex flex-wrap gap-2 mt-3" method="POST" action="{{ url_for('contracts.change_request_new', contract_id=contract.id) }}">
+<input name="title" placeholder="عنوان طلب التغيير" required class="input text-sm flex-1">
+<input type="number" name="days_impact" placeholder="أثر أيام" class="input text-sm">
+<input type="number" step="0.01" name="value_impact" placeholder="أثر قيمة" class="input text-sm">
+<select name="sprint_id" class="select text-sm"><option value="">بدون سبرنت</option>
+{% for s in contract.sprints %}<option value="{{ s.id }}">{{ s.seq }} — {{ sprint_name(s) }}</option>{% endfor %}</select>
+<button class="btn-primary text-sm">+ طلب تغيير</button></form>{% endif %}
+</div></section>
+
+<section class="cx-pane" id="pane-log">
+<div class="card p-5 mb-4">
+<div class="cx-filter" id="cx-log-filter">
+  <button class="active" data-kind="all">الكل</button>
+  <button data-kind="event">الأحداث</button>
+  <button data-kind="email">الإيميلات</button>
+</div>
+{% set dot = {'sprint_accepted':'ok','contract_activated':'ok','invoice_issued':'money',
+  'payment_due':'money','payment_invoiced':'money','sprint_delivered':'info',
+  'sprint_started':'info','client_review_overdue':'bad','review_overdue':'bad',
+  'rework':'warn','delivery_forced':'warn','contract_paused':'warn'} %}
+<div class="cx-log">
+{% for e in contract.events|reverse %}
+<div class="cx-ev" data-kind="event"><span class="cx-dot {{ dot.get(e.event_type,'') }}"></span>
+  <div class="cx-ev-head"><strong>{{ event_label_ar(e.event_type) }}</strong>
+  {% if e.sprint %}<span class="cx-seq">{{ e.sprint.seq }}</span><span class="cx-meta">{{ sprint_name(e.sprint) }}</span>{% endif %}
+  <span class="cx-ev-when cx-num">{{ e.occurred_at.strftime('%d-%m-%Y') }} · {{ e.occurred_at.strftime('%H:%M') }}</span></div>
+  <div class="cx-ev-body">{{ e.summary }}{% if e.days_impact %} <span class="badge">+{{ e.days_impact }} يوم</span>{% endif %}</div>
+</div>{% endfor %}
+{% for l in contract.email_logs|reverse %}
+<div class="cx-ev" data-kind="email"><span class="cx-dot {{ 'ok' if l.status=='sent' else ('bad' if l.status=='failed' else 'warn') }}"></span>
+  <div class="cx-ev-head"><strong>{{ event_label_ar(l.event_type) }}</strong>
+  <span class="badge">{{ email_status_ar.get(l.status, l.status) }}</span>
+  <span class="cx-ev-when cx-num">{{ l.sent_at.strftime('%d-%m-%Y') }} · {{ l.sent_at.strftime('%H:%M') }}</span></div>
+  <div class="cx-ev-body">{{ l.subject }}<br><span class="cx-meta">إلى {{ l.recipient }}</span></div>
+</div>{% endfor %}
+</div></div>
+</section>
+</div>

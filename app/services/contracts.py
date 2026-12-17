@@ -30,6 +30,67 @@ from app.services.time import today_in_company_tz
 class ContractError(Exception):
     pass
 
+# ─── MARSOUD-CONTRACTS-UX-02: professional labels / formatting ───────
+import re as _re
+from app.services.currency import currency_name_ar
+
+def sprint_name(sprint):
+    """Clean sprint name: stored titles already carry «سبرنت N —», so
+    strip that prefix; the seq is shown separately as a badge."""
+    title = (getattr(sprint, "title", "") or "").strip()
+    return _re.sub(r"^سبرنت\s*\d+\s*[—\-:]\s*", "", title) or title
+
+def sprint_label(sprint):
+    return f"{sprint.seq} — {sprint_name(sprint)}"
+
+def money_ar(amount, currency):
+    """200,000 جنيه مصري — thousands separators, no trailing zeros."""
+    try:
+        v = float(amount or 0)
+    except (TypeError, ValueError):
+        return str(amount)
+    txt = f"{v:,.2f}".rstrip("0").rstrip(".")
+    name = currency_name_ar(currency)
+    return f"{txt} {name}".strip()
+
+def date_ar(d):
+    return d.strftime("%d-%m-%Y") if d else "—"
+
+EVENT_LABELS_AR = {
+    "contract_created": "أُنشئ العقد", "contract_activated": "فُعّل العقد",
+    "contract_paused": "أُوقف العقد مؤقتًا", "contract_deleted": "حُذف العقد",
+    "contract_settings": "حُدّثت إعدادات العقد",
+    "sprint_added": "أُضيف سبرنت", "sprint_started": "بدأ تنفيذ السبرنت",
+    "sprint_delivered": "تم تسليم السبرنت",
+    "delivery_forced": "سُلّم السبرنت بتجاوز بوابة التسليم",
+    "sprint_accepted": "قُبل السبرنت",
+    "client_review_overdue": "تأخرت مراجعة العميل",
+    "rereview_duration": "اكتملت إعادة المراجعة",
+    "rework": "وردت ملاحظات وبدأ الإصلاح",
+    "feedback_received": "استُلمت ملاحظات العميل",
+    "payment_due": "استحقت دفعة", "payment_status": "حُدّثت حالة دفعة",
+    "payment_invoiced": "صدرت فاتورة دفعة",
+    "invoice_issued": "أُصدرت الفاتورة وأُرسلت",
+    "invoice_voided": "أُلغيت الفاتورة",
+    "payment_invoice_sync": "حُدّثت حالة الدفعة من الفاتورة",
+    "change_request_approved": "اعُتمد طلب تغيير",
+    "change_request_rejected": "رُفض طلب تغيير",
+    "portal_link_created": "أُنشئ رابط بوابة العميل",
+    "portal_link_revoked": "أُلغي رابط بوابة العميل",
+    "portal_link": "أُرسل رابط بوابة العميل",
+    "weekly_progress": "أُرسل ملخص التقدم",
+    "review_reminder_1d": "تذكير بقرب انتهاء مهلة المراجعة",
+    "review_overdue": "تجاوزت مهلة المراجعة",
+    "sprint_task_added": "أُضيفت مهمة داخلية",
+    "acceptance_updated": "حُدّث بند قبول",
+    "task_updated": "حُدّثت مهمة داخلية",
+}
+EMAIL_STATUS_AR = {"sent": "أُرسل", "log_only": "سُجّل فقط",
+                   "failed": "فشل الإرسال"}
+
+def event_label_ar(event_type):
+    return EVENT_LABELS_AR.get(event_type, "حدث في العقد")
+
 
 # ─── Business days ────────────────────────────────────────────────────
 def _rest(contract):
@@ -166,7 +227,7 @@ def activate_contract(contract, manager_id=None):
               f"تم تفعيل العقد «{contract.title}» وبدء الجدول الأساسي.")
     db.session.flush()
     notify_client(contract, "contract_activated",
-                  f"تم تفعيل عقدك: {contract.title}",
+                  "تم تفعيل عقدكم وبدء الجدول الزمني",
                   _summary_lines(contract))
     return contract
 
@@ -225,25 +286,36 @@ def sprint_progress(sprint):
     return pct, done, total
 
 
-def ball_in_court(contract):
-    """Who holds the ball now + the next due payment."""
+def responsibility(contract):
+    """Whose move is next, in professional wording (UX-02)."""
     today = today_in_company_tz(contract.company)
     for s in _ordered_sprints(contract):
         if s.status == SprintStatus.IN_REVIEW:
             d = _open_delivery(s)
             left = (business_days_between(today, d.review_deadline, _rest(contract))
                     if d and d.review_deadline else None)
+            overdue = left is not None and left < 0
             return {"holder": "client", "sprint": s, "days_left": left,
-                    "label": f"الكرة عند العميل — مراجعة «{s.title}»"}
+                    "label": (f"تأخرت مراجعة العميل منذ {-left} يوم عمل — "
+                              f"«{sprint_name(s)}»" if overdue else
+                              f"بانتظار مراجعة العميل — «{sprint_name(s)}»"),
+                    "short": "بانتظار مراجعة العميل"}
         if s.status in (SprintStatus.IN_PROGRESS, SprintStatus.REWORK):
             return {"holder": "us", "sprint": s, "days_left": None,
-                    "label": f"الكرة عندنا — تنفيذ «{s.title}»"}
+                    "label": f"قيد التنفيذ لدينا — «{sprint_name(s)}»",
+                    "short": "قيد التنفيذ لدينا"}
     due = next_due_payment(contract)
     if due:
         return {"holder": "client", "sprint": due.sprint, "days_left": None,
-                "label": f"الكرة عند العميل ماليًا — دفعة «{due.title}» مستحقة"}
+                "label": f"بانتظار سداد العميل — «{due.title}» مستحقة",
+                "short": "بانتظار سداد العميل"}
     return {"holder": None, "sprint": None, "days_left": None,
-            "label": "لا إجراء معلق حاليًا"}
+            "label": "لا إجراء معلق حاليًا", "short": "لا إجراء معلق"}
+
+
+def ball_in_court(contract):
+    """Back-compat alias; wording is professional since UX-02."""
+    return responsibility(contract)
 
 
 def next_due_payment(contract):
@@ -275,7 +347,7 @@ def start_sprint(contract, sprint):
               sprint=sprint)
     db.session.flush()
     notify_client(contract, "sprint_started",
-                  f"بدأنا سبرنت: {sprint.title}",
+                  f"بدأ تنفيذ السبرنت {sprint.seq}: {sprint_name(sprint)}",
                   [f"الهدف: {sprint.goal or sprint.title}",
                    f"التسليم المتوقع: {sprint.forecast_end or '—'}"],
                   sprint=sprint)
@@ -329,7 +401,7 @@ def deliver_sprint(contract, sprint, delivered_on=None, force=False):
     db.session.flush()
     items = [f"• {i.text}" for i in sprint.acceptance_items]
     notify_client(contract, "sprint_delivered",
-                  f"تم تسليم: {sprint.title}",
+                  f"تم تسليم السبرنت {sprint.seq}: {sprint_name(sprint)}",
                   [f"مهلة المراجعة حتى: {delivery.review_deadline} "
                    f"({review} أيام عمل)"] + items, sprint=sprint)
     return delivery
@@ -372,7 +444,7 @@ def record_client_reply(contract, sprint, reply_type, replied_on=None,
                           cause="rework")
         accept_sprint(contract, sprint, shift_days=extra, notify=False)
         notify_client(contract, "sprint_accepted",
-                      f"تم قبول: {sprint.title}",
+                      f"تم قبول السبرنت {sprint.seq}: {sprint_name(sprint)}",
                       ["شكرًا لاعتمادكم التسليم."], sprint=sprint)
         return delivery
     # issues
@@ -396,7 +468,7 @@ def record_client_reply(contract, sprint, reply_type, replied_on=None,
     _create_fix_task(contract, sprint, delivery)
     db.session.flush()
     notify_client(contract, "feedback_received",
-                  f"استلمنا ملاحظاتكم على: {sprint.title}",
+                  f"استلمنا ملاحظاتكم على السبرنت {sprint.seq}: {sprint_name(sprint)}",
                   [f"خطة الإصلاح: {delivery.fix_days} يوم عمل، "
                    f"وإعادة التسليم المتوقعة بحلول {delivery.fix_deadline}."],
                   sprint=sprint)
@@ -409,7 +481,7 @@ def _create_fix_task(contract, sprint, delivery):
              else "bug")
     task = Task(
         company_id=contract.company_id,
-        title=f"إصلاح ملاحظات العميل: {sprint.title}",
+        title=f"إصلاح ملاحظات العميل — {sprint_name(sprint)}",
         description=delivery.issues_text,
         project_id=contract.project_id, milestone_id=sprint.milestone_id,
         assigned_to_id=contract.created_by_id,
@@ -449,7 +521,7 @@ def accept_sprint(contract, sprint, shift_days=0, notify=True):
     db.session.flush()
     if notify:
         notify_client(contract, "sprint_accepted",
-                      f"تم قبول: {sprint.title}", ["شكرًا لاعتمادكم."],
+                      f"تم قبول السبرنت {sprint.seq}: {sprint_name(sprint)}", ["شكرًا لاعتمادكم."],
                       sprint=sprint)
 
 
@@ -463,7 +535,7 @@ def decide_change_request(contract, cr, approve, decided_by_id=None):
     if approve:
         log_event(contract, "change_request_approved",
                   f"اعُتمد طلب تغيير «{cr.title}»: {cr.days_impact} يوم، "
-                  f"{cr.value_impact} {contract.currency}.",
+                  f"{money_ar(cr.value_impact, contract.currency)}.",
                   sprint=cr.sprint, days_impact=cr.days_impact or 0,
                   cause="change_request")
         anchor = cr.sprint
@@ -494,7 +566,7 @@ def decide_change_request(contract, cr, approve, decided_by_id=None):
         notify_client(contract, "change_request_approved",
                       f"اعُتمد طلب التغيير: {cr.title}",
                       [f"الأثر: {cr.days_impact} يوم عمل، "
-                       f"{cr.value_impact} {contract.currency}."],
+                       f"{money_ar(cr.value_impact, contract.currency)}."],
                       sprint=cr.sprint)
     else:
         log_event(contract, "change_request_rejected",
@@ -511,7 +583,7 @@ def _summary_lines(contract):
         lines.append(f"• {s.title}: {s.forecast_start or '—'} ← "
                      f"{s.forecast_end or '—'}")
     for p in contract.payments:
-        lines.append(f"• دفعة {p.title}: {p.amount} {contract.currency}")
+        lines.append(f"• {p.title}: {money_ar(p.amount, contract.currency)}")
     lines.append(f"مهلة مراجعة كل تسليم: {contract.review_days} أيام عمل.")
     return lines
 
@@ -543,7 +615,7 @@ def _email_context(contract, event_type, sprint=None, payment=None):
     for s in _ordered_sprints(contract):
         sp, sd, st = sprint_progress(s)
         sprint_rows.append({
-            "title": s.title, "status": s.status.label_ar,
+            "seq": s.seq, "title": sprint_name(s), "status": s.status.label_ar,
             "baseline": f"{s.baseline_start or '—'} ← {s.baseline_end or '—'}",
             "forecast": f"{s.forecast_start or '—'} ← {s.forecast_end or '—'}",
             "pct": sp, "done": sd, "total": st})
@@ -553,7 +625,7 @@ def _email_context(contract, event_type, sprint=None, payment=None):
         payment_rows.append({
             "title": p.title, "amount": p.amount,
             "status": p.status.label_ar,
-            "sprints": " + ".join(x.title for x in payment_sprints(p)),
+            "sprints": " + ".join(str(x.seq) for x in payment_sprints(p)),
             "due": (inv.due_date if inv else p.due_date),
             "invoice": inv.number if inv else None})
     delivery = _open_delivery(sprint) if sprint else None
@@ -565,8 +637,8 @@ def _email_context(contract, event_type, sprint=None, payment=None):
         "acceptance_items": ([i.text for i in sprint.acceptance_items]
                              if sprint else []),
         "review_deadline": (delivery.review_deadline if delivery else None),
-        "ball": ball_in_court(contract)["label"],
-        "payment": payment,
+        "responsibility": responsibility(contract)["label"],
+        "payment": payment, "money_ar": money_ar,
     }
 
 
@@ -636,9 +708,9 @@ def process_contract_reminders(today=None):
         ).first()
         if exists:
             continue
-        subject = (f"تذكير: مهلة مراجعة {d.sprint.title} تنتهي "
+        subject = (f"تذكير: مهلة مراجعة السبرنت {d.sprint.seq} تنتهي "
                    f"{d.review_deadline}" if kind.endswith("1d")
-                   else f"تجاوزت مهلة مراجعة {d.sprint.title} "
+                   else f"تجاوزت مهلة مراجعة السبرنت {d.sprint.seq} "
                         f"({d.review_deadline})")
         logs = notify_client(contract, kind, subject,
                              [f"مهلة المراجعة: {d.review_deadline}"],
@@ -680,10 +752,13 @@ def progress_pdf(contract):
     """Weekly progress PDF via the existing WeasyPrint pipeline;
     returns bytes or None when PDF rendering is unavailable."""
     try:
-        from app.services.export import _weasyprint_render
+        from app.services.export import (_weasyprint_render,
+                                         _company_logo_data_uri)
         ctx = _email_context(contract, "weekly_progress")
         return _weasyprint_render(
-            "pdfs/contract_progress.html", contract=contract, **ctx)
+            "pdfs/contract_progress.html", contract=contract,
+            company_logo_data_uri=_company_logo_data_uri(contract.company),
+            **ctx)
     except Exception:
         return None
 
@@ -702,7 +777,7 @@ def weekly_progress_digest(contract):
     attachments = ([(f"contract-{contract.id}-progress.pdf", pdf,
                      "application/pdf")] if pdf else None)
     return notify_client(contract, "weekly_progress",
-                         f"ملخص تقدم عقدك: {contract.title}", lines,
+                         "ملخص تقدم عقدكم", lines,
                          attachments=attachments)
 
 
@@ -773,7 +848,7 @@ def mark_payment_due(contract, payment, on_date, reason="", sprint=None):
               + (f" — {reason}." if reason else "."),
               sprint=sprint or payment.sprint)
     invoice = generate_invoice_for_payment(contract, payment)
-    lines = [f"المبلغ: {payment.amount} {contract.currency}"]
+    lines = [f"المبلغ: {money_ar(payment.amount, contract.currency)}"]
     if invoice is not None:
         lines.append(f"الفاتورة: {invoice.number} — تستحق السداد بحلول "
                      f"{invoice.due_date} ({payment_terms_days(contract)} "
@@ -829,7 +904,7 @@ def generate_invoice_for_payment(contract, payment, actor_id=None):
         payment.status = PaymentStatus.INVOICED
     log_event(contract, "payment_invoiced",
               f"تولّدت فاتورة {invoice.number} لدفعة «{payment.title}» "
-              f"({payment.amount} {contract.currency})، استحقاق "
+              f"({money_ar(payment.amount, contract.currency)})، استحقاق "
               f"{invoice.due_date}.", sprint=payment.sprint,
               meta={"invoice_id": invoice.id})
     db.session.flush()
@@ -1091,7 +1166,7 @@ def _internal_alerts(contract, today_c):
                 n += _internal_alert(
                     contract, "payment_due_soon", f"p{p.id}:{due}:{left}",
                     f"دفعة قربت/تأخرت: {p.title}",
-                    f"{p.amount} {contract.currency} — الاستحقاق {due}"
+                    f"{money_ar(p.amount, contract.currency)} — الاستحقاق {date_ar(due)}"
                     + (f" — فاتورة {inv.number}" if inv else ""),
                     payment=p)
     return n

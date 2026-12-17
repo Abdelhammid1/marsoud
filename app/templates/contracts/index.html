@@ -18,7 +18,7 @@
 <div class="card p-6">
   {% if contracts %}
   <table class="data-table">
-    <thead><tr><th>العقد</th><th>العميل</th><th>الحالة</th><th>القيمة المعدّلة</th><th>الكرة عند من؟</th></tr></thead>
+    <thead><tr><th>العقد</th><th>العميل</th><th>الحالة</th><th>القيمة المعدّلة</th><th>المسؤولية الحالية</th></tr></thead>
     <tbody>
     {% for c in contracts %}
       <tr>
@@ -26,7 +26,7 @@
             {% if c.contract_number %}<div class="text-xs text-slate-500">{{ c.contract_number }}</div>{% endif %}</td>
         <td>{{ c.customer.name if c.customer else '—' }}</td>
         <td><span class="badge {{ c.status.badge_class }}">{{ c.status.label_ar }}</span></td>
-        <td>{{ c.adjusted_value }} {{ c.currency }}</td>
+        <td>{{ c.adjusted_value|amount_ar(c.currency) }}</td>
         <td>{{ balls[c.id].label }}</td>
       </tr>
     {% endfor %}

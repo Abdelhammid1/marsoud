@@ -23,7 +23,9 @@
     <div><label class="block text-xs font-semibold mb-1">القيمة</label>
       <input type="number" step="0.01" name="value" class="input w-full"></div>
     <div><label class="block text-xs font-semibold mb-1">العملة</label>
-      <input name="currency" value="SAR" class="input w-full"></div>
+      <select name="currency" class="select w-full">
+        {% for code in currency_codes %}<option value="{{ code }}">{{ code }} — {{ code|currency_ar }}</option>{% endfor %}
+      </select></div>
     <div><label class="block text-xs font-semibold mb-1">مهلة مراجعة العميل (أيام عمل)</label>
       <input type="number" name="review_days" value="5" min="1" class="input w-full"></div>
     <div><label class="block text-xs font-semibold mb-1">مهلة إعادة المراجعة (أيام عمل)</label>
