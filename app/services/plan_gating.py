@@ -217,6 +217,8 @@ SUB_ITEM_CATALOG = {
         ("accounting_ops.index", "العمليات المحاسبية", "🧮"),
         # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01
         ("accounting_period.index", "إقفال الفترة", "🔒"),
+        # MARSOUD-CASHFLOW-FORECAST-01
+        ("reports.cashflow_forecast", "توقع التدفق النقدي", "🔮"),
     ],
     "sales": [
         ("pos.index", "نقطة البيع", "🛒"),

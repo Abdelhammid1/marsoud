@@ -100,6 +100,9 @@ class NotificationKind(str, enum.Enum):
     # to managers (bell + Push; internal only).
     LEAD_REMINDER = "LEAD_REMINDER"
     LEAD_ESCALATION = "LEAD_ESCALATION"
+    # MARSOUD-CASHFLOW-FORECAST-01 — projected negative cash balance
+    # (internal bell only, deduped weekly in the forecast service).
+    CASHFLOW_NEGATIVE = "CASHFLOW_NEGATIVE"
 
 
 class Notification(db.Model):

@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block page_title %}توقع التدفق النقدي — 13 أسبوعًا{% endblock %}
+{% block content %}
+{# MARSOUD-CASHFLOW-FORECAST-01 (Abdelhamid 2026-12-17) — batch D item 5.
+   Read-only 13-week projection; includes the old /forecast vendor
+   recurring view as one of its sources (linked below, not replaced). #}
+<div class="card p-6 mb-4">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <h2 class="text-xl font-bold text-navy-900">🔮 توقع التدفق النقدي — 13 أسبوعًا</h2>
+      <p class="text-sm text-slate-500 mt-1">
+        من {{ data.today }} إلى {{ data.horizon_end }} · قراءة فقط، لا يرحّل قيودًا.
+        يجمع: فواتير عملاء وأقساطها، دفعات عقود، فواتير موردين فعلية ومتكررة
+        (تشمل <a class="underline" href="{{ url_for('forecast.index') }}">شاشة «الفواتير الجايّة» الحالية</a>)،
+        فواتير عملاء متكررة، قيودًا متكررة نقدية فقط، رواتب (يوم صرف {{ data.payroll_payday_day }} من الشهر — من إعدادات الشركة)،
+        بنودًا مفتوحة، وبنودًا يدوية. بلا ازدواج: القسط بدل رصيد فاتورته، ودفعة العقد تختفي خلف فاتورتها،
+        والمتكررة المحوّلة لفاتورة فعلية تُحسب مرة واحدة.
+      </p>
+      <p class="text-xs text-slate-500 mt-1">
+        العملات منفصلة تمامًا (لا أسعار صرف في النظام): الرصيد الافتتاحي للعملة الأساسية فقط
+        من حسابات النقدية والبنوك، وإقفال العملات الأخرى صافي حركة تراكمي بلا رصيد افتتاحي.
+        الفواتير الموسومة «بانتظار أول دفعة» مستحقة تشغيليًا بلا ذمم دفترية بعد، كما في أعمار الديون.
+      </p>
+    </div>
+    <div class="flex gap-2">
+      <a href="{{ url_for('reports.export', report_type='cashflow-forecast', fmt='pdf') }}" class="btn-secondary">PDF</a>
+      <a href="{{ url_for('reports.export', report_type='cashflow-forecast', fmt='excel') }}" class="btn-secondary">Excel</a>
+    </div>
+  </div>
+</div>
+
+{% if not enabled %}
+<div class="card p-6 mb-4" style="border-color:#FECACA;background:#FEF2F2">
+  <strong>التوقع موقوف حاليًا</strong> — {% if superadmin_disabled %}أوقفته إدارة المنصة لهذه الشركة.{% else %}موقوف من إعدادات الشركة.{% endif %}
+  الأرقام أدناه للعرض فقط ولا تُرسل تنبيهات.
+</div>
+{% endif %}
+
+{% for code, cur in data.currencies.items() %}
+<div class="card p-6 mb-4">
+  <h3 class="font-bold text-navy-900 mb-2">
+    {{ code|currency_ar }}
+    {% if cur.has_opening %}· رصيد افتتاحي (نقدية وبنوك): {{ "{:,.2f}".format(cur.opening) }}
+    {% else %}· بلا رصيد افتتاحي (عملة غير أساسية){% endif %}
+    · داخل متوقع: {{ "{:,.2f}".format(cur.totals['in']) }}
+    · خارج متوقع: {{ "{:,.2f}".format(cur.totals['out']) }}
+    {% if cur.totals.recognition_pending_in %}· منها بانتظار أول دفعة: {{ "{:,.2f}".format(cur.totals.recognition_pending_in) }}{% endif %}
+  </h3>
+  {% if cur.first_negative %}
+  <div class="p-3 mb-3 rounded" style="background:#FEF2F2;border:1px solid #FECACA;color:#991B1B">
+    ⚠ <strong>رصيد سالب متوقع:</strong> إقفال {{ cur.first_negative.label_ar }}
+    {% if cur.first_negative.start %}({{ cur.first_negative.start }} → {{ cur.first_negative.end }}){% endif %}
+    = {{ "{:,.2f}".format(cur.first_negative.closing) }} {{ code|currency_ar }}.
+    راجع التحصيلات والمصروفات قبل هذا الموعد.
+  </div>
+  {% endif %}
+  <div class="overflow-x-auto">
+  <table class="data-table w-full text-sm">
+    <thead><tr>
+      <th>الفترة</th><th>داخل</th><th>خارج</th><th>الصافي</th><th>رصيد الإقفال المتوقع</th><th>البنود</th>
+    </tr></thead>
+    <tbody>
+    {% for b in cur.buckets %}
+      <tr{% if b.closing < 0 %} style="background:#FEF2F2"{% endif %}>
+        <td>
+          <strong>{{ b.label_ar }}</strong>
+          {% if b.start %}<div class="text-xs text-slate-500">{{ b.start }} → {{ b.end }}</div>
+          {% elif b.is_overdue %}<div class="text-xs text-slate-500">كل ما استحق قبل اليوم أو بلا تاريخ مستحق</div>{% endif %}
+        </td>
+        <td class="font-mono">{{ "{:,.2f}".format(b['in']) }}</td>
+        <td class="font-mono">{{ "{:,.2f}".format(b['out']) }}</td>
+        <td class="font-mono">{{ "{:+,.2f}".format(b.net) }}</td>
+        <td class="font-mono font-bold{% if b.closing < 0 %} text-rose-600{% endif %}">{{ "{:,.2f}".format(b.closing) }}</td>
+        <td>
+          {% if b.events %}
+          <details>
+            <summary class="cursor-pointer text-xs">{{ b.events|length }} بند</summary>
+            <ul class="text-xs mt-1 space-y-1">
+              {% for e in b.events %}
+              <li>
+                {{ e.date or 'مستحق الآن' }} ·
+                <span class="{% if e.direction == 'in' %}text-emerald-600{% else %}text-rose-600{% endif %} font-mono">
+                  {{ '+' if e.direction == 'in' else '−' }}{{ "{:,.2f}".format(e.amount) }}</span>
+                {{ e.source_label_ar }}: {{ e.label }}{% if e.party %} — {{ e.party }}{% endif %}
+                {% if e.recognition_pending %}<span class="badge badge-partial">بانتظار أول دفعة</span>{% endif %}
+                {% if e.is_draft %}<span class="badge badge-draft">مسودة</span>{% endif %}
+                {% if e.note %}<span class="text-slate-500">({{ e.note }})</span>{% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+          </details>
+          {% else %}<span class="text-xs text-slate-400">—</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if data.beyond_horizon.get(code) %}
+  <p class="text-xs text-slate-500 mt-2">
+    بعد الأفق (لا يدخل الإقفال): {{ data.beyond_horizon[code].count }} بند ·
+    داخل {{ "{:,.2f}".format(data.beyond_horizon[code]['in']) }} ·
+    خارج {{ "{:,.2f}".format(data.beyond_horizon[code]['out']) }} {{ code|currency_ar }}
+  </p>
+  {% endif %}
+</div>
+{% endfor %}
+
+{% if data.undated or data.excluded %}
+<div class="card p-6 mb-4">
+  <h3 class="font-bold text-navy-900 mb-2">بنود لم تدخل التوقع</h3>
+  <ul class="text-sm space-y-1">
+    {% for e in data.undated %}
+    <li>بلا تاريخ متوقع: {{ e.source_label_ar }}: {{ e.label }} — {{ "{:,.2f}".format(e.amount) }} {{ e.currency|currency_ar }}</li>
+    {% endfor %}
+    {% for e in data.excluded %}
+    <li>{{ e.source_label_ar }}: {{ e.label }} — {{ "{:,.2f}".format(e.amount) }} {{ e.currency|currency_ar }} ({{ e.note }})</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div class="card p-6 mb-4">
+  <h3 class="font-bold text-navy-900 mb-2">بنود يدوية متوقعة</h3>
+  <p class="text-xs text-slate-500 mb-3">داخل/خارج يعرفه الإنسان ولا يعرفه النظام (قرض، ضريبة، ضخ مالك…). لا ترحّل قيدًا؛ تدخل التوقع فقط. السيناريوهات (ماذا لو) لم تُبنَ بعد.</p>
+  {% if manual_items %}
+  <table class="data-table w-full text-sm mb-3">
+    <thead><tr><th>العنوان</th><th>الاتجاه</th><th>المبلغ</th><th>التاريخ</th><th></th></tr></thead>
+    <tbody>
+    {% for m in manual_items %}
+      <tr>
+        <td>{{ m.title }}{% if m.note %}<div class="text-xs text-slate-500">{{ m.note }}</div>{% endif %}</td>
+        <td>{{ m.direction_label_ar }}</td>
+        <td class="font-mono">{{ "{:,.2f}".format(m.amount|float) }} {{ m.currency|currency_ar }}</td>
+        <td>{{ m.due_date }}</td>
+        <td>
+          {% if can_manage_manual %}
+          <form method="POST" action="{{ url_for('reports.cashflow_forecast_manual_delete', item_id=m.id) }}"
+                onsubmit="return confirm('حذف البند اليدوي «{{ m.title }}» من التوقع؟')">
+            <button class="btn-secondary text-xs">حذف</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if can_manage_manual %}
+  <form method="POST" action="{{ url_for('reports.cashflow_forecast_manual_add') }}" class="flex flex-wrap items-end gap-2">
+    <div><label class="block text-xs font-semibold mb-1">العنوان</label>
+      <input name="title" required maxlength="200" class="input"></div>
+    <div><label class="block text-xs font-semibold mb-1">الاتجاه</label>
+      <select name="direction" class="input"><option value="out">خارج</option><option value="in">داخل</option></select></div>
+    <div><label class="block text-xs font-semibold mb-1">المبلغ</label>
+      <input name="amount" type="number" step="0.01" min="0.01" required class="input"></div>
+    <div><label class="block text-xs font-semibold mb-1">العملة</label>
+      <input name="currency" maxlength="3" value="{{ active_company.base_currency }}" class="input" style="width:6rem"></div>
+    <div><label class="block text-xs font-semibold mb-1">التاريخ</label>
+      <input name="due_date" type="date" required class="input"></div>
+    <button class="btn-primary">إضافة للتوقع</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

@@ -111,6 +111,15 @@ class Company(db.Model):
                                 nullable=False)
     lead_work_end = db.Column(db.String(5), default="18:00",
                               nullable=False)
+    # MARSOUD-CASHFLOW-FORECAST-01 (Abdelhamid 2026-12-17) — 13-week
+    # cash-flow forecast (batch D, item 5): monthly payroll payday
+    # (clamped to month end), company on/off, superadmin kill switch
+    # the company cannot override.
+    payroll_payday_day = db.Column(db.Integer, default=28, nullable=False)
+    cashflow_forecast_enabled = db.Column(
+        db.Boolean, default=True, nullable=False)
+    cashflow_forecast_superadmin_disabled = db.Column(
+        db.Boolean, default=False, nullable=False)
     weekend_days = db.Column(db.String(20))  # CSV of Python weekday ints, "4,5" = Fri,Sat
     timezone = db.Column(db.String(50), default="Asia/Riyadh")
     parent_id = db.Column(db.Integer, db.ForeignKey("companies.id"))  # sub-company hierarchy

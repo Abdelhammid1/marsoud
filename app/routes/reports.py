@@ -225,6 +225,85 @@ def cashflow():
     return render_template("reports/cash_flow.html", data=data, start=start, end=end)
 
 
+# MARSOUD-CASHFLOW-FORECAST-01 (Abdelhamid 2026-12-17) — batch D
+# item 5: 13-week company cash-flow forecast. Read-only projection
+# (services/cashflow_forecast.py); includes the /forecast recurring
+# vendor view as one source. No sidebar link (finance section is at
+# the 6-link cap) — reached from the reports hub.
+@bp.route("/cashflow-forecast")
+@login_required
+@require_permission("reports.view")
+def cashflow_forecast():
+    if not g.active_company:
+        return redirect(url_for("companies.new"))
+    from app.models.cashflow import CashflowManualItem
+    from app.services.cashflow_forecast import (
+        build_forecast, forecast_enabled, maybe_notify_negative)
+    from app.services.permissions import has_permission
+    company = g.active_company
+    data = build_forecast(company)
+    enabled = forecast_enabled(company)
+    if enabled:
+        try:
+            maybe_notify_negative(company, data)
+        except Exception:
+            db.session.rollback()
+    manual_items = (CashflowManualItem.query
+                    .filter_by(company_id=company.id)
+                    .order_by(CashflowManualItem.due_date).all())
+    return render_template(
+        "reports/cashflow_forecast.html", data=data, enabled=enabled,
+        superadmin_disabled=bool(getattr(
+            company, "cashflow_forecast_superadmin_disabled", False)),
+        manual_items=manual_items,
+        can_manage_manual=has_permission("journals.create"))
+
+
+@bp.route("/cashflow-forecast/manual", methods=["POST"])
+@login_required
+@require_permission("journals.create")
+def cashflow_forecast_manual_add():
+    if not g.active_company:
+        return redirect(url_for("companies.new"))
+    from app.models.cashflow import CashflowManualItem, CASHFLOW_DIRECTIONS
+    title = (request.form.get("title") or "").strip()
+    direction = request.form.get("direction")
+    due = _parse_date(request.form.get("due_date"))
+    try:
+        amount = round(float(request.form.get("amount") or 0), 2)
+    except (TypeError, ValueError):
+        amount = 0
+    currency = (request.form.get("currency")
+                or g.active_company.base_currency or "SAR").strip().upper()[:3]
+    if not title or direction not in CASHFLOW_DIRECTIONS or not due \
+            or amount <= 0 or len(currency) != 3:
+        flash("بند يدوي غير صالح: عنوان واتجاه ومبلغ موجب وتاريخ وعملة مطلوبة.",
+              "error")
+        return redirect(url_for("reports.cashflow_forecast"))
+    db.session.add(CashflowManualItem(
+        company_id=g.active_company.id, title=title, direction=direction,
+        amount=amount, currency=currency, due_date=due,
+        created_by_id=current_user.id))
+    db.session.commit()
+    flash("أُضيف البند اليدوي إلى التوقع.", "success")
+    return redirect(url_for("reports.cashflow_forecast"))
+
+
+@bp.route("/cashflow-forecast/manual/<int:item_id>/delete",
+          methods=["POST"])
+@login_required
+@require_permission("journals.create")
+def cashflow_forecast_manual_delete(item_id):
+    from app.models.cashflow import CashflowManualItem
+    item = CashflowManualItem.query.filter_by(
+        id=item_id, company_id=g.active_company.id).first()
+    if item:
+        db.session.delete(item)
+        db.session.commit()
+        flash("حُذف البند اليدوي من التوقع.", "success")
+    return redirect(url_for("reports.cashflow_forecast"))
+
+
 @bp.route("/income-summary")
 @login_required
 def income_summary_view():
@@ -491,6 +570,8 @@ def export(report_type, fmt):
     if report_type == "profitability" and not has_permission("reports.profitability"):
         return redirect(url_for("reports.index"))
     if report_type == "cashier-sales" and not has_permission("reports.cashier_sales"):
+        return redirect(url_for("reports.index"))
+    if report_type == "cashflow-forecast" and not has_permission("reports.view"):
         return redirect(url_for("reports.index"))
 
     from app.services.export import export_report
