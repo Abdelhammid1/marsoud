@@ -52,3 +52,4 @@ superadmin.broadcasts_preview             # linked from admin/broadcasts_index.h
 superadmin.nav_search_json                # JSON — Ctrl+K palette fetch() in admin/base.html, not a link target
 superadmin.plans_new                      # reached via JS redirect from /admin/plans (two-pane builder), not <a href>
 superadmin.plans_edit                     # reached via JS redirect from /admin/plans (two-pane builder), not <a href>
+whatsapp_webhook.webhook                 # Meta webhook — called by Meta, signed; URL shown in /settings/whatsapp wizard

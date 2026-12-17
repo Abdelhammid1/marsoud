@@ -222,6 +222,17 @@ _MODULES: tuple = (
            sidebar_section="crm", sort_order=75,
            blueprint_prefixes=("contracts", "agent_api", "agent_keys"),
            permission_prefixes=("contracts.", "agent_api.")),
+    # MARSOUD-WHATSAPP-FOUNDATION-01 (Abdelhamid 2026-12-17) —
+    # WhatsApp Business module (Growth+Pro). Batch 1: number
+    # connections + signed receiving; inbox/reply land in batch 2
+    # under the same module/blueprints.
+    Module("whatsapp", "واتساب الأعمال", "WhatsApp Business",
+           "محادثات واتساب مع العملاء وربط أرقام الشركة واستقبال الرسائل",
+           CATEGORY_SALES, "💬",
+           sidebar_section="crm", sort_order=72,
+           blueprint_prefixes=("settings_whatsapp", "whatsapp_webhook",
+                               "whatsapp_inbox"),
+           permission_prefixes=("whatsapp.",)),
     Module("settings", "الإعدادات والنظام", "Settings",
            "المستخدمين والأدوار وإعدادات الشركة وسجل التدقيق",
            CATEGORY_SYSTEM, "⚙️",
@@ -421,6 +432,11 @@ _FEATURES: tuple = (
     Feature("leads_automation_settings", "crm", "أتمتة متابعة الليدز",
              endpoints=("leads.automation_settings",),
              permissions=("leads.manage",), icon="⏰"),
+    # MARSOUD-WHATSAPP-FOUNDATION-01 — setup wizard / number
+    # connections (batch 1). The inbox feature joins in batch 2.
+    Feature("whatsapp_settings", "whatsapp", "واتساب الأعمال",
+             endpoints=("settings_whatsapp.index",),
+             permissions=("whatsapp.manage",), icon="💬"),
 
     # ─── Workflow (tasks + projects + calendar — under crm module) ─
     Feature("tasks_index", "crm", "المهام",

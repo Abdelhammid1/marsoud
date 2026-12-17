@@ -51,6 +51,7 @@ ACCESS_EXEMPT_PREFIXES = (
     "portal_emp.",           # employee portal, its own gate
     "notifications.",
     "help.", "support.", "support_admin.",
+    "whatsapp_webhook.",     # signed Meta webhook, own auth (HMAC)
 )
 
 

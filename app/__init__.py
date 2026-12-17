@@ -147,6 +147,7 @@ def create_app(config_class=Config):
     from app.routes.client_portal import portal_bp
     from app.routes.calendar import bp as calendar_bp
     from app.routes.settings_whatsapp import bp as settings_whatsapp_bp
+    from app.routes.whatsapp_webhook import bp as whatsapp_webhook_bp
     from app.routes.settings_roles import bp as settings_roles_bp
     from app.routes.hr_self_service import (
         hr_ss_bp, portal_emp_bp,
@@ -246,6 +247,7 @@ def create_app(config_class=Config):
     app.register_blueprint(portal_bp, url_prefix="/portal")
     app.register_blueprint(calendar_bp, url_prefix="/calendar")
     app.register_blueprint(settings_whatsapp_bp)
+    app.register_blueprint(whatsapp_webhook_bp)
     app.register_blueprint(settings_roles_bp, url_prefix="/settings/roles")
     app.register_blueprint(hr_ss_bp, url_prefix="/hr/accounts")
     app.register_blueprint(portal_emp_bp, url_prefix="/my")
