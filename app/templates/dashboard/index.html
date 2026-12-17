@@ -423,6 +423,7 @@
       </div>
       <div class="kpi-label">مستحق لك (عملاء)</div>
       <div class="kpi-val"><span class="cur">{{ cur|currency_ar }}</span><bdi dir="ltr">{{ "{:,.0f}".format(k.value) }}</bdi></div>
+      {% if metrics.unpaid_invoices.unrecognized_total %}<div class="text-xs text-amber-700">منه {{ "{:,.0f}".format(metrics.unpaid_invoices.unrecognized_total) }} بانتظار أول دفعة — مستحق تشغيليًا بلا ذمم دفترية بعد</div>{% endif %}
       <div class="spark-wrap"><canvas class="spark" data-spark="{{ k.spark|join(',') }}" data-color="#c47d10"></canvas></div>
     </a>
 

@@ -77,6 +77,14 @@ class Company(db.Model):
         default="owner,admin,ceo,project_manager", nullable=False)
     contract_digest_last_sent_on = db.Column(db.Date)
     contract_digest_last_status = db.Column(db.String(30))
+    # MARSOUD-INVOICE-RECOGNITION-01 (Abdelhamid 2026-12-17) — sent
+    # invoices post NO journal until first money arrives
+    # ("first_payment", the default for newly sent invoices); the
+    # company may switch back to accrual-at-send. The basis is
+    # snapshotted onto each invoice at send time, so toggling this
+    # never rewrites already-sent invoices.
+    invoice_recognition_basis = db.Column(
+        db.String(20), default="first_payment", nullable=False)
     weekend_days = db.Column(db.String(20))  # CSV of Python weekday ints, "4,5" = Fri,Sat
     timezone = db.Column(db.String(50), default="Asia/Riyadh")
     parent_id = db.Column(db.Integer, db.ForeignKey("companies.id"))  # sub-company hierarchy

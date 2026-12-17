@@ -1911,8 +1911,50 @@ def contracts_index():
                 ApiToken.revoked_at.is_(None)).count(),
             "agent_calls": AgentApiAuditLog.query.filter_by(
                 company_id=_cid_key).count()}
+    # MARSOUD-INVOICE-RECOGNITION-01 — every company gets a row so
+    # the recognition basis is visible/switchable platform-wide,
+    # with pending-recognition exposure per company.
+    from app.models import Invoice as _Invoice, InvoiceStatus as _IS
+    for _co in _Company.query.all():
+        _row = by_company.setdefault(_co.id, {
+            "company": _co, "total": 0, "active": 0, "sprints": 0,
+            "accepted_sprints": 0, "due_payments": 0,
+            "overdue_payments": 0, "invoices": 0, "portal_links": 0,
+            "emails": 0, "manual_overrides": 0, "templates": 0,
+            "minutes": 0, "agent_keys": 0, "agent_calls": 0,
+            "digest_enabled": bool(getattr(
+                _co, "contract_digest_enabled", False)),
+            "digest_last": getattr(
+                _co, "contract_digest_last_sent_on", None)})
+        _pending = _Invoice.query.filter(
+            _Invoice.company_id == _co.id,
+            _Invoice.recognition_basis == "first_payment",
+            _Invoice.recognized_at.is_(None),
+            _Invoice.status.notin_([
+                _IS.DRAFT, _IS.VOIDED, _IS.CANCELLED,
+                _IS.REFUNDED])).all()
+        _row["recognition_basis"] = getattr(
+            _co, "invoice_recognition_basis", "first_payment")
+        _row["pending_recognition_count"] = len(_pending)
+        _row["pending_recognition_amount"] = round(sum(
+            float(i.total or 0) - float(i.paid_amount or 0)
+            - float(i.pending_credit_amount or 0)
+            for i in _pending), 2)
+        _row["recognized_count"] = _Invoice.query.filter(
+            _Invoice.company_id == _co.id,
+            _Invoice.recognized_at.isnot(None)).count()
     stats = {
         "companies_using": len(by_company),
+        "recognition_first_payment_companies": _Company.query.filter_by(
+            invoice_recognition_basis="first_payment").count(),
+        "recognition_accrual_companies": _Company.query.filter_by(
+            invoice_recognition_basis="accrual").count(),
+        "pending_recognition_invoices": sum(
+            r.get("pending_recognition_count", 0)
+            for r in by_company.values()),
+        "pending_recognition_amount": round(sum(
+            r.get("pending_recognition_amount", 0)
+            for r in by_company.values()), 2),
         "contracts": len(contracts),
         "active": sum(1 for c in contracts
                       if c.status == ContractStatus.ACTIVE),
@@ -1983,6 +2025,30 @@ def contracts_digest_toggle(company_id):
     flash(f"الملخص الصباحي لشركة {company.name}: "
           + ("مفعّل" if company.contract_digest_enabled else "موقف"),
           "success")
+    return redirect(url_for("superadmin.contracts_index"))
+
+
+@bp.route("/contracts/recognition/<int:company_id>/toggle",
+          methods=["POST"])
+@login_required
+@superadmin_required
+def contracts_recognition_toggle(company_id):
+    """MARSOUD-INVOICE-RECOGNITION-01 — switch a company's basis for
+    newly sent invoices; already-sent invoices keep their snapshot."""
+    from app.models import Company
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.contracts_index"))
+    current = getattr(company, "invoice_recognition_basis",
+                      "first_payment")
+    company.invoice_recognition_basis = (
+        "accrual" if current == "first_payment" else "first_payment")
+    db.session.commit()
+    flash(f"أساس اعتراف الفواتير لشركة {company.name}: "
+          + ("عند أول دفعة" if company.invoice_recognition_basis
+             == "first_payment" else "عند الإرسال (استحقاق)")
+          + " — يطبق على الفواتير المرسلة الجديدة فقط", "success")
     return redirect(url_for("superadmin.contracts_index"))
 
 

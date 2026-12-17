@@ -754,9 +754,9 @@ def aging_report(company_id, as_of=None):
     as_of = as_of or date.today()
     customers = Customer.query.filter_by(company_id=company_id, is_active=True).all()
     rows = []
-    totals = {"current": 0.0, "d30": 0.0, "d60": 0.0, "d90": 0.0, "d90plus": 0.0, "total": 0.0}
+    totals = {"current": 0.0, "d30": 0.0, "d60": 0.0, "d90": 0.0, "d90plus": 0.0, "total": 0.0, "unrecognized": 0.0}
     for c in customers:
-        buckets = {"current": 0.0, "d30": 0.0, "d60": 0.0, "d90": 0.0, "d90plus": 0.0}
+        buckets = {"current": 0.0, "d30": 0.0, "d60": 0.0, "d90": 0.0, "d90plus": 0.0, "unrecognized": 0.0}
         for inv in c.invoices:
             # MARSOUD-AR-AGING-VOIDED (Batch 8 Ticket 1, 2026-07-30) —
             # VOIDED invoices already have a reversal JE so their
@@ -775,8 +775,17 @@ def aging_report(company_id, as_of=None):
             if inv.status in NON_RECEIVABLE_STATUSES:
                 continue
             bal = inv.balance
+            # MARSOUD-INVOICE-RECOGNITION-01 — pre-recognition credit
+            # notes shrink the collectible; the remainder is shown
+            # (never hidden) but flagged unrecognized: operational
+            # due with no ledger AR until first payment.
+            if inv.recognition_pending:
+                bal = round(bal - float(
+                    inv.pending_credit_amount or 0), 2)
             if bal <= 0.01:
                 continue
+            if inv.recognition_pending:
+                buckets["unrecognized"] += bal
             days_overdue = (as_of - inv.due_date).days
             if days_overdue <= 0:
                 buckets["current"] += bal
@@ -788,7 +797,8 @@ def aging_report(company_id, as_of=None):
                 buckets["d90"] += bal
             else:
                 buckets["d90plus"] += bal
-        total = sum(buckets.values())
+        total = sum(v for k, v in buckets.items()
+                    if k != "unrecognized")
         if total > 0.01:
             rows.append({"customer": c.name, "customer_id": c.id, **buckets, "total": total})
             for k in buckets:
@@ -1198,6 +1208,12 @@ def dashboard_metrics(company_id, period="month"):
                             InvoiceStatus.OVERDUE]),
     ).all()
     unpaid_total = sum(float(i.balance or 0) for i in unpaid)
+    # MARSOUD-INVOICE-RECOGNITION-01 — slice of unpaid that is
+    # operational only (sent, awaiting first payment, no ledger AR).
+    unpaid_unrecognized = [i for i in unpaid if i.recognition_pending]
+    unpaid_unrecognized_total = round(sum(
+        float(i.balance or 0) - float(i.pending_credit_amount or 0)
+        for i in unpaid_unrecognized), 2)
     overdue = [i for i in unpaid if i.due_date and i.due_date < today]
     overdue_total = sum(float(i.balance or 0) for i in overdue)
     ar_prev = _ar_balance_as_of(company_id, prev_month_end)
@@ -1658,7 +1674,9 @@ def dashboard_metrics(company_id, period="month"):
         "total_expenses": inc["total_expense"],
         "net_profit": inc["net_income"],
         "cash_position": cash_position,
-        "unpaid_invoices": {"count": len(unpaid), "total": unpaid_total},
+        "unpaid_invoices": {"count": len(unpaid), "total": unpaid_total,
+                            "unrecognized_count": len(unpaid_unrecognized),
+                            "unrecognized_total": unpaid_unrecognized_total},
         "overdue_invoices": {"count": len(overdue), "total": overdue_total},
         "accounts_payable": accounts_payable,
         "debt_to_equity": debt_to_equity,

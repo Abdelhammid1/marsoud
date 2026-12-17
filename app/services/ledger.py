@@ -21,6 +21,7 @@ def post_journal(
     source_type=None,
     source_id=None,
     cashflow_category=None,
+    commit=True,
 ):
     """Post a balanced journal entry.
 
@@ -30,6 +31,11 @@ def post_journal(
     default to a hardcoded "SAR", and roughly half the callers omit it —
     so an EGP company had most of its journals stamped SAR. Passing an
     explicit currency still wins (multi-currency invoices rely on that).
+
+    commit=False (MARSOUD-INVOICE-RECOGNITION-01) leaves the entry in
+    the caller's transaction so a compound event (recognition +
+    payment row + invoice state) commits or rolls back as one unit.
+    Default True keeps every historic caller byte-identical.
     """
     if not lines or len(lines) < 2:
         raise LedgerError("القيد يجب أن يحتوي على سطرين على الأقل")
@@ -107,7 +113,10 @@ def post_journal(
         )
         db.session.add(jl)
 
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     try:
         from app.services.superadmin import log_platform_action
         log_platform_action("journal_created", target_company_id=company_id,

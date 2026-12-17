@@ -267,12 +267,15 @@ def _():
     db.session.commit()
     cn = CreditNote.query.filter_by(invoice_id=inv.id).first()
     assert cn and abs(float(cn.amount) - 100.0) < 0.01, "credit note missing"
-    entry = db.session.get(JournalEntry, r.journal_entry_id)
-    lines = JournalLine.query.filter_by(entry_id=entry.id).all()
-    # None of them should touch cash 1110
-    cash_lines = [l for l in lines if l.account.code == "1110"]
-    assert not cash_lines, "credit-note refund should not touch cash"
-    return f"CN {cn.id} = {float(cn.amount):.2f}, no cash movement"
+    # MARSOUD-INVOICE-RECOGNITION-01 — invoice sent but unpaid is
+    # unrecognised: credit note is a pending credit with NO journal
+    # (previously Dr returns / Cr AR, which would now drive AR
+    # negative). Cash untouched either way.
+    assert r.journal_entry_id is None, \
+        "pre-recognition credit note must have no journal"
+    db.session.refresh(inv)
+    assert abs(float(inv.pending_credit_amount) - 100.0) < 0.01
+    return f"CN {cn.id} = {float(cn.amount):.2f}, pending credit, no journal"
 
 
 @check("6. Purchase FULL refund on paid EXPENSE bill: Cr 5105/1280 Dr cash")

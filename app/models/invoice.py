@@ -73,6 +73,9 @@ class Invoice(db.Model):
     tax_amount = db.Column(db.Numeric(15, 4), default=0)
     total = db.Column(db.Numeric(15, 4), default=0)
     paid_amount = db.Column(db.Numeric(15, 4), default=0)
+    # Snapshot at void/full-refund so restore can reinstate the
+    # collected slice exactly (MARSOUD-INVOICE-RECOGNITION-01).
+    paid_amount_before_void = db.Column(db.Numeric(15, 4), nullable=True)
     # MARSOUD-INVOICE-FX-01 (2026-09-08) — the exchange rate the
     # cashier entered when the LAST collection landed. Only ever set
     # for foreign-currency invoices (currency != company.base_currency);
@@ -80,6 +83,34 @@ class Invoice(db.Model):
     # by any balance math (invoice.total / invoice.paid_amount stay in
     # the invoice's currency, whatever it is).
     fx_rate_at_receipt = db.Column(db.Numeric(15, 6), nullable=True)
+    # MARSOUD-INVOICE-RECOGNITION-01 (Abdelhamid 2026-12-17) —
+    # recognition basis snapshotted at send: "accrual" (journal at
+    # send, legacy), "first_payment" (no journal until first money,
+    # then full recognition: cash + AR remainder / revenue + VAT,
+    # COGS in the same entry), "fx_proportional" (foreign currency,
+    # proportional per collection). NULL = sent before this ticket
+    # (already recognised at send — never touched retroactively).
+    recognition_basis = db.Column(db.String(20), nullable=True, index=True)
+    # Gross invoice total recognised in the ledger so far (full total
+    # for accrual/first_payment once recognised; cumulative share
+    # for fx). 0 while a first_payment invoice awaits first money.
+    recognized_amount = db.Column(
+        db.Numeric(15, 4), default=0, nullable=False)
+    recognized_at = db.Column(db.DateTime, nullable=True)
+    recognized_cogs_amount = db.Column(
+        db.Numeric(15, 4), default=0, nullable=False)
+    # Base-currency revenue/VAT actually recognised — the cap any
+    # refund/credit-note reversal may debit, so a reversal can never
+    # exceed what was recognised (FX partial recognition included).
+    recognized_revenue_amount = db.Column(
+        db.Numeric(15, 4), default=0, nullable=False)
+    recognized_tax_amount = db.Column(
+        db.Numeric(15, 4), default=0, nullable=False)
+    # Credit notes issued BEFORE recognition: no journal yet, they
+    # reduce the amount recognised at first payment instead of
+    # crediting a non-existent AR balance.
+    pending_credit_amount = db.Column(
+        db.Numeric(15, 4), default=0, nullable=False)
     # MARSOUD-INVOICE-INSTALLMENTS-DISPLAY-01 (2026-09-08) — the
     # down-payment the cashier collected the moment they created the
     # invoice. Kept purely for the audit trail + the invoice view's
@@ -157,6 +188,35 @@ class Invoice(db.Model):
     @property
     def balance(self):
         return float(self.total or 0) - float(self.paid_amount or 0)
+
+    # MARSOUD-INVOICE-RECOGNITION-01 — recognition state for UI/reports.
+    @property
+    def recognition_pending(self):
+        """Sent under first_payment, no money yet: operationally due
+        but with NO ledger AR/revenue/VAT/COGS yet."""
+        return (self.recognition_basis == "first_payment"
+                and not self.recognized_at
+                and self.status not in (InvoiceStatus.DRAFT,
+                                        InvoiceStatus.VOIDED,
+                                        InvoiceStatus.CANCELLED,
+                                        InvoiceStatus.REFUNDED))
+
+    @property
+    def recognition_label_ar(self):
+        if self.recognition_basis == "first_payment":
+            if self.recognized_at:
+                return ("رُحّلت عند أول دفعة بتاريخ "
+                        + self.recognized_at.strftime("%Y-%m-%d"))
+            if self.status == InvoiceStatus.DRAFT:
+                return "مسودة — لم تُرسل بعد"
+            return "لم تُرحّل بعد — بانتظار أول دفعة"
+        if self.recognition_basis == "fx_proportional":
+            if float(self.recognized_amount or 0) > 0.005:
+                return "تُرحّل نسبيًا مع كل تحصيل (عملة أجنبية)"
+            return "لم تُرحّل بعد — تُرحّل نسبيًا عند التحصيل (عملة أجنبية)"
+        if self.status == InvoiceStatus.DRAFT:
+            return "مسودة — لم تُرسل بعد"
+        return "رُحّلت عند الإرسال (أساس الاستحقاق)"
 
     @property
     def is_pos(self):

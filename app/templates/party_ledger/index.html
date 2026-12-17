@@ -70,6 +70,13 @@
   {{ ui.stat_tile("⚖️ الرصيد النهائي", statement.closing_balance|money, hint=(statement.rows|length ~ " حركة مسجلة"), tone=("brand" if statement.closing_balance > 0 else ("danger" if statement.closing_balance < 0 else ""))) }}
 </div>
 
+{% if unrecognized_count %}
+<div class="card p-4 mb-4 border-amber-300 bg-amber-50">
+  ⚠ مستحق تشغيليًا بانتظار أول دفعة: <strong>{{ unrecognized_due|money }}</strong>
+  ({{ unrecognized_count }} فاتورة مرسلة) — لا ذمم دفترية له بعد ولا يدخل في الرصيد النهائي أعلاه؛ يُرحّل عند أول تحصيل.
+</div>
+{% endif %}
+
 {# ── Movements Table (ListKit) ────────────────────────────────── #}
 <div class="card p-5">
   <div class="flex flex-wrap items-center justify-between gap-2 mb-3 pb-3 border-b border-slate-100">
