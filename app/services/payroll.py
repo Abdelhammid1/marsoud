@@ -213,6 +213,12 @@ def run_payroll(company_id, year, month, line_inputs=None, created_by=None, send
     absence + late default to the auto-computed amounts. If the form posts a
     different value we honour it and mark the line `attendance_auto_calculated=False`.
     """
+    # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 — payroll journals date today
+    # but belong to the run's month; a locked month refuses the run
+    # before any run/line/decision state is created.
+    from app.services.accounting_period import assert_period_open
+    assert_period_open(company_id, date(year, month, 1),
+                       what=f"كشف رواتب {month}/{year}")
     existing = PayrollRun.query.filter_by(
         company_id=company_id, period_year=year, period_month=month
     ).first()

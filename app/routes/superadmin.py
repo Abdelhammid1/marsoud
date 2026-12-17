@@ -2052,6 +2052,74 @@ def contracts_recognition_toggle(company_id):
     return redirect(url_for("superadmin.contracts_index"))
 
 
+# ─── MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 (Abdelhamid 2026-12-17) ───
+# Superadmin layer: lock state per company + documented emergency
+# reopen. Companies close/reopen their own books from
+# /accounting/period; here is cross-company visibility and the
+# break-glass path (reason + confirmation, logged as
+# SUPERADMIN_REOPEN in the company's own lock log).
+@bp.route("/accounting-periods")
+@login_required
+@superadmin_required
+def accounting_periods_index():
+    from app.models import AccountingPeriodLockLog, Company
+    companies = (Company.query.filter(Company.deleted_at.is_(None))
+                 .order_by(Company.id).all())
+    rows = []
+    for co in companies:
+        last = (AccountingPeriodLockLog.query.filter_by(company_id=co.id)
+                .order_by(AccountingPeriodLockLog.created_at.desc(),
+                          AccountingPeriodLockLog.id.desc()).first())
+        rows.append({
+            "company": co,
+            "locked_through": getattr(
+                co, "accounting_locked_through", None),
+            "last_action": last,
+            "log_count": AccountingPeriodLockLog.query
+                .filter_by(company_id=co.id).count(),
+        })
+    stats = {
+        "companies": len(rows),
+        "locked": sum(1 for r in rows if r["locked_through"]),
+        "total_actions": AccountingPeriodLockLog.query.count(),
+    }
+    return render_template("admin/accounting_periods.html",
+                           rows=rows, stats=stats)
+
+
+@bp.route("/accounting-periods/<int:company_id>/reopen",
+          methods=["POST"])
+@login_required
+@superadmin_required
+def accounting_period_reopen(company_id):
+    """Emergency reopen — confirmation guard + documented reason."""
+    from app.models import Company
+    from app.services.accounting_period import reopen_period
+    from app.services.ledger import LedgerError
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.accounting_periods_index"))
+    if request.form.get("confirm_reopen") != "1":
+        flash("لم يُفتح شيء: أكّد الفتح الطارئ أولًا.", "warning")
+        return redirect(url_for("superadmin.accounting_periods_index"))
+    try:
+        log = reopen_period(company_id, None, current_user.id,
+                            request.form.get("reason", ""),
+                            superadmin=True)
+    except LedgerError as e:
+        flash(str(e), "error")
+        return redirect(url_for("superadmin.accounting_periods_index"))
+    log_platform_action(
+        "accounting_period_superadmin_reopen",
+        target_company_id=company_id, actor_id=current_user.id,
+        details=f"was locked through "
+                f"{log.locked_through_before} — {log.reason[:120]}")
+    flash(f"فُتحت فترة شركة {company.name} طارئًا وموثقًا في سجلها.",
+          "success")
+    return redirect(url_for("superadmin.accounting_periods_index"))
+
+
 @bp.route("/feature-flags", methods=["GET", "POST"])
 @login_required
 @superadmin_required

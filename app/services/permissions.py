@@ -54,6 +54,12 @@ P = {
     "journals.pause":       {"owner", "admin", "accountant"},
     "journals.reverse":     {"owner", "admin", "accountant"},
     "journals.recurring":   {"owner", "admin", "accountant"},
+    # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 (Abdelhamid 2026-12-17) —
+    # period close is an accountant-level act; REOPEN is deliberately
+    # narrower (owner/admin only, NOT implied by close or by
+    # journals.create) because it un-freezes closed books.
+    "journals.period_close":  {"owner", "admin", "accountant"},
+    "journals.period_reopen": {"owner", "admin"},
 
     # MARSOUD-OPS-FOUNDATION §6 (2026-08-05) — the operations centre used
     # ONE gate (journals.create) for every wizard, so granting a cashier

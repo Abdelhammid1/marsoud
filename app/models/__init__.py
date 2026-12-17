@@ -80,6 +80,9 @@ from app.models.recurring_bill import (
 from app.models.sales_commission import SalesCommission, COMMISSION_STATUSES
 from app.models.account import Account, AccountType, NormalSide
 from app.models.journal import JournalEntry, JournalLine
+from app.models.accounting_period import (
+    AccountingPeriodLockLog, PeriodLockAction,
+)
 from app.models.journal_extras import (
     JournalAudit, JournalAction, JournalTemplate, JournalTemplateLine,
     RecurringJournal, RecurrenceFrequency,
@@ -291,6 +294,7 @@ __all__ = [
     "SalesCommission", "COMMISSION_STATUSES",
     "Account", "AccountType", "NormalSide",
     "JournalEntry", "JournalLine",
+    "AccountingPeriodLockLog", "PeriodLockAction",
     "Invoice", "InvoiceItem", "InvoiceStatus", "Payment", "InvoiceReminderSent",
     "Customer", "Vendor", "CustomerComment", "CustomerNote",
     "FixedAsset", "DisposalReason",

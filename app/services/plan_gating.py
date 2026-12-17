@@ -215,6 +215,8 @@ SUB_ITEM_CATALOG = {
         # endpoint_to_subitem; now it's its own catalog entry.
         # See the guard on that shortcut below.
         ("accounting_ops.index", "العمليات المحاسبية", "🧮"),
+        # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01
+        ("accounting_period.index", "إقفال الفترة", "🔒"),
     ],
     "sales": [
         ("pos.index", "نقطة البيع", "🛒"),

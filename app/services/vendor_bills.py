@@ -112,6 +112,11 @@ def post_vendor_bill(bill, created_by=None):
                                   + Dr Vendor sub / Cr Cash|Bank   (settled now)
       CASH/BANK WITHOUT vendor:   Dr Expense+VAT  / Cr Cash|Bank   (legacy, vendor-less)
     """
+    # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 — pre-check before recalc /
+    # sub-account creation so a locked-date bill stays a clean DRAFT.
+    from app.services.accounting_period import assert_date_open
+    assert_date_open(bill.company_id, bill.issue_date,
+                     what="فاتورة مورد")
     if bill.status != VendorBillStatus.DRAFT:
         raise LedgerError("الفاتورة ليست مسودة")
     if not bill.items:
@@ -374,6 +379,10 @@ def post_vendor_bill(bill, created_by=None):
 
 def record_bill_payment(bill, amount, payment_method_id=None, created_by=None):
     """Record a payment against a posted (credit) vendor bill: Dr AP / Cr Cash|Bank."""
+    # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 — payment journals date today;
+    # refuse clearly if today itself is inside the lock.
+    from app.services.accounting_period import assert_date_open
+    assert_date_open(bill.company_id, date.today(), what="دفعة مورد")
     if bill.payment_method != VendorBillPaymentMethod.CREDIT:
         raise LedgerError("الدفع غير مطلوب — الفاتورة مدفوعة بالفعل عند الإنشاء")
     if bill.status not in (VendorBillStatus.POSTED, VendorBillStatus.PARTIALLY_PAID, VendorBillStatus.OVERDUE):
@@ -975,6 +984,13 @@ def materialize_from_recurring(recurring_bill, occurrence_date, *,
     from app.services.numbering import next_number
     from app.models import VendorBill, VendorBillItem
 
+    # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 — a POSTED materialisation
+    # into a locked period is refused before creating anything; the
+    # cron DRAFT path stays allowed (human reviews, posting is gated).
+    if status_target == "POSTED":
+        from app.services.accounting_period import assert_date_open
+        assert_date_open(recurring_bill.company_id, occurrence_date,
+                         what="فاتورة مورد متكررة")
     src = recurring_bill.source_bill
     if src is None:
         raise LedgerError(

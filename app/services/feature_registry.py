@@ -110,7 +110,7 @@ _MODULES: tuple = (
            blueprint_prefixes=("journals", "accounts", "accounting_ops",
                                 "assets", "payment_methods", "partners",
                                 "party_ledger", "treasury",
-                                "cost_centers"),
+                                "cost_centers", "accounting_period"),
            permission_prefixes=("journals.", "accounts.",
                                 "accounting_ops.", "payment_methods.",
                                 "partners.", "assets.",
@@ -259,6 +259,12 @@ _FEATURES: tuple = (
     Feature("accounting_ops_index", "accounting", "العمليات المحاسبية",
              endpoints=("accounting_ops.index",),
              permissions=("journals.create",), icon="🧮"),
+    # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 — period lock screen; rides
+    # the accounting module (in every PLAN_SEED plan, so no plan
+    # change needed). Reopen permission is narrower than the page's.
+    Feature("accounting_period_index", "accounting", "إقفال الفترة",
+             endpoints=("accounting_period.index",),
+             permissions=("journals.period_close",), icon="🔒"),
     # MARSOUD-TKT-TREASURY-HUB-01 — الخزينة الموحّدة (قبض / دفع /
     # تحويل من شاشة واحدة). Toggleable per plan via the accounting
     # module bundling.

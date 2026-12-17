@@ -32,6 +32,9 @@ PERMISSION_CATALOG = {
     "journals.pause":       ("المالية والمحاسبة", "القيود اليومية: إيقاف", "edit"),
     "journals.reverse":     ("المالية والمحاسبة", "القيود اليومية: قيد عكسي", "delete"),
     "journals.recurring":   ("المالية والمحاسبة", "القيود اليومية: المتكررة", "edit"),
+    # MARSOUD-ACCOUNTING-PERIOD-CLOSE-01 — reopen narrower than close.
+    "journals.period_close":  ("المالية والمحاسبة", "إقفال الفترة المحاسبية", "edit"),
+    "journals.period_reopen": ("المالية والمحاسبة", "فتح فترة مقفلة (سبب موثق)", "delete"),
 
     "vendor_bills.create":  ("المالية والمحاسبة", "فواتير الموردين: إنشاء", "add"),
     "vendor_bills.delete":  ("المالية والمحاسبة", "فواتير الموردين: حذف (DRAFT فقط)", "delete"),
