@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}عقودي — {{ company.display_name }}{% endblock %}
+{% block content %}
+{% with title='عقودي',
+        subtitle='كل عقودك لدى ' ~ company.display_name ~ ': مراحل التنفيذ وبنود القبول والدفعات ومحاضر القبول.',
+        primary_url=None, primary_label=None %}
+  {% include "portal/_head.html" %}
+{% endwith %}
+<form method="GET" class="cp-search">
+  <input type="search" name="q" value="{{ q }}" placeholder="ابحث باسم العقد…" aria-label="بحث في العقود">
+  <button class="cp-btn-ghost" type="submit">بحث</button>
+  {% if q %}<a class="cp-btn-ghost" href="{{ url_for('portal.contracts') }}">إلغاء البحث</a>{% endif %}
+</form>
+{% if rows %}
+<div class="cp-grid">
+  {% for r in rows %}
+  <a class="cp-card" href="{{ url_for('portal.contract_detail', contract_id=r.contract.id) }}">
+    <h3>{{ r.contract.title }}</h3>
+    <span class="badge {{ r.contract.status.badge_class }}">{{ r.contract.status.label_ar }}</span>
+    <div class="cp-bar"><div style="width:{{ r.pct }}%"></div></div>
+    <div class="cp-muted">الإنجاز الكلي {{ r.pct }}٪ — {{ r.responsibility.label }}</div>
+  </a>
+  {% endfor %}
+</div>
+{% elif q %}
+{{ ui.empty_state("لا عقد بهذا الاسم", sub="جرّب كلمة أخرى، أو ألغِ البحث لعرض كل عقودك.", icon="🔍",
+     cta_url=url_for('portal.contracts'), cta_label="عرض كل العقود") }}
+{% else %}
+{{ ui.empty_state("لا عقود بعد", sub="عند توقيع أول عقد مع " ~ company.display_name ~ " ستتابعه هنا مرحلة بمرحلة.", icon="📄") }}
+{% endif %}
+
+{% if minutes %}
+<div class="card p-5" style="margin-top:14px">
+  <h3 style="margin:0 0 4px;font-size:16px;font-weight:800">محاضر القبول</h3>
+  <div class="cp-muted">محضر رسمي لكل مرحلة قبلتها — حمّل نسخته PDF متى احتجتها.</div>
+  {% for m in minutes %}
+  <div class="cp-row">
+    <div><strong>محضر {{ m.number }}</strong>
+      <div class="cp-muted">{{ m.contract.title }}{% if m.sprint %} — المرحلة {{ m.sprint.seq }}{% endif %} — {{ m.accepted_at | company_dt('%Y-%m-%d') }}</div></div>
+    <a class="cp-btn-ghost" href="{{ url_for('portal.minute_pdf', contract_id=m.contract_id, minute_id=m.id) }}">تحميل PDF</a>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+</div>
+{% endblock %}

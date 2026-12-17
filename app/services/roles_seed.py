@@ -158,6 +158,9 @@ PERMISSION_CATALOG = {
     # MARSOUD-BUDGETS-VARIANCE-01
     "budgets.manage":       ("المالية والمحاسبة", "الموازنات: إنشاء واعتماد وتعديل", "edit"),
     "budgets.view":         ("المالية والمحاسبة", "الموازنات وتقارير الانحراف: عرض", "view"),
+    # MARSOUD-CLIENT-PORTAL-UNIFIED-01
+    "client_portal.manage":  ("العملاء والمبيعات", "بوابة العميل: دعوة العملاء وإعدادات البوابة", "edit"),
+    "client_portal.support": ("العملاء والمبيعات", "بوابة العميل: الرد على طلبات دعم العملاء", "edit"),
     # MARSOUD-LOYALTY-POINTS-01
     "loyalty.manage":       ("المالية والمحاسبة", "نقاط الولاء: إدارة الإعدادات والتعديل اليدوي", "edit"),
     "loyalty.redeem":       ("المالية والمحاسبة", "نقاط الولاء: صرف نقاط على فاتورة", "add"),

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}دعم العملاء{% endblock %}
+{% block content %}
+{{ ui.page_header("🎧 دعم العملاء",
+   subtitle="طلبات عملاء شركتك من بوابتهم — ردّك يصل العميل داخل بوابته. هذا غير دعم مرصود لشركتك.") }}
+
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+  {% for key, label in [('open','المفتوحة'),('closed','المغلقة'),('all','الكل')] %}
+  <a href="{{ url_for('customers.client_support', status=key) }}"
+     class="btn-secondary text-sm" style="min-height:44px;display:inline-flex;align-items:center;{{ 'background:#059669;color:#fff;border-color:#059669' if status == key }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+<form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+  <input type="hidden" name="status" value="{{ status }}">
+  <input type="search" name="q" value="{{ q }}" placeholder="ابحث بعنوان الطلب…" aria-label="بحث في طلبات الدعم"
+         style="flex:1;min-width:200px;min-height:46px;border:1px solid #cbd5e1;border-radius:12px;padding:8px 14px;font-family:inherit">
+  <button class="btn-secondary" type="submit" style="min-height:46px">بحث</button>
+  {% if q %}<a class="btn-secondary" href="{{ url_for('customers.client_support', status=status) }}" style="min-height:46px;display:inline-flex;align-items:center">إلغاء</a>{% endif %}
+</form>
+
+{% if tickets %}
+<div class="card p-5">
+  {% for t in tickets %}
+  <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 0;border-bottom:1px solid #eef2f7">
+    <div>
+      <a href="{{ url_for('customers.client_support_detail', ticket_id=t.id) }}" class="font-bold text-navy-900 hover:text-brand-600">{{ t.title }}</a>
+      <span class="badge {{ t.badge_class }}">{{ t.status_label_staff_ar }}</span>
+      {% if t.priority == 'HIGH' %}<span class="badge badge-overdue">أولوية عالية</span>{% endif %}
+      <div class="text-sm text-slate-500">
+        {{ t.customer.name }} — آخر تحديث {{ t.updated_at | company_dt('%Y-%m-%d %H:%M') }}
+        {% if t.is_open and t.last_reply_by_client %}— <strong>بانتظار ردّك</strong>{% endif %}
+      </div>
+    </div>
+    <a class="btn-secondary text-sm" href="{{ url_for('customers.client_support_detail', ticket_id=t.id) }}"
+       style="min-height:44px;display:inline-flex;align-items:center">فتح والرد</a>
+  </div>
+  {% endfor %}
+</div>
+{% elif q %}
+{{ ui.empty_state("لا طلب بهذا العنوان", sub="جرّب كلمة أخرى، أو ألغِ البحث لعرض كل الطلبات.", icon="🔍",
+     cta_url=url_for('customers.client_support', status=status), cta_label="عرض الكل") }}
+{% elif status == 'open' %}
+{{ ui.empty_state("لا طلبات مفتوحة", sub="عندما يفتح عميل طلب دعم من بوابته سيظهر هنا، وسيصلك تنبيه في الجرس.", icon="🎧") }}
+{% else %}
+{{ ui.empty_state("لا طلبات هنا", sub="جرّب تبويبًا آخر لعرض بقية الطلبات.", icon="🎧") }}
+{% endif %}
+{% endblock %}

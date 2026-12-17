@@ -106,6 +106,9 @@ class NotificationKind(str, enum.Enum):
     # MARSOUD-BUDGETS-VARIANCE-01 — approved budget line consumed past
     # the company threshold (internal bell only, deduped per line).
     BUDGET_OVERRUN = "BUDGET_OVERRUN"
+    # MARSOUD-CLIENT-PORTAL-UNIFIED-01 — client support ticket activity
+    # (bell only; staff on new/reply, client account on staff reply).
+    CLIENT_SUPPORT = "CLIENT_SUPPORT"
 
 
 class Notification(db.Model):

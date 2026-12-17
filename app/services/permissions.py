@@ -87,6 +87,13 @@ P = {
     # cost_centers.view.
     "budgets.manage":       {"owner", "admin", "accountant"},
     "budgets.view":         {"owner", "admin", "accountant", "ceo", "viewer"},
+    # MARSOUD-CLIENT-PORTAL-UNIFIED-01 (Abdelhamid 2026-12-17) —
+    # manage = invite/unlink client accounts + portal settings
+    # (owner/admin: it grants an outsider a window into the company);
+    # support = answer client support tickets (project managers
+    # included, they run the client's work).
+    "client_portal.manage":  {"owner", "admin"},
+    "client_portal.support": {"owner", "admin", "project_manager", "ceo"},
     # MARSOUD-LOYALTY-POINTS-01 — points program.
     #   manage → owner + admin: settings + manual balance adjust.
     #   redeem → same roles that can hit the POS register (owner /
@@ -436,6 +443,9 @@ _IMPLIES = {
     # MARSOUD-BUDGETS-VARIANCE-01 — managing budgets implies viewing
     # them (custom roles ticked for manage only keep working).
     "budgets.view":        "budgets.manage",
+    # MARSOUD-CLIENT-PORTAL-UNIFIED-01 — managing the portal implies
+    # answering its support tickets.
+    "client_portal.support": "client_portal.manage",
     # MARSOUD-OPS-FOUNDATION §6 — anyone who could already run these
     # wizards (they were all behind journals.create) keeps running them
     # with no re-seed. roles_seed never re-syncs a custom role, so a

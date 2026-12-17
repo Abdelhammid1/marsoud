@@ -484,7 +484,7 @@ def send_commission_paid_email(commission, amount_paid):
 
 def send_invitation_email(invitation, accept_url):
     """Notify an invited user that they have access to a company."""
-    role_label = {"owner": "مالك", "admin": "مدير", "accountant": "محاسب", "viewer": "مشاهد"}.get(
+    role_label = {"owner": "مالك", "admin": "مدير", "accountant": "محاسب", "viewer": "مشاهد", "client": "عميل (بوابة العميل)"}.get(
         invitation.role, invitation.role
     )
     subject = f"دعوة للانضمام إلى {invitation.company.name} على مرصود"

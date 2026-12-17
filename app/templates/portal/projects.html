@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}مشاريعي — {{ company.display_name }}{% endblock %}
+{% block content %}
+{% with title='مشاريعي',
+        subtitle='مشاريعك لدى ' ~ company.display_name ~ ' وحالة كل مشروع ونسبة إنجازه.',
+        primary_url=None, primary_label=None %}
+  {% include "portal/_head.html" %}
+{% endwith %}
+<form method="GET" class="cp-search">
+  <input type="search" name="q" value="{{ q }}" placeholder="ابحث باسم المشروع…" aria-label="بحث في المشاريع">
+  <button class="cp-btn-ghost" type="submit">بحث</button>
+  {% if q %}<a class="cp-btn-ghost" href="{{ url_for('portal.projects') }}">إلغاء البحث</a>{% endif %}
+</form>
+{% if projects %}
+<div class="cp-grid">
+  {% for p in projects %}
+  <a class="cp-card" href="{{ url_for('portal.project_detail', project_id=p.id) }}">
+    <h3>{{ p.name }}</h3>
+    <span class="badge {{ p.status.badge_class }}">{{ p.status.label_ar }}</span>
+    <div class="cp-bar"><div style="width:{{ p.progress_pct }}%"></div></div>
+    <div class="cp-muted">الإنجاز {{ "%.0f"|format(p.progress_pct) }}٪ — التسليم المتوقع {{ date_ar(p.end_date) }}</div>
+  </a>
+  {% endfor %}
+</div>
+{% elif q %}
+{{ ui.empty_state("لا مشروع بهذا الاسم", sub="جرّب كلمة أخرى، أو ألغِ البحث لعرض كل مشاريعك.", icon="🔍",
+     cta_url=url_for('portal.projects'), cta_label="عرض كل المشاريع") }}
+{% else %}
+{{ ui.empty_state("لا مشاريع بعد", sub="عند بدء أول مشروع لك لدى " ~ company.display_name ~ " سيظهر هنا بمراحله وملفاته.", icon="📁") }}
+{% endif %}
+</div>
+{% endblock %}

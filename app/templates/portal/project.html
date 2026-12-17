@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% block page_title %}{{ project.name }}{% endblock %}
 {% block content %}
-<div class="mb-5">
-  <a href="{{ url_for('portal.index') }}" class="text-sm text-brand-600 hover:underline">← العودة لمشاريعي</a>
-</div>
+{% with title=project.name,
+        subtitle='مشروعك لدى ' ~ company.display_name,
+        primary_url=url_for('portal.projects'), primary_label='كل مشاريعي' %}
+  {% include "portal/_head.html" %}
+{% endwith %}
 
 <div class="grid grid-cols-3 gap-4">
   <div class="card p-6 col-span-2">
@@ -55,7 +57,7 @@
     {% endfor %}
     </div>
     {% else %}
-    <div class="text-sm text-slate-500">لا توجد ملفات مخصصة لك على هذا المشروع بعد.</div>
+    <div class="text-sm text-slate-500">لا ملفات مشاركة معك على هذا المشروع بعد — ستظهر هنا فور مشاركتها، وإن احتجت ملفًا بعينه افتح طلب دعم.</div>
     {% endif %}
   </div>
 
@@ -100,5 +102,6 @@
     </div>
     {% endif %}
   </div>
+</div>
 </div>
 {% endblock %}

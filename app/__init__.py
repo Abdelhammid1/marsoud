@@ -141,8 +141,10 @@ def create_app(config_class=Config):
     from app.routes.agent_api import bp as agent_api_bp, keys_bp as agent_keys_bp  # MARSOUD-AGENT-API-01
     from app.routes.tasks import bp as tasks_bp
     from app.routes.opsflow_extras import (
-        documents_bp, notifications_bp, audit_bp, portal_bp,
+        documents_bp, notifications_bp, audit_bp,
     )
+    # MARSOUD-CLIENT-PORTAL-UNIFIED-01 — unified client portal module.
+    from app.routes.client_portal import portal_bp
     from app.routes.calendar import bp as calendar_bp
     from app.routes.settings_whatsapp import bp as settings_whatsapp_bp
     from app.routes.settings_roles import bp as settings_roles_bp
@@ -1115,6 +1117,20 @@ def create_app(config_class=Config):
             return {"is_support_agent": is_support_agent()}
         except Exception:
             return {"is_support_agent": False}
+
+    # MARSOUD-CLIENT-PORTAL-UNIFIED-01 — which portal sections the
+    # active company shows its clients, so the client sidebar only
+    # links to sections that will actually open.
+    @app.context_processor
+    def inject_portal_sections():
+        try:
+            from app.services.client_portal import portal_sections
+            active = g.get("active_company")
+            if active is not None:
+                return {"portal_sections": portal_sections(active)}
+        except Exception:
+            pass
+        return {"portal_sections": set()}
 
     # MARSOUD-COMPANY-BRANCHES-01 — expose a "does the active company
     # have branches?" flag so the reports index (and any other

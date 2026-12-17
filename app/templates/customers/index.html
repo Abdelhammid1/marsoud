@@ -10,6 +10,12 @@
      param. MARSOUD-PERMISSION-BOUNCE gate on customers.new preserved. #}
   {% set _actions %}
     <a href="{{ url_for('customers.aging') }}" class="btn-secondary text-sm">تقرير المديونيات</a>
+    {% if has_permission('client_portal.support') %}
+    <a href="{{ url_for('customers.client_support') }}" class="btn-secondary text-sm">🎧 دعم العملاء</a>
+    {% endif %}
+    {% if has_permission('client_portal.manage') %}
+    <a href="{{ url_for('customers.portal_settings') }}" class="btn-secondary text-sm">🌐 بوابة العميل</a>
+    {% endif %}
     {% if has_permission('partners.manage') %}
     <a href="{{ url_for('customers.new') }}" class="btn-primary">+ عميل جديد</a>
     {% endif %}

@@ -323,8 +323,25 @@ def view(customer_id):
              .filter_by(customer_id=c.id)
              .order_by(CustomerNote.created_at.desc()).all())
 
+    # MARSOUD-CLIENT-PORTAL-UNIFIED-01 — portal card: linked
+    # accounts, pending invites, one-time invite link (session pop),
+    # recent client-support tickets.
+    from flask import session as _session
+    from app.services import client_portal as _portal_svc
+    _invite_url = None
+    if _session.get("portal_invite_customer_id") == c.id:
+        _invite_url = _session.pop("portal_invite_url", None)
+        _session.pop("portal_invite_customer_id", None)
+    portal_card = {
+        "users": _portal_svc.portal_users(c),
+        "invites": _portal_svc.pending_invites(c),
+        "invite_url": _invite_url,
+        "enabled": _portal_svc.portal_enabled(g.active_company),
+        "tickets": _portal_svc.customer_tickets(c)[:5],
+    }
+
     return render_template(
-        "customers/view.html", customer=c,
+        "customers/view.html", customer=c, portal_card=portal_card,
         customer_projects=customer_projects,
         customer_refunds=customer_refunds,
         refunds_total=refunds_total,
@@ -499,3 +516,220 @@ def refund_deposit(deposit_id):
 def aging():
     report = aging_report(g.active_company.id)
     return render_template("customers/aging.html", report=report)
+
+
+# ─── MARSOUD-CLIENT-PORTAL-UNIFIED-01 (Abdelhamid 2026-12-17) ───────
+# Company side of the unified client portal: invite/link a customer
+# account from the customer page, portal settings, and the client
+# support inbox (customer ↔ company; never Marsoud's own desk).
+
+def _customer_or_404(customer_id):
+    c = db.session.get(Customer, customer_id)
+    if not c or not g.active_company \
+            or c.company_id != g.active_company.id:
+        abort(404)
+    return c
+
+
+@bp.route("/<hid:customer_id>/portal-invite", methods=["POST"])
+@login_required
+@require_permission("client_portal.manage")
+def portal_invite(customer_id):
+    from flask import session
+    from app.services import client_portal as portal_svc
+    c = _customer_or_404(customer_id)
+    if not portal_svc.portal_enabled(g.active_company):
+        flash("بوابة العميل متوقفة حاليًا من إعدادات البوابة، "
+              "فعّلها أولًا ثم أرسل الدعوة.", "error")
+        return redirect(url_for("customers.view", customer_id=c.id))
+    try:
+        inv, token = portal_svc.create_portal_invite(
+            c, request.form.get("email"), current_user.id)
+    except portal_svc.PortalError as e:
+        flash(str(e), "error")
+        return redirect(url_for("customers.view", customer_id=c.id))
+    accept_url = url_for("invitations.accept", token=token,
+                         _external=True)
+    # Shown once on the customer page (session, not the URL) so the
+    # company can also copy it to the client through any channel.
+    session["portal_invite_url"] = accept_url
+    session["portal_invite_customer_id"] = c.id
+    if request.form.get("send_email") == "1":
+        from app.services.email import send_invitation_email
+        sent = send_invitation_email(inv, accept_url)
+        flash("أُنشئت الدعوة وأُرسلت لبريد العميل. "
+              "الرابط ظاهر أسفل قسم البوابة إن أردت نسخه أيضًا."
+              if sent else
+              "أُنشئت الدعوة، لكن تعذّر إرسال البريد. انسخ الرابط "
+              "الظاهر أسفل قسم البوابة وأرسله للعميل بنفسك.",
+              "success" if sent else "warning")
+    else:
+        flash("أُنشئت الدعوة. انسخ الرابط الظاهر أسفل قسم البوابة "
+              "وأرسله للعميل بالطريقة التي تناسبك.", "success")
+    return redirect(url_for("customers.view", customer_id=c.id))
+
+
+@bp.route("/<hid:customer_id>/portal-invite/<hid:invitation_id>/revoke",
+          methods=["POST"])
+@login_required
+@require_permission("client_portal.manage")
+def portal_invite_revoke(customer_id, invitation_id):
+    from app.services import client_portal as portal_svc
+    c = _customer_or_404(customer_id)
+    if request.form.get("confirm_guard") != "1":
+        flash("إلغاء الدعوة يحتاج تأكيدًا: لن يعمل رابطها بعد ذلك.",
+              "error")
+        return redirect(url_for("customers.view", customer_id=c.id))
+    try:
+        portal_svc.revoke_invite(c, invitation_id)
+        flash("أُلغيت الدعوة، ولن يعمل رابطها بعد الآن.", "success")
+    except portal_svc.PortalError as e:
+        flash(str(e), "error")
+    return redirect(url_for("customers.view", customer_id=c.id))
+
+
+@bp.route("/<hid:customer_id>/portal-unlink/<hid:user_id>",
+          methods=["POST"])
+@login_required
+@require_permission("client_portal.manage")
+def portal_unlink(customer_id, user_id):
+    from app.services import client_portal as portal_svc
+    c = _customer_or_404(customer_id)
+    if request.form.get("confirm_guard") != "1":
+        flash("إيقاف وصول الحساب يحتاج تأكيدًا: لن يستطيع العميل "
+              "الدخول للبوابة بعد ذلك.", "error")
+        return redirect(url_for("customers.view", customer_id=c.id))
+    try:
+        user = portal_svc.unlink_portal_user(c, user_id)
+        flash(f"أُوقف وصول {user.full_name} إلى بوابة هذا العميل.",
+              "success")
+    except portal_svc.PortalError as e:
+        flash(str(e), "error")
+    return redirect(url_for("customers.view", customer_id=c.id))
+
+
+@bp.route("/portal-settings", methods=["GET", "POST"])
+@login_required
+@require_permission("client_portal.manage")
+def portal_settings():
+    from app.services import client_portal as portal_svc
+    company = g.active_company
+    if request.method == "POST":
+        enabled = request.form.get("enabled") == "1"
+        if not enabled and request.form.get("confirm_guard") != "1":
+            flash("إيقاف البوابة يحتاج تأكيدًا: لن يستطيع عملاؤك "
+                  "الدخول، وستتوقف روابط بوابة العقود أيضًا.", "error")
+            return redirect(url_for("customers.portal_settings"))
+        picked = portal_svc.save_portal_settings(
+            company, enabled, request.form.getlist("sections"))
+        if enabled and not picked:
+            flash("حُفظت الإعدادات، لكن كل الأقسام مغلقة فلن يرى "
+                  "العميل شيئًا في البوابة. فعّل قسمًا واحدًا على "
+                  "الأقل.", "warning")
+        else:
+            flash("حُفظت إعدادات بوابة العميل.", "success")
+        return redirect(url_for("customers.portal_settings"))
+    return render_template(
+        "customers/portal_settings.html", company=company,
+        sections=portal_svc.SECTIONS,
+        enabled_sections=portal_svc.portal_sections(company),
+        superadmin_disabled=bool(
+            company.client_portal_superadmin_disabled))
+
+
+@bp.route("/client-support")
+@login_required
+@require_permission("client_portal.support")
+def client_support():
+    from app.models import ClientSupportTicket
+    status = request.args.get("status") or "open"
+    if status not in ("open", "closed", "all"):
+        status = "open"
+    q = (request.args.get("q") or "").strip()
+    query = ClientSupportTicket.query.filter_by(
+        company_id=g.active_company.id)
+    if status == "open":
+        query = query.filter(ClientSupportTicket.status.notin_(
+            ("RESOLVED", "CLOSED")))
+    elif status == "closed":
+        query = query.filter(ClientSupportTicket.status.in_(
+            ("RESOLVED", "CLOSED")))
+    if q:
+        query = query.filter(ClientSupportTicket.title.ilike(f"%{q}%"))
+    tickets = query.order_by(
+        ClientSupportTicket.updated_at.desc()).all()
+    return render_template(
+        "customers/client_support.html", tickets=tickets,
+        status=status, q=q)
+
+
+def _client_ticket_or_404(ticket_id):
+    from app.models import ClientSupportTicket
+    t = ClientSupportTicket.query.filter_by(
+        id=ticket_id, company_id=g.active_company.id).first()
+    if t is None:
+        abort(404)
+    return t
+
+
+@bp.route("/client-support/<hid:ticket_id>")
+@login_required
+@require_permission("client_portal.support")
+def client_support_detail(ticket_id):
+    ticket = _client_ticket_or_404(ticket_id)
+    return render_template(
+        "customers/client_support_detail.html", ticket=ticket,
+        comments=ticket.comments)
+
+
+@bp.route("/client-support/<hid:ticket_id>/reply", methods=["POST"])
+@login_required
+@require_permission("client_portal.support")
+def client_support_reply(ticket_id):
+    from app.services import client_portal as portal_svc
+    ticket = _client_ticket_or_404(ticket_id)
+    wants_json = request.headers.get("X-Requested-With") == "fetch"
+    try:
+        row = portal_svc.reply_ticket(
+            ticket, current_user, request.form.get("content"),
+            from_client=False,
+            is_internal=request.form.get("is_internal") == "1")
+    except portal_svc.PortalError as e:
+        if wants_json:
+            return jsonify(ok=False, message=str(e)), 422
+        flash(str(e), "error")
+        return redirect(url_for("customers.client_support_detail",
+                                ticket_id=ticket.id))
+    if wants_json:
+        return jsonify(
+            ok=True,
+            message=("حُفظت الملاحظة الداخلية، ولن يراها العميل."
+                     if row.is_internal
+                     else "وصل ردّك للعميل في بوابته."),
+            comment={"content": row.content,
+                     "author": current_user.full_name,
+                     "is_internal": row.is_internal,
+                     "created_at": row.created_at.strftime(
+                         "%Y-%m-%d %H:%M")})
+    flash("حُفظت الملاحظة الداخلية، ولن يراها العميل."
+          if row.is_internal else "وصل ردّك للعميل في بوابته.",
+          "success")
+    return redirect(url_for("customers.client_support_detail",
+                            ticket_id=ticket.id))
+
+
+@bp.route("/client-support/<hid:ticket_id>/status", methods=["POST"])
+@login_required
+@require_permission("client_portal.support")
+def client_support_status(ticket_id):
+    from app.services import client_portal as portal_svc
+    ticket = _client_ticket_or_404(ticket_id)
+    try:
+        portal_svc.set_ticket_status(
+            ticket, request.form.get("status") or "")
+        flash("تم تحديث حالة الطلب، وسيظهر للعميل في بوابته.",
+              "success")
+    except portal_svc.PortalError as e:
+        flash(str(e), "error")
+    return redirect(url_for("customers.client_support_detail",
+                            ticket_id=ticket.id))

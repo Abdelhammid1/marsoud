@@ -764,6 +764,13 @@ def _portal_contract(token):
     row = svc.resolve_portal_token(token)
     if row is None:
         abort(404)
+    # MARSOUD-CLIENT-PORTAL-UNIFIED-01 — the guest link is a limited
+    # single-contract door into the same client surface: when the
+    # company (or the platform) switches the client portal off, the
+    # guest door closes too.
+    from app.services.client_portal import portal_enabled
+    if not portal_enabled(row.contract.company):
+        abort(404)
     db.session.commit()  # last_used_at
     return row.contract
 

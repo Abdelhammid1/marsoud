@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}{{ 'عروض الأسعار' if tab == 'quotes' else 'فواتيري' }} — {{ company.display_name }}{% endblock %}
+{% block content %}
+{% with title=('عروض الأسعار' if tab == 'quotes' else 'فواتيري'),
+        subtitle=('العروض المُعدّة لك من ' ~ company.display_name ~ ' — افتح أي عرض لتحميل نسخته PDF.' if tab == 'quotes'
+                  else 'فواتيرك الصادرة من ' ~ company.display_name ~ ' وحالة سداد كل فاتورة. السداد بالطريقة المتفق عليها مع الشركة.'),
+        primary_url=None, primary_label=None %}
+  {% include "portal/_head.html" %}
+{% endwith %}
+
+{% if invoices_enabled and quotes_enabled %}
+<div class="cp-tabs">
+  <a class="cp-tab {{ 'on' if tab == 'invoices' }}" href="{{ url_for('portal.invoices') }}">الفواتير</a>
+  <a class="cp-tab {{ 'on' if tab == 'quotes' }}" href="{{ url_for('portal.invoices', tab='quotes') }}">عروض الأسعار</a>
+</div>
+{% endif %}
+
+<form method="GET" class="cp-search">
+  <input type="hidden" name="tab" value="{{ tab }}">
+  <input type="search" name="q" value="{{ q }}" placeholder="ابحث برقم {{ 'العرض' if tab == 'quotes' else 'الفاتورة' }}…" aria-label="بحث">
+  {% if tab == 'invoices' %}
+  <select name="status" aria-label="حالة السداد">
+    <option value="">كل الحالات</option>
+    <option value="SENT" {{ 'selected' if status == 'SENT' }}>بانتظار السداد</option>
+    <option value="PARTIALLY_PAID" {{ 'selected' if status == 'PARTIALLY_PAID' }}>مسددة جزئيًا</option>
+    <option value="PAID" {{ 'selected' if status == 'PAID' }}>مسددة بالكامل</option>
+    <option value="OVERDUE" {{ 'selected' if status == 'OVERDUE' }}>متأخرة</option>
+  </select>
+  {% endif %}
+  <button class="cp-btn-ghost" type="submit">بحث</button>
+  {% if q or status %}<a class="cp-btn-ghost" href="{{ url_for('portal.invoices', tab=tab) }}">إلغاء</a>{% endif %}
+</form>
+
+{% if rows %}
+<div class="card p-5">
+  {% for inv in rows %}
+  <div class="cp-row">
+    <div>
+      <strong>{{ 'عرض سعر' if tab == 'quotes' else 'فاتورة' }} {{ inv.number }}</strong>
+      <span class="badge {{ invoice_badge.get(inv.status.value, 'badge-draft') }}">{{ invoice_labels.get(inv.status.value, '') }}</span>
+      <div class="cp-muted">
+        صدرت {{ date_ar(inv.issue_date) }}
+        {% if tab == 'invoices' %}— الاستحقاق {{ date_ar(inv.due_date) }}
+        — المدفوع {{ money_ar(inv.paid_amount, inv.currency) }}
+        — المتبقي {{ money_ar(inv.balance, inv.currency) }}{% endif %}
+      </div>
+    </div>
+    <div style="text-align:left">
+      <strong>{{ money_ar(inv.total, inv.currency) }}</strong>
+      <div style="display:flex;gap:12px;margin-top:4px">
+        <a href="{{ url_for('portal.invoice_detail', invoice_id=inv.id) }}">التفاصيل</a>
+        <a href="{{ url_for('portal.invoice_pdf', invoice_id=inv.id) }}">تحميل PDF</a>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% elif q or status %}
+{{ ui.empty_state("لا نتائج مطابقة", sub="جرّب رقمًا أو حالة أخرى، أو ألغِ البحث لعرض الكل.", icon="🔍",
+     cta_url=url_for('portal.invoices', tab=tab), cta_label="عرض الكل") }}
+{% elif tab == 'quotes' %}
+{{ ui.empty_state("لا عروض أسعار بعد", sub="عند إعداد عرض سعر لك من " ~ company.display_name ~ " سيظهر هنا مع نسخته PDF.", icon="💬") }}
+{% else %}
+{{ ui.empty_state("لا فواتير بعد", sub="عند إصدار أول فاتورة لك من " ~ company.display_name ~ " ستظهر هنا بحالة سدادها.", icon="🧾") }}
+{% endif %}
+</div>
+{% endblock %}

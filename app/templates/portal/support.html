@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}طلبات الدعم — {{ company.display_name }}{% endblock %}
+{% block content %}
+{% with title='طلبات الدعم',
+        subtitle='اسأل فريق ' ~ company.display_name ~ ' وتابع ردودهم هنا.',
+        primary_url=url_for('portal.support_new'), primary_label='طلب دعم جديد' %}
+  {% include "portal/_head.html" %}
+{% endwith %}
+<div class="cp-tabs">
+  <a class="cp-tab {{ 'on' if status == 'open' }}" href="{{ url_for('portal.support', status='open') }}">المفتوحة</a>
+  <a class="cp-tab {{ 'on' if status == 'closed' }}" href="{{ url_for('portal.support', status='closed') }}">المغلقة</a>
+  <a class="cp-tab {{ 'on' if status == 'all' }}" href="{{ url_for('portal.support', status='all') }}">الكل</a>
+</div>
+{% if tickets %}
+<div class="card p-5">
+  {% for t in tickets %}
+  <div class="cp-row">
+    <div>
+      <a href="{{ url_for('portal.support_detail', ticket_id=t.id) }}" style="font-weight:800;color:#0f172a;text-decoration:none">{{ t.title }}</a>
+      <span class="badge {{ t.badge_class }}">{{ t.status_label_ar }}</span>
+      <div class="cp-muted">آخر تحديث {{ t.updated_at | company_dt('%Y-%m-%d %H:%M') }}
+        {% if t.is_open and not t.last_reply_by_client %}— ردّ الفريق بانتظارك{% endif %}</div>
+    </div>
+    <a class="cp-btn-ghost" href="{{ url_for('portal.support_detail', ticket_id=t.id) }}">فتح الطلب</a>
+  </div>
+  {% endfor %}
+</div>
+{% elif status == 'open' %}
+{{ ui.empty_state("لا طلبات مفتوحة", sub="كل شيء على ما يرام. احتجت مساعدة؟ افتح طلبًا جديدًا وسيرد عليك الفريق هنا.", icon="🎧",
+     cta_url=url_for('portal.support_new'), cta_label="طلب دعم جديد") }}
+{% else %}
+{{ ui.empty_state("لا طلبات هنا", sub="جرّب تبويبًا آخر، أو افتح طلبًا جديدًا إن احتجت مساعدة.", icon="🎧",
+     cta_url=url_for('portal.support_new'), cta_label="طلب دعم جديد") }}
+{% endif %}
+</div>
+{% endblock %}

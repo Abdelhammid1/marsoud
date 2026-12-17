@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block page_title %}{{ 'عرض سعر' if is_quote else 'فاتورة' }} {{ invoice.number }}{% endblock %}
+{% block content %}
+{% with title=('عرض سعر ' if is_quote else 'فاتورة ') ~ invoice.number,
+        subtitle=(invoice_labels.get(invoice.status.value, '') ~ ' — صدرت ' ~ date_ar(invoice.issue_date)
+                  ~ ('' if is_quote else '، والاستحقاق ' ~ date_ar(invoice.due_date))),
+        primary_url=url_for('portal.invoice_pdf', invoice_id=invoice.id),
+        primary_label='تحميل PDF' %}
+  {% include "portal/_head.html" %}
+{% endwith %}
+
+<div class="card p-5" style="margin-bottom:14px">
+  <h3 style="margin:0 0 8px;font-size:16px;font-weight:800">البنود</h3>
+  {% for item in invoice.items %}
+  <div class="cp-row">
+    <div>{{ item.description }}
+      <div class="cp-muted">الكمية {{ item.quantity }} × {{ money_ar(item.unit_price, invoice.currency) }}</div></div>
+    <strong>{{ money_ar(item.line_total, invoice.currency) }}</strong>
+  </div>
+  {% else %}
+  <div class="cp-muted">لا بنود مفصّلة على هذه {{ 'العرض' if is_quote else 'الفاتورة' }} — الإجمالي بالأسفل.</div>
+  {% endfor %}
+  <div class="cp-row"><span>المجموع قبل الضريبة</span><span>{{ money_ar(invoice.taxable_base, invoice.currency) }}</span></div>
+  {% if invoice.tax_amount and invoice.tax_amount > 0 %}
+  <div class="cp-row"><span>الضريبة ({{ invoice.tax_rate }}٪)</span><span>{{ money_ar(invoice.tax_amount, invoice.currency) }}</span></div>
+  {% endif %}
+  <div class="cp-row"><strong>الإجمالي</strong><strong>{{ money_ar(invoice.total, invoice.currency) }}</strong></div>
+  {% if not is_quote %}
+  <div class="cp-row"><span>المدفوع حتى الآن</span><span>{{ money_ar(invoice.paid_amount, invoice.currency) }}</span></div>
+  <div class="cp-row"><strong>المتبقي</strong><strong>{{ money_ar(invoice.balance, invoice.currency) }}</strong></div>
+  {% endif %}
+  {% if invoice.notes %}<div class="cp-muted" style="margin-top:10px">{{ invoice.notes }}</div>{% endif %}
+</div>
+
+{% if not is_quote %}
+<div class="card p-5">
+  <h3 style="margin:0 0 4px;font-size:16px;font-weight:800">سجل السداد</h3>
+  {% if invoice.payments %}
+    {% for pay in invoice.payments|sort(attribute='payment_date') %}
+    <div class="cp-row">
+      <span>{{ date_ar(pay.payment_date) }}</span>
+      <strong>{{ money_ar(pay.amount, invoice.currency) }}</strong>
+    </div>
+    {% endfor %}
+  {% else %}
+  <div class="cp-muted" style="padding:10px 0">لم يُسجَّل أي سداد على هذه الفاتورة بعد. السداد يتم بالطريقة المتفق عليها مع {{ company.display_name }}، وسيظهر هنا فور تسجيله.</div>
+  {% endif %}
+</div>
+{% endif %}
+<div style="margin-top:14px">
+  <a class="cp-btn-ghost" href="{{ url_for('portal.invoices', tab='quotes' if is_quote else 'invoices') }}">عودة للقائمة</a>
+</div>
+</div>
+{% endblock %}

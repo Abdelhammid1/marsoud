@@ -105,14 +105,31 @@ def accept(token):
         # =False keeps the current role_id and heals the string instead;
         # a genuine role change for an existing member is applied at
         # invite time by users.invite(), not here.
-        set_membership_role(user.id, company_id, role,
-                            allow_downgrade=False, commit=False)
+        # MARSOUD-CLIENT-PORTAL-UNIFIED-01 — a client-portal invite
+        # links the account to its customer with role `client` only;
+        # it never overwrites an existing link or demotes staff.
+        if invitation.customer_id:
+            from app.services.client_portal import (
+                PortalError, accept_portal_invite)
+            try:
+                accept_portal_invite(user, invitation)
+            except PortalError as e:
+                db.session.rollback()
+                flash(str(e), "error")
+                return redirect(url_for("auth.login"))
+        else:
+            set_membership_role(user.id, company_id, role,
+                                allow_downgrade=False, commit=False)
 
         invitation.accepted_at = datetime.utcnow()
         db.session.commit()
 
         login_user(user)
         session["active_company_id"] = company_id
+        if invitation.customer_id:
+            flash(f"مرحباً بك في بوابة {company.name} — "
+                  "تجد مشاريعك وعقودك وفواتيرك هنا.", "success")
+            return redirect(url_for("portal.index"))
         flash(f"مرحباً بك في {company.name}!", "success")
         return redirect(url_for("dashboard.index"))
 

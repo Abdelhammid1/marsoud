@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}ملفاتي — {{ company.display_name }}{% endblock %}
+{% block content %}
+{% with title='ملفاتي',
+        subtitle='كل الملفات التي شاركها معك فريق ' ~ company.display_name ~ ' على مشاريعك، في مكان واحد.',
+        primary_url=None, primary_label=None %}
+  {% include "portal/_head.html" %}
+{% endwith %}
+<form method="GET" class="cp-search">
+  <input type="search" name="q" value="{{ q }}" placeholder="ابحث باسم الملف…" aria-label="بحث في الملفات">
+  <button class="cp-btn-ghost" type="submit">بحث</button>
+  {% if q %}<a class="cp-btn-ghost" href="{{ url_for('portal.files') }}">إلغاء البحث</a>{% endif %}
+</form>
+{% if rows %}
+<div class="card p-5">
+  {% for r in rows %}
+  <div class="cp-row">
+    <div><strong>{{ r.doc.name }}</strong>
+      <div class="cp-muted">{{ r.project.name }} — {{ r.doc.created_at | company_dt('%Y-%m-%d') }}</div></div>
+    <a class="cp-btn-ghost" href="{{ url_for('portal.document_download', project_id=r.project.id, document_id=r.doc.id) }}">تحميل</a>
+  </div>
+  {% endfor %}
+</div>
+{% elif q %}
+{{ ui.empty_state("لا ملف بهذا الاسم", sub="جرّب كلمة أخرى، أو ألغِ البحث لعرض كل ملفاتك.", icon="🔍",
+     cta_url=url_for('portal.files'), cta_label="عرض كل الملفات") }}
+{% else %}
+{{ ui.empty_state("لا ملفات بعد", sub="عند مشاركة الفريق أي ملف معك على مشروعك سيظهر هنا للتحميل.", icon="🗂️") }}
+{% endif %}
+</div>
+{% endblock %}

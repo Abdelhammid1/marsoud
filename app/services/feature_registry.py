@@ -124,7 +124,9 @@ _MODULES: tuple = (
            blueprint_prefixes=("invoices", "recurring_invoices",
                                 "customers", "products"),
            permission_prefixes=("invoices.", "products.",
-                                "customers.", "refunds.")),
+                                "customers.", "refunds.",
+                                # MARSOUD-CLIENT-PORTAL-UNIFIED-01
+                                "client_portal.")),
     Module("purchases", "المشتريات", "Purchases",
            "فواتير الموردين والمشتريات المتكررة والفواتير الجايّة",
            CATEGORY_SALES, "📥",
@@ -332,6 +334,16 @@ _FEATURES: tuple = (
     Feature("customers_index", "sales", "العملاء",
              endpoints=("customers.index",),
              permissions=("customers.view",), icon="👥"),
+    # MARSOUD-CLIENT-PORTAL-UNIFIED-01 — unified client portal company
+    # side; rides the sales module (in every PLAN_SEED plan). The
+    # client-facing /portal/* surface has its own gate (access.py
+    # exempt prefix), so only the staff screens register here.
+    Feature("client_portal_settings", "sales", "بوابة العميل",
+             endpoints=("customers.portal_settings",),
+             permissions=("client_portal.manage",), icon="🌐"),
+    Feature("client_portal_support", "sales", "دعم العملاء",
+             endpoints=("customers.client_support",),
+             permissions=("client_portal.support",), icon="🎧"),
     Feature("products_index", "sales", "المنتجات والخدمات",
              endpoints=("products.index", "products.hierarchy"),
              permissions=("products.manage",), icon="🏷️"),
