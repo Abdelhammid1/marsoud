@@ -64,18 +64,23 @@ class PaymentStatus(enum.Enum):
     SCHEDULED = "scheduled"
     DUE = "due"
     INVOICED = "invoiced"
+    PARTIALLY_PAID = "partially_paid"
+    OVERDUE = "overdue"
     PAID = "paid"
     WAIVED = "waived"
 
     @property
     def label_ar(self):
         return {"scheduled": "مجدولة", "due": "مستحقة", "invoiced": "مفوترة",
+                "partially_paid": "مسددة جزئيًا", "overdue": "متأخرة",
                 "paid": "مدفوعة", "waived": "معفاة"}[self.value]
 
     @property
     def badge_class(self):
         return {"scheduled": "badge-draft", "due": "badge-overdue",
-                "invoiced": "badge-partial", "paid": "badge-paid",
+                "invoiced": "badge-partial",
+                "partially_paid": "badge-partial",
+                "overdue": "badge-overdue", "paid": "badge-paid",
                 "waived": "badge-cancelled"}[self.value]
 
 
@@ -157,6 +162,12 @@ class Contract(_Base):
                                             nullable=False)
     notify_client = db.Column(db.Boolean, default=True, nullable=False)
     notify_emails = db.Column(db.Text)  # extra recipients, comma separated
+    # MARSOUD-CONTRACTS-UX-01: per-contract override of the company
+    # payment-terms default (business days from invoice issue).
+    payment_terms_business_days = db.Column(db.Integer)
+    # draft = invoice generated as draft for human accounting issue;
+    # auto_send = post to ledger + email PDF immediately on due.
+    invoice_mode = db.Column(db.String(20), default="draft", nullable=False)
     notes = db.Column(db.Text)
     document_url = db.Column(db.String(500))
     # Project/Task soft-delete pattern (not CalendarEvent.is_deleted).
@@ -253,9 +264,52 @@ class ContractPayment(_Base):
     status = db.Column(db.Enum(PaymentStatus), default=PaymentStatus.SCHEDULED,
                        nullable=False, index=True)
     invoice_id = db.Column(db.Integer, db.ForeignKey("invoices.id"))
+    invoiced_at = db.Column(db.DateTime)
     paid_at = db.Column(db.DateTime)
     contract = db.relationship("Contract", back_populates="payments")
     sprint = db.relationship("ContractSprint", foreign_keys=[sprint_id])
+    invoice = db.relationship("Invoice", foreign_keys=[invoice_id])
+    sprint_links = db.relationship(
+        "ContractPaymentSprint", back_populates="payment",
+        cascade="all, delete-orphan")
+
+
+class ContractPaymentSprint(_Base):
+    """MARSOUD-CONTRACTS-UX-01 — a payment may be earned by several
+    sprints (e.g. 2+3); due only when ALL linked sprints accepted."""
+    __tablename__ = "contract_payment_sprints"
+    payment_id = db.Column(
+        db.Integer, db.ForeignKey("contract_payments.id", ondelete="CASCADE"),
+        nullable=False, index=True)
+    sprint_id = db.Column(
+        db.Integer, db.ForeignKey("contract_sprints.id", ondelete="CASCADE"),
+        nullable=False, index=True)
+    payment = db.relationship("ContractPayment", back_populates="sprint_links")
+    sprint = db.relationship("ContractSprint", foreign_keys=[sprint_id])
+    __table_args__ = (db.UniqueConstraint(
+        "payment_id", "sprint_id", name="uq_contract_payment_sprint"),)
+
+
+class ContractPortalToken(_Base):
+    """MARSOUD-CONTRACTS-UX-01 — revocable/expiring client portal link.
+    Only the SHA-256 hash is stored; the raw token is shown once."""
+    __tablename__ = "contract_portal_tokens"
+    contract_id = db.Column(
+        db.Integer, db.ForeignKey("contracts.id", ondelete="CASCADE"),
+        nullable=False, index=True)
+    token_hash = db.Column(db.String(64), nullable=False, unique=True,
+                           index=True)
+    label = db.Column(db.String(120))
+    expires_at = db.Column(db.DateTime)
+    revoked_at = db.Column(db.DateTime)
+    last_used_at = db.Column(db.DateTime)
+    contract = db.relationship("Contract", foreign_keys=[contract_id])
+
+    @property
+    def is_active(self):
+        if self.revoked_at is not None:
+            return False
+        return self.expires_at is None or self.expires_at > datetime.utcnow()
 
 
 class ContractDelivery(_Base):
@@ -347,8 +401,15 @@ class ContractReminderSent(_Base):
     delivery_id = db.Column(
         db.Integer, db.ForeignKey("contract_deliveries.id", ondelete="CASCADE"),
         index=True)
+    payment_id = db.Column(
+        db.Integer, db.ForeignKey("contract_payments.id", ondelete="CASCADE"),
+        index=True)
+    sprint_id = db.Column(
+        db.Integer, db.ForeignKey("contract_sprints.id", ondelete="CASCADE"),
+        index=True)
     kind = db.Column(db.String(40), nullable=False)
     threshold = db.Column(db.String(40), nullable=False)
+    dedupe_key = db.Column(db.String(200), unique=True, index=True)
     __table_args__ = (
         db.UniqueConstraint("delivery_id", "kind", "threshold",
                             name="uq_contract_reminder"),

@@ -54,6 +54,10 @@ class Company(db.Model):
     commercial_register_no = db.Column(db.String(50))
     vat_rate = db.Column(db.Numeric(5, 2), default=15.00)
     reminder_config = db.Column(db.Text)  # JSON: {enabled, days_before:[int], overdue_days:[int]}
+    # MARSOUD-CONTRACTS-UX-01 — default contract invoice terms
+    # (business days from issue); contracts may override.
+    contract_payment_terms_business_days = db.Column(
+        db.Integer, default=5, nullable=False)
     weekend_days = db.Column(db.String(20))  # CSV of Python weekday ints, "4,5" = Fri,Sat
     timezone = db.Column(db.String(50), default="Asia/Riyadh")
     parent_id = db.Column(db.Integer, db.ForeignKey("companies.id"))  # sub-company hierarchy

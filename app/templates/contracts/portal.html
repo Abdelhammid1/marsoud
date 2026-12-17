@@ -1,0 +1,70 @@
+{# MARSOUD-CONTRACTS-UX-01 — client portal (token link, read-only +
+   accept/comment on deliveries). No internal tasks/costs. #}
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ contract.title }} — بوابة العميل</title>
+<style>
+body{font-family:'IBM Plex Sans Arabic','Segoe UI',Tahoma,sans-serif;background:#F0F7FF;color:#0F172A;margin:0;padding:20px}
+.wrap{max-width:860px;margin:0 auto}
+.card{background:#fff;border:1px solid #E2E8F0;border-radius:16px;padding:22px;margin-bottom:16px}
+h1{font-size:22px;margin:0 0 6px} h2{font-size:16px;margin:0 0 12px}
+.muted{color:#64748B;font-size:13px}
+.bar{background:#E2E8F0;border-radius:8px;height:12px;margin:8px 0}
+.bar>div{background:#059669;height:12px;border-radius:8px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{background:#F1F5F9;text-align:right;color:#334155}
+th,td{border:1px solid #E2E8F0;padding:8px 10px}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;background:#ECFDF5;color:#065F46;font-size:12px;font-weight:700}
+button{background:#059669;color:#fff;border:0;border-radius:10px;padding:10px 20px;font-weight:700;cursor:pointer}
+button.secondary{background:#fff;color:#334155;border:1px solid #CBD5E1}
+textarea{width:100%;border:1px solid #CBD5E1;border-radius:10px;padding:10px;box-sizing:border-box}
+.flash{background:#ECFDF5;border:1px solid #A7F3D0;border-radius:10px;padding:12px;margin-bottom:14px}
+@media(max-width:640px){table{font-size:12px}th,td{padding:6px}}
+</style></head>
+<body><div class="wrap">
+{% for cat,msg in get_flashed_messages(with_categories=true) %}
+<div class="flash">{{ msg }}</div>{% endfor %}
+<div class="card">
+  <h1>{{ contract.title }}</h1>
+  <div class="muted">{{ contract.company.name if contract.company else '' }}
+    — الحالة: <span class="badge">{{ contract.status.label_ar }}</span></div>
+  <p>{{ ball.label }}{% if ball.days_left is not none %} — متبقٍ {{ ball.days_left }} يوم عمل{% endif %}</p>
+  <div>الإنجاز الكلي: <strong>{{ overall_pct }}%</strong></div>
+  <div class="bar"><div style="width:{{ overall_pct }}%"></div></div>
+</div>
+
+<div class="card"><h2>السبرنتات</h2>
+<table><tr><th>السبرنت</th><th>الحالة</th><th>الموعد المتوقع</th><th>الإنجاز</th></tr>
+{% for s in contract.sprints %}
+<tr><td>{{ s.seq }}. {{ s.title }}</td><td>{{ s.status.label_ar }}</td>
+<td>{{ s.forecast_start or '—' }} ← {{ s.forecast_end or '—' }}</td>
+<td>{{ progress[s.id][0] }}%</td></tr>
+{% endfor %}</table></div>
+
+{% for s in contract.sprints if s.status.value == 'in_review' %}
+<div class="card"><h2>تسليم بانتظار مراجعتكم: {{ s.title }}</h2>
+{% if s.acceptance_items %}<p class="muted">بنود القبول:</p><ul>
+{% for i in s.acceptance_items %}<li>{{ i.text }}</li>{% endfor %}</ul>{% endif %}
+<form method="POST" action="{{ url_for('contracts.portal_reply', token=token, sprint_id=s.id) }}">
+  <textarea name="issues_text" rows="3" placeholder="ملاحظاتكم إن وجدت (عند طلب تعديلات)"></textarea>
+  <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap">
+    <button name="reply_type" value="accepted">قبول التسليم</button>
+    <button class="secondary" name="reply_type" value="issues">إرسال ملاحظات</button>
+  </div>
+</form></div>
+{% endfor %}
+
+<div class="card"><h2>الدفعات والفواتير</h2>
+<table><tr><th>الدفعة</th><th>السبرنتات</th><th>المبلغ</th><th>الحالة</th><th>الاستحقاق</th><th>الفاتورة</th></tr>
+{% for p in contract.payments %}
+<tr><td>{{ p.title }}</td>
+<td>{% for s in payment_sprints[p.id] %}{{ s.title }}{% if not loop.last %} + {% endif %}{% endfor %}</td>
+<td>{{ p.amount }} {{ contract.currency }}</td><td>{{ p.status.label_ar }}</td>
+<td>{{ (p.invoice.due_date if p.invoice else p.due_date) or 'عند قبول السبرنتات' }}</td>
+<td>{{ p.invoice.number if p.invoice else '—' }}</td></tr>
+{% endfor %}</table>
+<p class="muted">تستحق كل دفعة بقبول مخرجات السبرنتات المرتبطة بها،
+وتُسدد خلال مهلة السداد المتفق عليها من إصدار فاتورتها.</p></div>
+<p class="muted" style="text-align:center">بوابة متابعة من نظام مرصود</p>
+</div></body></html>

@@ -174,7 +174,8 @@ from app.models.crm import (
 from app.models.contract import (
     Contract, ContractSprint, SprintAcceptanceItem, ContractPayment,
     ContractDelivery, ContractChangeRequest, ContractEvent,
-    ContractEmailLog, ContractReminderSent,
+    ContractEmailLog, ContractReminderSent, ContractPaymentSprint,
+    ContractPortalToken,
     ContractStatus, SprintStatus, PaymentStatus, DeliveryStatus,
     ChangeRequestStatus, TASK_TYPES, TASK_TYPE_LABELS_AR,
 )

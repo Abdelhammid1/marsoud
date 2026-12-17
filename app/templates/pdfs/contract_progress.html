@@ -1,0 +1,44 @@
+{# MARSOUD-CONTRACTS-UX-01 — weekly contract progress PDF (WeasyPrint). #}
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="UTF-8"><title>تقدم عقد {{ contract.title }}</title>
+{{ amiri_font_face|safe }}
+<style>
+@page { size: A4; margin: 48px 52px; }
+body { font-family:'Amiri','Segoe UI',Tahoma,sans-serif; direction:rtl; color:#0F172A; }
+h1 { font-size:22px; color:#059669; margin:0 0 4px; }
+.sub { color:#475569; font-size:13px; margin-bottom:18px; }
+.bar { background:#E2E8F0; border-radius:8px; height:12px; margin:6px 0 18px; }
+.bar > div { background:#059669; height:12px; border-radius:8px; }
+table { width:100%; border-collapse:collapse; font-size:12.5px; margin-bottom:20px; }
+th { background:#F1F5F9; color:#334155; text-align:right; }
+th, td { border:1px solid #E2E8F0; padding:7px 9px; }
+h2 { font-size:15px; margin:18px 0 8px; }
+.foot { color:#64748B; font-size:11px; border-top:1px solid #E2E8F0; padding-top:10px; }
+</style></head>
+<body>
+<h1>ملخص تقدم: {{ contract.title }}</h1>
+<div class="sub">{{ company.name if company else '' }} — العميل:
+  {{ contract.customer.name if contract.customer else '—' }} —
+  الحالة: {{ contract.status.label_ar }} — {{ ball }}</div>
+<div>الإنجاز الكلي: <strong>{{ progress_pct }}%</strong>
+  ({{ progress_done }}/{{ progress_total }} مهمة)</div>
+<div class="bar"><div style="width:{{ progress_pct }}%"></div></div>
+
+<h2>السبرنتات</h2>
+<table><tr><th>السبرنت</th><th>الحالة</th><th>الأساسي</th><th>المتوقع</th><th>الإنجاز</th></tr>
+{% for r in sprint_rows %}
+<tr><td>{{ r.title }}</td><td>{{ r.status }}</td><td>{{ r.baseline }}</td>
+<td>{{ r.forecast }}</td><td>{{ r.pct }}% ({{ r.done }}/{{ r.total }})</td></tr>
+{% endfor %}</table>
+
+<h2>الدفعات والفواتير</h2>
+<table><tr><th>الدفعة</th><th>المبلغ</th><th>الحالة</th><th>الاستحقاق</th><th>الفاتورة</th></tr>
+{% for r in payment_rows %}
+<tr><td>{{ r.title }}</td><td>{{ r.amount }} {{ contract.currency }}</td>
+<td>{{ r.status }}</td><td>{{ r.due or 'عند القبول' }}</td><td>{{ r.invoice or '—' }}</td></tr>
+{% endfor %}</table>
+
+<div class="foot">تقرير تلقائي من نظام مرصود. تستحق الدفعات بقبول مخرجات
+السبرنتات المرتبطة بها وتُسدد خلال مهلة السداد من إصدار الفاتورة.</div>
+</body></html>

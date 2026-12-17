@@ -441,6 +441,16 @@ def index():
     # MARSOUD-TASK-ARCHIVE-01 — every Kanban view hides archived tasks.
     q = q.filter(Task.archived_at.is_(None))
 
+    # MARSOUD-CONTRACTS-UX-01 — future-scheduled sprint tasks stay out
+    # of daily work lists until their start_date (sprint start);
+    # ?show_scheduled=1 reveals them for planning.
+    show_scheduled = request.args.get("show_scheduled") == "1"
+    if not show_scheduled:
+        from datetime import date as _today
+        q = q.filter(or_(Task.start_date.is_(None),
+                         Task.start_date <= _today.today(),
+                         Task.status != TaskStatus.TODO))
+
     # Employees-tab landing (no specific user yet) — render the cards page.
     employee_cards = None
     if can_see_all and scope == "employees" and not emp_user_id:
