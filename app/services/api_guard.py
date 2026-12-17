@@ -50,6 +50,11 @@ def require_api_token():
         return _err("missing or invalid bearer token", 401)
     if not tok.user or not tok.user.is_active:
         return _err("inactive user", 401)
+    # MARSOUD-AGENT-API-01 — scoped company agent keys only work on
+    # /api/v1/agent/*; they must not unlock the broad mobile API.
+    if getattr(tok, "company_id", None) is not None or \
+            (tok.scopes or "*") != "*":
+        return _err("scoped agent key: use /api/v1/agent/*", 403)
 
     # Load current_user for the view — normally request_loader has
     # already done this, but on some code paths (see the docstring

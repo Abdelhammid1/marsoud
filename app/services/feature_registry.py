@@ -217,8 +217,8 @@ _MODULES: tuple = (
            "عقود العملاء وسبرنتات التسليم ومراجعات العميل والدفعات",
            CATEGORY_OPS, "📄",
            sidebar_section="crm", sort_order=75,
-           blueprint_prefixes=("contracts",),
-           permission_prefixes=("contracts.",)),
+           blueprint_prefixes=("contracts", "agent_api", "agent_keys"),
+           permission_prefixes=("contracts.", "agent_api.")),
     Module("settings", "الإعدادات والنظام", "Settings",
            "المستخدمين والأدوار وإعدادات الشركة وسجل التدقيق",
            CATEGORY_SYSTEM, "⚙️",
@@ -398,6 +398,16 @@ _FEATURES: tuple = (
     Feature("contracts_index", "contracts", "العقود",
              endpoints=("contracts.index",),
              permissions=("contracts.view",), icon="📄"),
+    # MARSOUD-CONTRACTS-SUITE-01 / AGENT-API-01
+    Feature("contracts_templates", "contracts", "قوالب العقود",
+             endpoints=("contracts.templates",),
+             permissions=("contracts.view",), icon="🧩"),
+    Feature("contracts_delay", "contracts", "تحليل تأخير العقود",
+             endpoints=("contracts.delay_analysis",),
+             permissions=("contracts.view",), icon="⏱️"),
+    Feature("agent_api_keys", "contracts", "ربط الوكلاء",
+             endpoints=("agent_keys.keys_page",),
+             permissions=("agent_api.manage",), icon="🤖"),
 
     # ─── HR ─────────────────────────────────────────────────────
     Feature("hr_index", "hr", "الموظفين",

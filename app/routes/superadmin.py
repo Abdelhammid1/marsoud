@@ -1841,7 +1841,8 @@ def contracts_index():
     from app.models import (
         Contract, ContractSprint, ContractPayment, ContractEmailLog,
         ContractPortalToken, ContractStatus, SprintStatus, PaymentStatus,
-        ContractEvent,
+        ContractEvent, ContractTemplate, AcceptanceMinute, ApiToken,
+        AgentApiAuditLog,
     )
     from app.services.feature_flags import is_module_enabled
     contracts = Contract.query.filter(Contract.deleted_at.is_(None)).all()
@@ -1851,7 +1852,8 @@ def contracts_index():
             "company": c.company, "total": 0, "active": 0,
             "sprints": 0, "accepted_sprints": 0, "due_payments": 0,
             "overdue_payments": 0, "invoices": 0, "portal_links": 0,
-            "emails": 0, "manual_overrides": 0})
+            "emails": 0, "manual_overrides": 0, "templates": 0,
+            "minutes": 0, "agent_keys": 0, "agent_calls": 0})
         row["total"] += 1
         if c.status == ContractStatus.ACTIVE:
             row["active"] += 1
@@ -1869,6 +1871,42 @@ def contracts_index():
         row["manual_overrides"] += sum(
             1 for e in c.events
             if (e.meta or {}).get("origin") == "manual")
+    # MARSOUD-CONTRACTS-SUITE-01 / AGENT-API-01 superadmin layer.
+    from app.models import Company as _Company
+    for _cid_key, _row in by_company.items():
+        _row["templates"] = ContractTemplate.query.filter_by(
+            company_id=_cid_key).filter(
+            ContractTemplate.deleted_at.is_(None)).count()
+        _row["minutes"] = AcceptanceMinute.query.filter_by(
+            company_id=_cid_key).count()
+        _row["agent_keys"] = ApiToken.query.filter_by(
+            company_id=_cid_key).filter(
+            ApiToken.revoked_at.is_(None)).count()
+        _row["agent_calls"] = AgentApiAuditLog.query.filter_by(
+            company_id=_cid_key).count()
+    # Companies with agent keys/templates but no contracts yet.
+    _extra_ids = {t.company_id for t in ApiToken.query.filter(
+        ApiToken.company_id.isnot(None)).all()} | {
+        t.company_id for t in ContractTemplate.query.all()}
+    for _cid_key in _extra_ids - set(by_company):
+        _co = db.session.get(_Company, _cid_key)
+        if _co is None:
+            continue
+        by_company[_cid_key] = {
+            "company": _co, "total": 0, "active": 0, "sprints": 0,
+            "accepted_sprints": 0, "due_payments": 0,
+            "overdue_payments": 0, "invoices": 0, "portal_links": 0,
+            "emails": 0, "manual_overrides": 0,
+            "templates": ContractTemplate.query.filter_by(
+                company_id=_cid_key).filter(
+                ContractTemplate.deleted_at.is_(None)).count(),
+            "minutes": AcceptanceMinute.query.filter_by(
+                company_id=_cid_key).count(),
+            "agent_keys": ApiToken.query.filter_by(
+                company_id=_cid_key).filter(
+                ApiToken.revoked_at.is_(None)).count(),
+            "agent_calls": AgentApiAuditLog.query.filter_by(
+                company_id=_cid_key).count()}
     stats = {
         "companies_using": len(by_company),
         "contracts": len(contracts),
@@ -1890,10 +1928,37 @@ def contracts_index():
             1 for e in ContractEvent.query.all()
             if (e.meta or {}).get("origin") == "manual"),
         "module_enabled": is_module_enabled("contracts"),
+        "templates": ContractTemplate.query.filter(
+            ContractTemplate.deleted_at.is_(None)).count(),
+        "minutes": AcceptanceMinute.query.count(),
+        "agent_keys": ApiToken.query.filter(
+            ApiToken.company_id.isnot(None),
+            ApiToken.revoked_at.is_(None)).count(),
+        "agent_calls": AgentApiAuditLog.query.count(),
     }
     return render_template("admin/contracts_index.html", stats=stats,
                            rows=sorted(by_company.values(),
                                        key=lambda r: -r["total"]))
+
+
+@bp.route("/contracts/agent-api/<int:company_id>/toggle",
+          methods=["POST"])
+@login_required
+@superadmin_required
+def contracts_agent_api_toggle(company_id):
+    """MARSOUD-AGENT-API-01 — kill switch per company."""
+    from app.models import Company
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.contracts_index"))
+    company.agent_api_enabled = not bool(
+        getattr(company, "agent_api_enabled", True))
+    db.session.commit()
+    flash(f"ربط الوكلاء لشركة {company.name}: "
+          + ("مفعّل" if company.agent_api_enabled else "موقف فورًا"),
+          "success")
+    return redirect(url_for("superadmin.contracts_index"))
 
 
 @bp.route("/feature-flags", methods=["GET", "POST"])

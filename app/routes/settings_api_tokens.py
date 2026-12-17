@@ -5,7 +5,7 @@ tokens for the logged-in user. Raw token is rendered once at creation
 in a flash payload that survives a single redirect, never again.
 """
 from datetime import datetime
-from flask import Blueprint, render_template, redirect, url_for, flash, request, g
+from flask import Blueprint, render_template, redirect, url_for, flash, request, g, session
 from flask_login import login_required, current_user
 
 from app import db
@@ -49,10 +49,9 @@ def create():
         return redirect(url_for("settings_api_tokens.index"))
     flash(f"تم إنشاء المفتاح '{tok.name}'. انسخه الآن — لن يُعرض مرة أخرى.",
           "success")
-    return redirect(url_for(
-        "settings_api_tokens.index",
-        show_raw=raw, name=tok.name,
-    ))
+    session["api_raw_token"] = raw
+    session["api_raw_token_name"] = tok.name
+    return redirect(url_for("settings_api_tokens.index"))
 
 
 @bp.route("/<hid:token_id>/revoke", methods=["POST"])

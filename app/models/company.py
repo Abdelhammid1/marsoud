@@ -58,6 +58,12 @@ class Company(db.Model):
     # (business days from issue); contracts may override.
     contract_payment_terms_business_days = db.Column(
         db.Integer, default=5, nullable=False)
+    # MARSOUD-CONTRACTS-SUITE-01 — when on, contract client emails are
+    # redirected to the acting user as [تجريبي] instead of the client.
+    contract_email_test_mode = db.Column(
+        db.Boolean, default=False, nullable=False)
+    # MARSOUD-AGENT-API-01 — superadmin/company kill switch for agent keys.
+    agent_api_enabled = db.Column(db.Boolean, default=True, nullable=False)
     weekend_days = db.Column(db.String(20))  # CSV of Python weekday ints, "4,5" = Fri,Sat
     timezone = db.Column(db.String(50), default="Asia/Riyadh")
     parent_id = db.Column(db.Integer, db.ForeignKey("companies.id"))  # sub-company hierarchy

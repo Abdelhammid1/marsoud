@@ -1,0 +1,52 @@
+{# MARSOUD-CONTRACTS-SUITE-01 — electronic acceptance minute on the
+   shared invoice shell (logo, invoice_brand_color, Amiri). Implicit
+   minutes are entitlement minutes, never deemed conformity. #}
+{% extends "pdfs/_shell.html" %}
+{% block title %}محضر {{ 'استحقاق' if minute.kind == 'implicit' else 'قبول' }} {{ minute.number }}{% endblock %}
+{% block doc_title %}محضر {{ 'استحقاق' if minute.kind == 'implicit' else 'قبول' }}{% endblock %}
+{% block content %}
+<table class="kv">
+  <tr><td class="k">رقم المحضر</td><td class="c">:</td>
+      <td class="v mono">{{ minute.number }}</td></tr>
+  <tr><td class="k">التاريخ</td><td class="c">:</td>
+      <td class="v">{{ minute.accepted_at.strftime('%d-%m-%Y') if minute.accepted_at else '—' }}</td></tr>
+  <tr><td class="k">العقد</td><td class="c">:</td>
+      <td class="v">{{ snapshot.contract_title }}{% if snapshot.contract_number %} ({{ snapshot.contract_number }}){% endif %}</td></tr>
+  <tr><td class="k">العميل</td><td class="c">:</td>
+      <td class="v">{{ snapshot.customer or '—' }}</td></tr>
+  {% if snapshot.sprint_title %}
+  <tr><td class="k">السبرنت</td><td class="c">:</td>
+      <td class="v">{{ snapshot.sprint_seq }} — {{ snapshot.sprint_title }}</td></tr>
+  {% endif %}
+  <tr><td class="k">نوع القبول</td><td class="c">:</td>
+      <td class="v">{{ {'explicit':'قبول صريح من العميل','portal':'قبول العميل من بوابة العقد','implicit':'انقضاء مهلة المراجعة والتذكير دون ملاحظات','contract':'اكتمال قبول جميع السبرنتات'}.get(minute.kind, minute.kind) }}</td></tr>
+</table>
+
+{% if minute.kind == 'implicit' %}
+<p style="font-size:12px;line-height:1.9;color:#334155">هذا محضر استحقاق: انقضت مهلة المراجعة ومهلة التذكير دون ورود ملاحظات، فاستحقت الدفعة المرتبطة وفق العقد. لا يُعد هذا المحضر إقرارًا بالمطابقة ولا تنازلًا عن أي حق في الإبلاغ عن العيوب وفق شروط العقد.</p>
+{% else %}
+<p style="font-size:12px;line-height:1.9;color:#334155">يُثبت هذا المحضر قبول مخرجات السبرنت المذكور أعلاه وفق بنود القبول التالية، وترتبط به الدفعة الموضحة أدناه.</p>
+{% endif %}
+
+<div class="section-title">بنود القبول</div>
+<table class="items">
+<tr><th>#</th><th>البند</th><th>الحالة</th></tr>
+{% for i in snapshot.acceptance_items %}
+<tr><td>{{ loop.index }}</td><td>{{ i.text }}</td>
+<td>{{ 'متحقق' if i.is_met else 'غير متحقق' }}</td></tr>
+{% else %}
+<tr><td colspan="3">لا بنود قبول مسجلة.</td></tr>
+{% endfor %}
+</table>
+
+<div class="section-title">الدفعة المرتبطة</div>
+<table class="items">
+<tr><th>الدفعة</th><th>المبلغ</th><th>الحالة</th><th>الفاتورة</th><th>الاستحقاق</th></tr>
+{% for p in snapshot.payments %}
+<tr><td>{{ p.title }}</td><td>{{ money_ar(p.amount, snapshot.currency) }}</td>
+<td>{{ p.status }}</td><td>{{ p.invoice or '—' }}</td><td>{{ p.due_date or '—' }}</td></tr>
+{% else %}
+<tr><td colspan="5">لا دفعة مرتبطة.</td></tr>
+{% endfor %}
+</table>
+{% endblock %}

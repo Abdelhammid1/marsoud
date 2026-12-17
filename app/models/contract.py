@@ -414,3 +414,51 @@ class ContractReminderSent(_Base):
         db.UniqueConstraint("delivery_id", "kind", "threshold",
                             name="uq_contract_reminder"),
     )
+
+
+class ContractTemplate(_Base):
+    """MARSOUD-CONTRACTS-SUITE-01 — reusable company contract structure.
+
+    Payload holds relative sprints/acceptance items/payments (percent
+    of value, trigger, sprint seq links) and optional internal task
+    titles — never customer data."""
+    __tablename__ = "contract_templates"
+    name = db.Column(db.String(200), nullable=False)
+    description = db.Column(db.Text)
+    payload = db.Column(db.JSON, nullable=False, default=dict)
+    source_contract_id = db.Column(
+        db.Integer, db.ForeignKey("contracts.id", ondelete="SET NULL"),
+        index=True)
+    is_active = db.Column(db.Boolean, default=True, nullable=False)
+    deleted_at = db.Column(db.DateTime, index=True)
+    deleted_by_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    deletion_reason = db.Column(db.Text)
+
+
+class AcceptanceMinute(_Base):
+    """MARSOUD-CONTRACTS-SUITE-01 — electronic acceptance minute.
+
+    Immutable snapshot generated on sprint/contract acceptance
+    (explicit, portal, or implicit). Implicit minutes are worded as
+    entitlement minutes, never as deemed conformity."""
+    __tablename__ = "contract_acceptance_minutes"
+    contract_id = db.Column(
+        db.Integer, db.ForeignKey("contracts.id", ondelete="CASCADE"),
+        nullable=False, index=True)
+    sprint_id = db.Column(
+        db.Integer, db.ForeignKey("contract_sprints.id",
+                                  ondelete="SET NULL"), index=True)
+    payment_id = db.Column(
+        db.Integer, db.ForeignKey("contract_payments.id",
+                                  ondelete="SET NULL"), index=True)
+    number = db.Column(db.String(40), nullable=False, index=True)
+    kind = db.Column(db.String(20), nullable=False,
+                     default="explicit")  # explicit/portal/implicit/contract
+    accepted_at = db.Column(db.DateTime, nullable=False,
+                            default=datetime.utcnow)
+    snapshot = db.Column(db.JSON, nullable=False, default=dict)
+    contract = db.relationship("Contract", foreign_keys=[contract_id])
+    sprint = db.relationship("ContractSprint", foreign_keys=[sprint_id])
+    payment = db.relationship("ContractPayment", foreign_keys=[payment_id])
+    __table_args__ = (db.UniqueConstraint(
+        "company_id", "number", name="uq_acceptance_minute_number"),)

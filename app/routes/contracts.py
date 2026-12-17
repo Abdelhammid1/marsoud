@@ -4,7 +4,7 @@ from datetime import datetime, date
 from decimal import Decimal, InvalidOperation
 
 from flask import (Blueprint, render_template, redirect, url_for, flash,
-                   request, g, abort, jsonify)
+                   request, g, abort, jsonify, Response)
 from flask_login import login_required, current_user
 
 from app import db
@@ -13,6 +13,7 @@ from app.models import (
     ContractChangeRequest, ContractPortalToken, ContractStatus,
     SprintStatus, PaymentStatus,
     ChangeRequestStatus, Customer, Project, Task, TaskStatus,
+    ContractTemplate, AcceptanceMinute,
     TaskPriority, TASK_TYPES, TASK_TYPE_LABELS_AR, User,
 )
 from app.models.user import user_companies
@@ -76,15 +77,32 @@ def _company_users():
 @login_required
 @require_permission("contracts.view")
 def index():
+    """MARSOUD-CONTRACTS-SUITE-01 — aggregated contracts board."""
     q = (request.args.get("q") or "").strip()
+    status = (request.args.get("status") or "").strip()
+    holder = (request.args.get("holder") or "").strip()
     query = Contract.query.filter_by(company_id=_cid()).filter(
         Contract.deleted_at.is_(None))
     if q:
         query = query.filter(Contract.title.ilike(f"%{q}%"))
     contracts = query.order_by(Contract.created_at.desc()).all()
-    balls = {c.id: svc.ball_in_court(c) for c in contracts}
-    return render_template("contracts/index.html", contracts=contracts,
-                           balls=balls, q=q)
+    board = svc.contract_dashboard(contracts=contracts)
+    rows = board["rows"]
+    if status:
+        rows = [r for r in rows
+                if r["contract"].status.value == status]
+    if holder == "overdue":
+        rows = [r for r in rows if r["overdue_items"]]
+    elif holder in ("client", "us"):
+        rows = [r for r in rows
+                if r["responsibility"]["holder"] == holder]
+    return render_template(
+        "contracts/index.html", rows=rows, board=board, q=q,
+        status=status, holder=holder, money_ar=svc.money_ar,
+        date_ar=svc.date_ar,
+        templates_count=ContractTemplate.query.filter_by(
+            company_id=_cid(), is_active=True)
+        .filter(ContractTemplate.deleted_at.is_(None)).count())
 
 
 @bp.route("/new", methods=["GET", "POST"])
@@ -167,7 +185,13 @@ def _detail_context(c, new_portal_url=None):
         currency_choices=currency_choices(),
         sprint_name=svc.sprint_name, money_ar=svc.money_ar,
         event_label_ar=svc.event_label_ar,
-        email_status_ar=svc.EMAIL_STATUS_AR)
+        email_status_ar=svc.EMAIL_STATUS_AR,
+        delay=svc.delay_analysis(c),
+        minutes=AcceptanceMinute.query.filter_by(
+            contract_id=c.id, company_id=_cid())
+        .order_by(AcceptanceMinute.accepted_at.desc()).all(),
+        email_test_mode=bool(getattr(g.active_company,
+                                     "contract_email_test_mode", False)))
 
 
 @bp.route("/<hid:contract_id>")
@@ -766,10 +790,201 @@ def portal_reply(token, sprint_id):
         svc.record_client_reply(
             c, s, request.form.get("reply_type") or "issues",
             issues_text=(request.form.get("issues_text") or None),
-            classification="defect", fix_days=0)
+            classification="defect", fix_days=0, accepted_by="portal")
         db.session.commit()
         flash("تم تسجيل ردكم، شكرًا لكم.", "success")
     except svc.ContractError as e:
         db.session.rollback()
         flash(str(e), "danger")
     return redirect(url_for("contracts.portal", token=token))
+
+
+# ─── MARSOUD-CONTRACTS-SUITE-01 routes ────────────────────────────────
+@bp.route("/delay-analysis")
+@login_required
+@require_permission("contracts.view")
+def delay_analysis():
+    contracts = Contract.query.filter_by(company_id=_cid()).filter(
+        Contract.deleted_at.is_(None)).all()
+    board = svc.contract_dashboard(contracts=contracts)
+    totals = {"us": 0, "client": 0, "change_request": 0, "rework": 0,
+              "total": 0}
+    for r in board["rows"]:
+        for k in totals:
+            totals[k] += r["delay"][k]
+    return render_template("contracts/delay.html", rows=board["rows"],
+                           totals=totals, causes_ar=svc.DELAY_CAUSES_AR)
+
+
+@bp.route("/templates")
+@login_required
+@require_permission("contracts.view")
+def templates():
+    rows = ContractTemplate.query.filter_by(company_id=_cid()).filter(
+        ContractTemplate.deleted_at.is_(None)).order_by(
+        ContractTemplate.created_at.desc()).all()
+    customers = Customer.query.filter_by(company_id=_cid()).order_by(
+        Customer.name).all()
+    from app.services.currency import currency_choices
+    return render_template("contracts/templates.html", templates=rows,
+                           customers=customers,
+                           currency_choices=currency_choices(),
+                           today=date.today().isoformat())
+
+
+@bp.route("/<hid:contract_id>/save-template", methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def save_template(contract_id):
+    def fn(c):
+        name = (request.form.get("name") or "").strip()
+        if not name:
+            raise svc.ContractError("اسم القالب مطلوب")
+        svc.save_contract_as_template(
+            c, name, description=(request.form.get("description") or None),
+            include_tasks=bool(request.form.get("include_tasks")),
+            actor_id=current_user.id)
+    return _action(contract_id, fn, "حُفظ هيكل العقد كقالب للشركة.")
+
+
+@bp.route("/templates/<hid:template_id>/create-contract",
+          methods=["POST"])
+@login_required
+@require_permission("contracts.create")
+def create_from_template(template_id):
+    tpl = ContractTemplate.query.filter_by(
+        id=template_id, company_id=_cid()).first()
+    if tpl is None or tpl.deleted_at is not None:
+        abort(404)
+    customer = Customer.query.filter_by(
+        id=request.form.get("customer_id", type=int),
+        company_id=_cid()).first()
+    start = _parse_date(request.form.get("start_date"))
+    title = (request.form.get("title") or "").strip()
+    if not customer or not title or not start:
+        flash("العميل والعنوان وتاريخ البدء مطلوبة.", "danger")
+        return redirect(url_for("contracts.templates"))
+    try:
+        c = svc.create_contract_from_template(
+            tpl, customer=customer, title=title,
+            value=_dec(request.form.get("value")),
+            currency=_valid_currency(request.form.get("currency")),
+            start_date=start, actor_id=current_user.id)
+        db.session.commit()
+    except svc.ContractError as e:
+        db.session.rollback()
+        flash(str(e), "danger")
+        return redirect(url_for("contracts.templates"))
+    flash("أُنشئ العقد من القالب — راجع السبرنتات والدفعات ثم فعّله.",
+          "success")
+    return redirect(url_for("contracts.detail", contract_id=c.id))
+
+
+@bp.route("/templates/<hid:template_id>/toggle", methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def template_toggle(template_id):
+    tpl = ContractTemplate.query.filter_by(
+        id=template_id, company_id=_cid()).first()
+    if tpl is None or tpl.deleted_at is not None:
+        abort(404)
+    if request.form.get("confirm_guard") != "1":
+        flash("تفعيل/إيقاف قالب يحتاج تأكيدًا صريحًا.", "danger")
+        return redirect(url_for("contracts.templates"))
+    tpl.is_active = not tpl.is_active
+    db.session.commit()
+    flash("حُدّثت حالة القالب.", "success")
+    return redirect(url_for("contracts.templates"))
+
+
+@bp.route("/templates/<hid:template_id>/delete", methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def template_delete(template_id):
+    tpl = ContractTemplate.query.filter_by(
+        id=template_id, company_id=_cid()).first()
+    if tpl is None or tpl.deleted_at is not None:
+        abort(404)
+    reason = (request.form.get("guard_reason") or "").strip()
+    if request.form.get("confirm_guard") != "1" or not reason:
+        flash("حذف قالب يحتاج تأكيدًا وسببًا موثقًا.", "danger")
+        return redirect(url_for("contracts.templates"))
+    tpl.deleted_at = datetime.utcnow()
+    tpl.deleted_by_id = current_user.id
+    tpl.deletion_reason = reason
+    tpl.is_active = False
+    db.session.commit()
+    flash("حُذف القالب حذفًا ناعمًا.", "success")
+    return redirect(url_for("contracts.templates"))
+
+
+@bp.route("/<hid:contract_id>/email-preview")
+@login_required
+@require_permission("contracts.view")
+def email_preview(contract_id):
+    c = _contract_or_404(contract_id)
+    kind = request.args.get("kind") or "weekly_progress"
+    try:
+        preview = svc.preview_contract_email(c, kind)
+    except svc.ContractError as e:
+        abort(422, description=str(e))
+    return Response(preview["html"], mimetype="text/html")
+
+
+@bp.route("/<hid:contract_id>/email-test-send", methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def email_test_send(contract_id):
+    c = _contract_or_404(contract_id)
+    kind = request.form.get("kind") or "weekly_progress"
+    try:
+        result = svc.send_test_contract_email(c, kind, current_user)
+    except svc.ContractError as e:
+        if _wants_ajax():
+            return jsonify(ok=False, message=str(e)), 422
+        flash(str(e), "danger")
+        return redirect(url_for("contracts.detail", contract_id=c.id))
+    msg = (f"أُرسلت نسخة تجريبية إلى {result['sent_to']} فقط "
+           f"بعنوان «{result['subject']}» — لم يصل شيء للعميل.")
+    if _wants_ajax():
+        return jsonify(ok=True, message=msg)
+    flash(msg, "success")
+    return redirect(url_for("contracts.detail", contract_id=c.id))
+
+
+@bp.route("/email-test-mode", methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def email_test_mode():
+    if request.form.get("confirm_guard") != "1":
+        flash("تبديل وضع تجربة الإيميلات يحتاج تأكيدًا صريحًا.",
+              "danger")
+        return redirect(url_for("contracts.index"))
+    company = g.active_company
+    company.contract_email_test_mode = bool(
+        request.form.get("enabled"))
+    db.session.commit()
+    flash("وضع تجربة إيميلات العقود: "
+          + ("مفعّل — الإيميلات تذهب لمنشئ العقد بوسم [تجريبي] "
+             "ولا تصل للعميل." if company.contract_email_test_mode
+             else "موقف — الإيميلات تصل للعميل طبيعيًا."), "success")
+    return redirect(request.referrer or url_for("contracts.index"))
+
+
+@bp.route("/<hid:contract_id>/minutes/<hid:minute_id>.pdf")
+@login_required
+@require_permission("contracts.view")
+def minute_download(contract_id, minute_id):
+    c = _contract_or_404(contract_id)
+    minute = AcceptanceMinute.query.filter_by(
+        id=minute_id, contract_id=c.id, company_id=_cid()).first()
+    if minute is None:
+        abort(404)
+    pdf = svc.minute_pdf(minute)
+    if pdf is not None and hasattr(pdf, "getvalue"):
+        pdf = pdf.getvalue()
+    if not pdf:
+        abort(503, description="تعذر توليد PDF المحضر")
+    return Response(pdf, mimetype="application/pdf", headers={
+        "Content-Disposition":
+            f"attachment; filename=acceptance-minute-{minute.number}.pdf"})

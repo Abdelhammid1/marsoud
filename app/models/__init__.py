@@ -175,7 +175,7 @@ from app.models.contract import (
     Contract, ContractSprint, SprintAcceptanceItem, ContractPayment,
     ContractDelivery, ContractChangeRequest, ContractEvent,
     ContractEmailLog, ContractReminderSent, ContractPaymentSprint,
-    ContractPortalToken,
+    ContractPortalToken, ContractTemplate, AcceptanceMinute,
     ContractStatus, SprintStatus, PaymentStatus, DeliveryStatus,
     ChangeRequestStatus, TASK_TYPES, TASK_TYPE_LABELS_AR,
 )
@@ -251,7 +251,7 @@ from app.models.blocked_email import BlockedEmail
 from app.models.pending_superadmin_action import (
     PendingSuperadminAction,
 )
-from app.models.api_token import ApiToken
+from app.models.api_token import ApiToken, AgentApiAuditLog
 # MARSOUD-MOBILE-TKT-05 (2026-08-18) — FCM registration tokens
 # for push notifications on Flutter clients.
 from app.models.push_token import PushToken
@@ -269,7 +269,7 @@ __all__ = [
     "PlatformCronRun",
     "SignupRejection", "BlockedDomain", "BlockedEmail",
     "PendingSuperadminAction",
-    "ApiToken", "PushToken",
+    "ApiToken", "AgentApiAuditLog", "PushToken",
     "UserFile",
     "EvaluationCycle", "EvaluationCyclePeriod", "EvaluationCycleStatus",
     "EvaluationCategory", "ActualSource", "BonusTier", "AggregationMethod",

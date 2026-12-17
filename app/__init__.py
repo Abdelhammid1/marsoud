@@ -137,6 +137,7 @@ def create_app(config_class=Config):
     from app.routes.leads import bp as leads_bp
     from app.routes.projects import bp as projects_bp
     from app.routes.contracts import bp as contracts_bp  # MARSOUD-CONTRACTS-01
+    from app.routes.agent_api import bp as agent_api_bp, keys_bp as agent_keys_bp  # MARSOUD-AGENT-API-01
     from app.routes.tasks import bp as tasks_bp
     from app.routes.opsflow_extras import (
         documents_bp, notifications_bp, audit_bp, portal_bp,
@@ -230,6 +231,8 @@ def create_app(config_class=Config):
     app.register_blueprint(leads_bp, url_prefix="/leads")
     app.register_blueprint(projects_bp, url_prefix="/projects")
     app.register_blueprint(contracts_bp, url_prefix="/contracts")
+    app.register_blueprint(agent_api_bp, url_prefix="/api/v1/agent")
+    app.register_blueprint(agent_keys_bp, url_prefix="/agent-api")
     app.register_blueprint(tasks_bp, url_prefix="/tasks")
     app.register_blueprint(documents_bp, url_prefix="/docs")
     app.register_blueprint(notifications_bp, url_prefix="/notifications")

@@ -45,7 +45,7 @@ REASON_PERMISSION = "permission"
 # else is broken" additions the ticket calls out.
 ACCESS_EXEMPT_PREFIXES = (
     "auth.", "public.", "static", "invitations.", "cron.",
-    "api_v1.",
+    "api_v1.", "agent_api.",  # MARSOUD-AGENT-API-01 own auth
     "superadmin.",           # its own @superadmin_required layer
     "portal.",               # customer portal, its own gate
     "portal_emp.",           # employee portal, its own gate

@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}ربط الوكلاء{% endblock %}
+{% block content %}
+{{ ui.page_header("ربط وكلاء ذكاء اصطناعي بشركتك", subtitle="مفتاح مربوط بشركتك فقط وبنطاقات محدودة وبصلاحيات دورك؛ الإجراءات الخارجية/المالية تحتاج تأكيدًا صريحًا، وكل نداء مسجل في سجل التدقيق.") }}
+{% if not agent_enabled %}<div class="card p-4 mb-4" style="border-color:#F59E0B">ربط الوكلاء موقف لهذه الشركة من إدارة المنصة — المفاتيح لن تعمل حتى يُفعَّل.</div>{% endif %}
+{% if raw_token %}
+<div class="card p-5 mb-4" style="border:2px solid #059669">
+  <div class="font-bold mb-2">✅ مفتاح «{{ raw_token_name }}» — انسخه الآن، لن يُعرض مرة أخرى.</div>
+  <input readonly value="{{ raw_token }}" dir="ltr" class="input font-mono text-xs" style="width:100%" onclick="this.select()">
+  <div class="text-xs mt-2" dir="ltr">Authorization: Bearer &lt;المفتاح&gt; · GET /api/v1/agent/contracts</div>
+</div>{% endif %}
+<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+<div class="card p-6 md:col-span-2">
+  <h3 class="font-bold mb-3">مفاتيح الشركة</h3>
+  {% if tokens %}<div style="overflow-x:auto"><table class="data-table">
+  <thead><tr><th>الاسم</th><th>النطاقات</th><th>البداية</th><th>آخر استخدام</th><th>الحالة</th><th></th></tr></thead>
+  <tbody>{% for t in tokens %}<tr class="{% if t.revoked_at %}opacity-50{% endif %}">
+    <td><strong>{{ t.name }}</strong><div class="text-xs text-slate-500">{{ t.user.email if t.user }} · حد {{ t.rate_limit_per_minute }}/دقيقة{% if t.expires_at %} · ينتهي {{ t.expires_at.strftime('%d-%m-%Y') }}{% endif %}</div></td>
+    <td class="text-xs" dir="ltr">{{ t.scopes }}</td>
+    <td class="font-mono text-xs" dir="ltr">{{ t.token_prefix }}</td>
+    <td class="text-xs">{{ t.last_used_at.strftime('%d-%m-%Y %H:%M') if t.last_used_at else 'لم يُستخدم' }}</td>
+    <td><span class="badge {{ 'badge-paid' if t.is_active else 'badge-cancelled' }}">{{ 'نشط' if t.is_active else 'ملغي/منتهي' }}</span></td>
+    <td>{% if not t.revoked_at %}
+      <form method="POST" class="inline" action="{{ url_for('agent_keys.keys_rotate', token_id=t.id) }}"
+            onsubmit="return confirm('تدوير المفتاح؟ القديم سيُلغى فورًا.')">
+        <input type="hidden" name="confirm_guard" value="1"><button class="btn-secondary text-xs">تدوير</button></form>
+      <form method="POST" class="inline" action="{{ url_for('agent_keys.keys_revoke', token_id=t.id) }}"
+            onsubmit="return confirm('إلغاء المفتاح؟ أي وكيل يستخدمه سيتوقف فورًا.')">
+        <input type="hidden" name="confirm_guard" value="1"><button class="btn-secondary text-xs">إلغاء</button></form>
+    {% endif %}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="text-sm text-slate-500">لا مفاتيح وكيل بعد.</p>{% endif %}
+  <h3 class="font-bold mt-6 mb-3">سجل تدقيق آخر النداءات</h3>
+  {% if logs %}<div style="overflow-x:auto"><table class="data-table">
+  <thead><tr><th>الوقت</th><th>الإجراء</th><th>النطاق</th><th>النتيجة</th></tr></thead>
+  <tbody>{% for l in logs %}<tr><td class="text-xs">{{ l.created_at.strftime('%d-%m %H:%M') }}</td>
+  <td class="text-xs" dir="ltr">{{ l.method }} {{ l.path }}</td><td class="text-xs" dir="ltr">{{ l.scope or '—' }}</td>
+  <td>{{ l.status_code }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="text-sm text-slate-500">لا نداءات بعد.</p>{% endif %}
+</div>
+<div class="card p-6">
+  <h3 class="font-bold mb-3">+ مفتاح وكيل جديد</h3>
+  <form method="POST" action="{{ url_for('agent_keys.keys_create') }}" class="space-y-3">
+    <input name="name" required maxlength="120" placeholder="مثال: Muse — عقود" class="input text-sm">
+    <div>{% for code,(label,perm) in scopes.items() %}
+      <label class="block text-sm"><input type="checkbox" name="scopes" value="{{ code }}"
+        {% if code=='contracts:read' %}checked{% endif %}> {{ label }} <span class="text-xs text-slate-500" dir="ltr">{{ code }}</span></label>
+    {% endfor %}</div>
+    <label class="block text-xs">صلاحية (يوم، فارغ = بلا انتهاء)
+      <input name="expires_days" type="number" min="1" class="input text-sm"></label>
+    <label class="block text-xs">حد النداءات/دقيقة
+      <input name="rate_limit" type="number" min="1" max="600" value="60" class="input text-sm"></label>
+    <button class="btn-primary w-full">إنشاء مفتاح</button>
+  </form>
+  <hr class="my-4">
+  <div class="text-xs text-slate-500 space-y-2">
+    <p>دليل الربط: <code dir="ltr">docs/agent-api.md</code> · المواصفة: <code dir="ltr">GET /api/v1/agent/openapi.json</code></p>
+    <p>النطاق لا يوسّع صلاحيات دورك: لو دورك لا يرى الفواتير، مفتاحك لا يراها ولو اخترت نطاقها.</p>
+  </div>
+</div></div>
+{% endblock %}

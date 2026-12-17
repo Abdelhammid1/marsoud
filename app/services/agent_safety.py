@@ -29,7 +29,7 @@ WRITE_TOOL_NAMES = frozenset({
     "create_customer",
     "create_journal_entry",
     "create_invoice",
-    "record_payment",
+    "record_invoice_payment",  # MARSOUD-AGENT-API-01 fix: was record_payment (bypass)
 })
 
 
@@ -167,6 +167,11 @@ def execute_proposal(proposal_id, *, actor_user_id, active_company_id):
     # والـ flag ده هو الوحيد اللي بيفتح التنفيذ جوه work_tools.
     from app.agent.work_tools import WORK_TOOL_NAMES as _T024_NAMES
     _t024 = p.tool_name in _T024_NAMES
+    # MARSOUD-AGENT-API-01 — server-side confirmed flag for ALL write
+    # tools; a model-supplied _confirmed_proposal_id alone never opens
+    # execution (see agent/tools.py).
+    from flask import g as _agent_g
+    _agent_g._agent_confirmed_pid = p.id
     if _t024:
         if p.user_id != actor_user_id:
             return {"error": "التأكيد لازم يكون من نفس الشخص اللي طلب العملية"}, 403
@@ -292,7 +297,7 @@ def summarize_write_call(tool_name, args, company):
             return (f"فاتورة جديدة للعميل «{cust_name}» — "
                     f"{len(items)} بند",
                     f"{total:,.2f} {company.base_currency}")
-        if tool_name == "record_payment":
+        if tool_name == "record_invoice_payment":
             amt = float(args.get("amount") or 0)
             return (f"تسجيل دفعة على فاتورة #{args.get('invoice_id')}",
                     f"{amt:,.2f} {company.base_currency}")

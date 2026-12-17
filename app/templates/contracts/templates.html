@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}قوالب العقود{% endblock %}
+{% block content %}
+{{ ui.page_header("قوالب العقود", subtitle="هياكل سبرنتات وبنود قبول ودفعات نسبية محفوظة للشركة — بلا بيانات عميل. أنشئ عقدًا جديدًا منها بقيمة وعملة وتواريخ جديدة.") }}
+<div class="card p-6">
+{% if templates %}
+<div style="overflow-x:auto"><table class="data-table">
+<thead><tr><th>القالب</th><th>المحتوى</th><th>الحالة</th><th>إنشاء عقد منه</th><th>إدارة</th></tr></thead>
+<tbody>{% for t in templates %}
+<tr>
+<td><strong>{{ t.name }}</strong>{% if t.description %}<div class="text-xs text-slate-500">{{ t.description }}</div>{% endif %}</td>
+<td>{{ t.payload.sprints|length }} سبرنت · {{ t.payload.payments|length }} دفعة
+<div class="text-xs text-slate-500">{% for p in t.payload.payments %}{{ p.title }} {{ p.percent }}%{% if not loop.last %} · {% endif %}{% endfor %}</div></td>
+<td><span class="badge {{ 'badge-paid' if t.is_active else 'badge-cancelled' }}">{{ 'مفعّل' if t.is_active else 'موقف' }}</span></td>
+<td>{% if t.is_active and has_permission('contracts.create') %}
+<form method="POST" action="{{ url_for('contracts.create_from_template', template_id=t.id) }}" class="flex flex-wrap gap-2 items-end">
+  <input name="title" required placeholder="عنوان العقد" class="input text-sm">
+  <select name="customer_id" required class="select text-sm"><option value="">العميل…</option>
+    {% for cu in customers %}<option value="{{ cu.id }}">{{ cu.name }}</option>{% endfor %}</select>
+  <input name="value" type="number" step="0.01" required placeholder="القيمة" class="input text-sm" style="width:110px">
+  <select name="currency" class="select text-sm">{% for code,label in currency_choices %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select>
+  <input name="start_date" type="date" required value="{{ today }}" class="input text-sm">
+  <button class="btn-primary text-sm">إنشاء عقد</button>
+</form>{% endif %}</td>
+<td>{% if has_permission('contracts.manage') %}
+<form method="POST" class="inline" action="{{ url_for('contracts.template_toggle', template_id=t.id) }}"
+      onsubmit="return confirm('تغيير حالة تفعيل القالب؟')">
+  <input type="hidden" name="confirm_guard" value="1">
+  <button class="btn-secondary text-xs">{{ 'إيقاف' if t.is_active else 'تفعيل' }}</button></form>
+<form method="POST" class="inline" action="{{ url_for('contracts.template_delete', template_id=t.id) }}"
+      onsubmit="var r=prompt('سبب حذف القالب (موثق):');if(!r)return false;this.guard_reason.value=r;return confirm('حذف القالب حذفًا ناعمًا؟')">
+  <input type="hidden" name="confirm_guard" value="1"><input type="hidden" name="guard_reason" value="">
+  <button class="btn-secondary text-xs">حذف</button></form>
+{% endif %}</td>
+</tr>{% endfor %}</tbody></table></div>
+{% else %}{{ ui.empty_state("لا قوالب بعد", "افتح أي عقد واضغط «حفظ كقالب» لحفظ هيكله.", "🧩") }}{% endif %}
+</div>
+{% endblock %}
