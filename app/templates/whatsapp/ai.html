@@ -94,9 +94,17 @@
       <div class="flex flex-wrap items-center gap-2">
         <b class="flex-1 min-w-[160px]">{{ row.title }}</b>
         <span class="badge {% if row.is_enabled %}badge-green{% else %}badge-gray{% endif %}">{{ 'تعمل' if row.is_enabled else 'موقوفة' }}</span>
-        <span class="text-xs text-slate-500">{{ 'لهذا الرقم فقط' if row.integration_id else 'لكل أرقام الشركة' }} · مصدر: {{ row.source_system }}</span>
+        <span class="text-xs text-slate-500">{{ 'لهذا الرقم فقط' if row.integration_id else 'لكل أرقام الشركة' }}{% if row.source=='starter' %} · من الأساسيات الجاهزة — عدّلها على شركتك قبل التشغيل{% endif %}</span>
       </div>
       <p class="text-sm whitespace-pre-wrap">{{ row.body }}</p>
+      <details>
+        <summary class="font-semibold cursor-pointer py-2">تعديل هذه المعلومة</summary>
+        <form method="POST" action="{{ url_for('whatsapp_ai.knowledge_edit', row_id=row.id) }}" class="space-y-2 pt-2">
+          <input type="text" name="title" value="{{ row.title }}" required class="input w-full min-h-[52px]">
+          <textarea name="body" rows="3" required class="input w-full">{{ row.body }}</textarea>
+          <button class="btn btn-primary min-h-[52px] px-6">حفظ التعديل</button>
+        </form>
+      </details>
       <div class="flex gap-2 flex-wrap">
         <form method="POST" action="{{ url_for('whatsapp_ai.knowledge_toggle', row_id=row.id) }}" data-ajax>
           <button class="btn btn-secondary min-h-[48px] px-5">{{ 'إيقاف' if row.is_enabled else 'تشغيل' }}</button>
@@ -107,7 +115,7 @@
       </div>
     </div>
     {% else %}
-    <p class="text-sm text-slate-600">لا معلومات بعد — أضف أول معلومة تحت، وسيحوّل الرد الذكي أي سؤال لا يعرفه لموظف بدل التخمين.</p>
+    <p class="text-sm text-slate-600">لا معلومات بعد — الأسهل: اضغط <a class="font-bold underline" href="{{ url_for('whatsapp_inbox.templates') }}">«إضافة الأساسيات الجاهزة»</a> وهنضيف أسئلة أساسية (خدمات، أسعار، ساعات عمل…) تعدّلها وتفعّلها. أو أضف أول معلومة بنفسك تحت. وسيحوّل الرد الذكي أي سؤال لا يعرفه لموظف بدل التخمين.</p>
     {% endfor %}
     <form method="POST" action="{{ url_for('whatsapp_ai.knowledge_create') }}" class="space-y-3 border-t pt-3">
       <input type="hidden" name="integration_id" value="{{ integration.id }}">

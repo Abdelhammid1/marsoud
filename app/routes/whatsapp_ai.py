@@ -186,6 +186,31 @@ def knowledge_create():
                {"id": row.id})
 
 
+# MARSOUD-WHATSAPP-STARTER-01 — starter knowledge is seeded
+# disabled with placeholders; editing is how the company makes it
+# theirs before switching it on.
+@bp.route("/ai/knowledge/<int:row_id>/edit", methods=["POST"])
+@login_required
+@require_permission("whatsapp.manage")
+def knowledge_edit(row_id):
+    row = WhatsAppAiKnowledge.query.filter_by(
+        id=row_id, company_id=_cid()).first()
+    if row is None:
+        abort(404)
+    title = (request.form.get("title") or "").strip()
+    body = (request.form.get("body") or "").strip()
+    back = url_for("whatsapp_ai.ai_settings")
+    if not title or not body:
+        return _fail("اكتب عنوان المعلومة ونصها أولًا.", back)
+    row.title = title[:200]
+    row.body = body[:8000]
+    audit(_cid(), "ai_knowledge_edited", actor_id=current_user.id,
+          detail=row.title[:120])
+    db.session.commit()
+    return _ok("تم حفظ تعديل المعلومة ✅ فعّلها بزر «تشغيل» "
+               "عندما تجهز.", back, {"id": row.id})
+
+
 @bp.route("/ai/knowledge/<int:row_id>/toggle", methods=["POST"])
 @login_required
 @require_permission("whatsapp.manage")

@@ -131,6 +131,38 @@
   </table>
   {% endif %}
 </div>
+{# MARSOUD-WHATSAPP-STARTER-01: starter pack per company #}
+<div class="card p-6 mb-4">
+  <h3>🌱 حزمة الأساسيات الجاهزة (كل الشركات)</h3>
+  <p>شركات زرعت الأساسيات: {{ starter_stats.companies_seeded }}.
+     الزرع مسودات محلية فقط — لا إرسال ولا تقديم لاعتماد Meta —
+     والإيقاف المنصّي يمنع زرعًا جديدًا ولا يمس ما زُرع.</p>
+  {% if starter_stats.rows %}
+  <table class="data-table">
+    <thead><tr><th>شركة</th><th>زُرعت</th><th>قوالب مسودة</th>
+      <th>ردود جاهزة</th><th>قواعد أمثلة</th><th>معرفة</th>
+      <th>وسوم</th><th>الحزمة</th></tr></thead>
+    <tbody>
+    {% for r in starter_stats.rows %}
+      <tr>
+        <td>{{ r.company_name }} (#{{ r.company_id }})</td>
+        <td>{{ r.seeded_at | company_dt('%Y-%m-%d %H:%M') if r.seeded_at else '—' }}</td>
+        <td>{{ r.templates }}</td><td>{{ r.quick_replies }}</td>
+        <td>{{ r.rules }}</td><td>{{ r.knowledge }}</td>
+        <td>{{ r.tags }}</td>
+        <td>
+          {% if r.disabled %}<strong class="text-rose-600">موقوفة من المنصة</strong>{% endif %}
+          <form method="POST" action="{{ url_for('superadmin.whatsapp_starter_toggle', company_id=r.company_id) }}"
+                onsubmit="return confirm('{{ 'إعادة السماح بحزمة الأساسيات' if r.disabled else 'إيقاف حزمة الأساسيات' }} لشركة {{ r.company_name }} من المنصة؟')">
+            <button class="btn-secondary text-xs">{{ '▶️ إعادة سماح بالحزمة' if r.disabled else '⏸️ إيقاف الحزمة منصّيًا' }}</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>لا شركة زرعت الأساسيات بعد.</p>{% endif %}
+</div>
 <div class="card p-6">
   <table class="data-table">
     <thead><tr>
