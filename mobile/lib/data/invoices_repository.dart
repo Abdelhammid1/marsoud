@@ -1,0 +1,61 @@
+// MARSOUD-MOBILE-INVOICES-01 — invoices + collection API.
+// Backed by /api/v1/invoices (company-isolated, can_access gated
+// server-side). Recording a payment always sends confirm:true
+// only after the explicit confirmation dialog in the UI; the
+// server refuses undocumented overrides safely.
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'api_client.dart';
+import 'auth_state.dart';
+
+class InvoicesRepository {
+  final ApiClient _api;
+  InvoicesRepository(this._api);
+
+  Future<Map<String, dynamic>> invoices({
+    String filter = 'all',
+    String? q,
+    int? customerId,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final v = await _api.get('/api/v1/invoices', query: {
+      'filter': filter,
+      'limit': limit,
+      'offset': offset,
+      if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
+      if (customerId != null) 'customer_id': customerId,
+    });
+    return v as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> invoice(int id) async =>
+      (await _api.get('/api/v1/invoices/$id')) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> recordPayment(
+    int invoiceId, {
+    required double amount,
+    String method = 'cash',
+    int? paymentMethodId,
+    double? exchangeRate,
+    bool notifyCustomer = false,
+  }) async {
+    final v = await _api.post('/api/v1/invoices/$invoiceId/payments',
+        body: {
+          'amount': amount,
+          'method': method,
+          if (paymentMethodId != null)
+            'payment_method_id': paymentMethodId,
+          if (exchangeRate != null) 'exchange_rate': exchangeRate,
+          'notify_customer': notifyCustomer,
+          // Explicit confirmation guard: the UI only reaches this
+          // call after the user confirms the summary dialog.
+          'confirm': true,
+        });
+    return v as Map<String, dynamic>;
+  }
+}
+
+final invoicesRepoProvider = Provider<InvoicesRepository>(
+  (ref) => InvoicesRepository(ref.watch(apiClientProvider)),
+);
