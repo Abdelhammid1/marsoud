@@ -1841,6 +1841,7 @@ def contracts_index():
     from app.models import (
         Contract, ContractSprint, ContractPayment, ContractEmailLog,
         ContractPortalToken, ContractStatus, SprintStatus, PaymentStatus,
+        ContractEvent,
     )
     from app.services.feature_flags import is_module_enabled
     contracts = Contract.query.filter(Contract.deleted_at.is_(None)).all()
@@ -1850,7 +1851,7 @@ def contracts_index():
             "company": c.company, "total": 0, "active": 0,
             "sprints": 0, "accepted_sprints": 0, "due_payments": 0,
             "overdue_payments": 0, "invoices": 0, "portal_links": 0,
-            "emails": 0})
+            "emails": 0, "manual_overrides": 0})
         row["total"] += 1
         if c.status == ContractStatus.ACTIVE:
             row["active"] += 1
@@ -1865,6 +1866,9 @@ def contracts_index():
         row["portal_links"] += ContractPortalToken.query.filter_by(
             contract_id=c.id).count()
         row["emails"] += len(c.email_logs)
+        row["manual_overrides"] += sum(
+            1 for e in c.events
+            if (e.meta or {}).get("origin") == "manual")
     stats = {
         "companies_using": len(by_company),
         "contracts": len(contracts),
@@ -1882,6 +1886,9 @@ def contracts_index():
             status="sent").count(),
         "emails_log_only": ContractEmailLog.query.filter_by(
             status="log_only").count(),
+        "manual_overrides": sum(
+            1 for e in ContractEvent.query.all()
+            if (e.meta or {}).get("origin") == "manual"),
         "module_enabled": is_module_enabled("contracts"),
     }
     return render_template("admin/contracts_index.html", stats=stats,

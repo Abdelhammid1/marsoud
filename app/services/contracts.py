@@ -70,6 +70,8 @@ EVENT_LABELS_AR = {
     "feedback_received": "استُلمت ملاحظات العميل",
     "payment_due": "استحقت دفعة", "payment_status": "حُدّثت حالة دفعة",
     "payment_invoiced": "صدرت فاتورة دفعة",
+    "payment_reverted": "أُعيدت دفعة إلى مجدولة",
+    "sprint_implicitly_accepted": "قُبل السبرنت ضمنيًا لانقضاء المهلة",
     "invoice_issued": "أُصدرت الفاتورة وأُرسلت",
     "invoice_voided": "أُلغيت الفاتورة",
     "payment_invoice_sync": "حُدّثت حالة الدفعة من الفاتورة",
@@ -492,10 +494,11 @@ def _create_fix_task(contract, sprint, delivery):
     return task
 
 
-def accept_sprint(contract, sprint, shift_days=0, notify=True):
+def accept_sprint(contract, sprint, shift_days=0, notify=True,
+                  accepted_by="explicit"):
     sprint.status = SprintStatus.ACCEPTED
     sprint.accepted_at = datetime.utcnow()
-    sprint.accepted_by = "explicit"
+    sprint.accepted_by = accepted_by
     delivery = _open_delivery(sprint)
     if delivery:
         delivery.status = DeliveryStatus.ACCEPTED
@@ -509,7 +512,9 @@ def accept_sprint(contract, sprint, shift_days=0, notify=True):
                 and all(x.status == SprintStatus.ACCEPTED for x in linked)):
             mark_payment_due(
                 contract, p, today,
-                reason="قبول " + " + ".join(x.title for x in linked),
+                reason=("قبول ضمني لانقضاء مهلة المراجعة والتذكير: "
+                        if accepted_by == "implicit" else "قبول ")
+                + " + ".join(x.title for x in linked),
                 sprint=sprint)
     log_event(contract, "sprint_accepted", f"قُبل سبرنت «{sprint.title}».",
               sprint=sprint, actor="client")
@@ -721,6 +726,36 @@ def process_contract_reminders(today=None):
                 delivery_id=d.id, kind=kind,
                 threshold=str(d.review_deadline)))
             sent += 1
+    # Implicit acceptance: review deadline + 3 business days grace
+    # after the overdue reminder, with no client reply, accepts the
+    # sprint for schedule/payment purposes (not deemed conformity)
+    # and makes linked on_acceptance payments due automatically.
+    for d in list(deliveries):
+        contract = d.sprint.contract
+        if contract.deleted_at or contract.status != ContractStatus.ACTIVE:
+            continue
+        if d.sprint.status != SprintStatus.IN_REVIEW or not d.review_deadline:
+            continue
+        rest = _rest(contract)
+        today_c = today or today_in_company_tz(contract.company)
+        implicit_on = add_business_days(d.review_deadline, 3, rest)
+        if today_c <= implicit_on:
+            continue
+        log_event(contract, "sprint_implicitly_accepted",
+                  f"انقضت مهلة مراجعة «{d.sprint.title}» ({d.review_deadline}) "
+                  f"و3 أيام عمل بعد التذكير دون رد؛ قُبل ضمنيًا لأغراض "
+                  f"الجدول والدفع دون إقرار بالمطابقة.",
+                  sprint=d.sprint, actor="system",
+                  cause="implicit_acceptance")
+        accept_sprint(contract, d.sprint, notify=False,
+                      accepted_by="implicit")
+        notify_client(contract, "sprint_accepted",
+                      f"تم قبول السبرنت {d.sprint.seq}: "
+                      f"{sprint_name(d.sprint)}",
+                      ["انقضت مهلة المراجعة ومهلة التذكير دون ملاحظات، "
+                       "فاستحقت الدفعة المرتبطة وفق العقد."],
+                      sprint=d.sprint)
+        sent += 1
     # Fixed-date payments becoming due (+ invoice generation).
     for p in ContractPayment.query.filter_by(
             status=PaymentStatus.SCHEDULED, trigger="fixed_date").all():
@@ -835,19 +870,173 @@ def payment_terms_days(contract):
             else 5)
 
 
-def mark_payment_due(contract, payment, on_date, reason="", sprint=None):
-    """Due transition + invoice generation (draft by default; see
-    invoice_mode). Idempotent: an already-due/invoiced payment and an
-    existing active invoice are left alone."""
-    if payment.status not in (PaymentStatus.SCHEDULED, PaymentStatus.DUE):
+
+# ─── MARSOUD-CONTRACTS-GUARD-01: manual-action guard + automation ───
+def payment_trigger_met(contract, payment, today=None):
+    """(met, warning_ar) — has the payment's natural trigger fired?
+    on_acceptance: every linked sprint accepted (contract rule);
+    on_delivery: every linked sprint delivered/in review/accepted;
+    fixed_date: its date arrived (signing payment: contract active)."""
+    today = today or today_in_company_tz(contract.company)
+    linked = payment_sprints(payment)
+    if payment.trigger == "on_acceptance":
+        if linked and all(x.status == SprintStatus.ACCEPTED for x in linked):
+            return True, ""
+        pending = [str(x.seq) for x in linked
+                   if x.status != SprintStatus.ACCEPTED]
+        return False, ("السبرنت لم يُقبل بعد" if len(pending) == 1 else
+                       "لم تُقبل كل السبرنتات المرتبطة بعد") + \
+            (f" (المتبقي: {' + '.join(pending)})" if pending else "")
+    if payment.trigger == "on_delivery":
+        if linked and all(x.status in (SprintStatus.IN_REVIEW,
+                                       SprintStatus.ACCEPTED)
+                          for x in linked):
+            return True, ""
+        return False, "لم تُسلَّم كل السبرنتات المرتبطة بعد"
+    if payment.trigger == "fixed_date":
+        if payment.due_date and payment.due_date <= today:
+            return True, ""
+        if payment.due_date is None and contract.status == ContractStatus.ACTIVE:
+            return True, ""
+        return False, f"لم يحلّ تاريخ الاستحقاق بعد ({payment.due_date or '—'})"
+    return False, "محفز استحقاق غير معروف"
+
+
+def payment_auto_label(payment):
+    return {"on_acceptance": "تلقائي عند القبول",
+            "on_delivery": "تلقائي عند التسليم",
+            "fixed_date": "تلقائي عند حلول التاريخ"}.get(
+                payment.trigger, "تلقائي عند تحقق المحفز")
+
+
+def payment_origin(contract, payment):
+    """Last due/status change origin for the payments tab badge:
+    automatic (event-driven) vs manual (guarded override), with the
+    recorded reason and date. Falls back to summary matching for
+    events logged before meta carried payment_id."""
+    for e in sorted(contract.events, key=lambda x: x.id or 0, reverse=True):
+        meta = e.meta or {}
+        if meta.get("payment_id") == payment.id and e.event_type in (
+                "payment_due", "payment_status", "payment_reverted",
+                "payment_invoiced", "invoice_issued",
+                "payment_invoice_sync", "invoice_voided"):
+            origin = meta.get("origin") or "automatic"
+            return {"origin": origin,
+                    "label": "يدوي" if origin == "manual" else "تلقائي",
+                    "reason": meta.get("reason") or e.summary,
+                    "at": e.occurred_at}
+        if (e.event_type in ("payment_due", "payment_status")
+                and payment.title in (e.summary or "")):
+            manual = "يدوي" in e.summary or e.event_type == "payment_status"
+            return {"origin": "manual" if manual else "automatic",
+                    "label": "يدوي" if manual else "تلقائي",
+                    "reason": e.summary, "at": e.occurred_at}
+    return {"origin": None, "label": payment_auto_label(payment),
+            "reason": "لم تستحق بعد — ستستحق تلقائيًا عند تحقق محفزها",
+            "at": None}
+
+
+def manual_payment_status(contract, payment, target, confirm=False,
+                          reason=""):
+    """Guarded manual status change. Server-side: no silent one-click
+    external/financial effect — confirm always, reason mandatory for
+    due-before-trigger / paid / waived."""
+    reason = (reason or "").strip()
+    if target == PaymentStatus.SCHEDULED:
+        return revert_payment(contract, payment, confirm=confirm,
+                              reason=reason)
+    if not confirm:
+        raise ContractError(
+            "إجراء يدوي يحتاج تأكيدًا صريحًا قبل التنفيذ")
+    if target == PaymentStatus.DUE:
+        met, warning = payment_trigger_met(contract, payment)
+        if not met and not reason:
+            raise ContractError(
+                f"{warning} — الاستحقاق اليدوي قبل تحقق المحفز يحتاج "
+                f"سببًا موثقًا")
+        return mark_payment_due(
+            contract, payment, today_in_company_tz(contract.company),
+            reason=("استحقاق يدوي" + (f": {reason}" if reason else "")),
+            sprint=payment.sprint, origin="manual",
+            override_reason=reason or None)
+    if target in (PaymentStatus.PAID, PaymentStatus.WAIVED):
+        if not reason:
+            raise ContractError(
+                "تغيير حالة الدفعة يدويًا لمدفوعة/معفاة يحتاج سببًا موثقًا")
+        payment.status = target
+        if target == PaymentStatus.PAID:
+            payment.paid_at = datetime.utcnow()
+        log_event(contract, "payment_status",
+                  f"دفعة «{payment.title}» أصبحت {target.label_ar} "
+                  f"يدويًا: {reason}.", sprint=payment.sprint,
+                  meta={"payment_id": payment.id, "origin": "manual",
+                        "reason": reason})
+        db.session.flush()
         return payment
+    raise ContractError("حالة دفعة يدوية غير مسموحة من هنا")
+
+
+def revert_payment(contract, payment, confirm=False, reason=""):
+    """Safe undo for a payment made due by mistake: back to scheduled
+    and its unposted draft invoice cancelled. Posted/paid invoices
+    are never touched."""
+    from app.models import InvoiceStatus
+    reason = (reason or "").strip()
+    if not confirm:
+        raise ContractError("التراجع عن استحقاق دفعة يحتاج تأكيدًا صريحًا")
+    if payment.status == PaymentStatus.SCHEDULED:
+        raise ContractError("الدفعة مجدولة أصلًا")
+    invoice = payment.invoice
+    if invoice is not None and invoice.status != InvoiceStatus.DRAFT:
+        raise ContractError(
+            f"لا يمكن التراجع: فاتورة {invoice.number} مرحّلة/مصدرة "
+            f"({invoice.status.value}) — عالجها محاسبيًا أولًا")
+    if payment.status in (PaymentStatus.PAID, PaymentStatus.PARTIALLY_PAID):
+        raise ContractError("لا يمكن التراجع عن دفعة مسددة")
+    inv_no = invoice.number if invoice else None
+    if invoice is not None:
+        invoice.status = InvoiceStatus.CANCELLED
+    payment.invoice_id = None
+    payment.invoiced_at = None
+    payment.due_date = (payment.due_date
+                        if payment.trigger == "fixed_date" else None)
+    payment.status = PaymentStatus.SCHEDULED
+    payment.paid_at = None
+    log_event(contract, "payment_reverted",
+              f"أُعيدت دفعة «{payment.title}» إلى مجدولة"
+              + (f" وأُلغيت فاتورتها المسودة {inv_no}" if inv_no else "")
+              + (f" — السبب: {reason}." if reason else "."),
+              sprint=payment.sprint,
+              meta={"payment_id": payment.id, "origin": "manual",
+                    "reason": reason or "تراجع يدوي"})
+    db.session.flush()
+    return payment
+
+
+def mark_payment_due(contract, payment, on_date, reason="", sprint=None,
+                     origin="automatic", override_reason=None):
+    """Due transition + invoice generation (draft by default; see
+    invoice_mode). Idempotent: only a SCHEDULED payment transitions,
+    so the due email/invoice fire exactly once. Manual origin before
+    the natural trigger requires a documented override reason."""
+    if payment.status != PaymentStatus.SCHEDULED:
+        return payment
+    if origin == "manual":
+        met, warning = payment_trigger_met(contract, payment, today=on_date)
+        if not met and not (override_reason or "").strip():
+            raise ContractError(
+                f"{warning} — الاستحقاق اليدوي قبل تحقق المحفز يحتاج "
+                f"سببًا موثقًا")
     payment.status = PaymentStatus.DUE
     payment.due_date = on_date
     log_event(contract, "payment_due",
               f"استحقت دفعة «{payment.title}»"
               + (f" — {reason}." if reason else "."),
-              sprint=sprint or payment.sprint)
-    invoice = generate_invoice_for_payment(contract, payment)
+              sprint=sprint or payment.sprint,
+              meta={"payment_id": payment.id, "origin": origin,
+                    "reason": reason})
+    invoice = generate_invoice_for_payment(contract, payment,
+                                              origin=origin, reason=reason)
     lines = [f"المبلغ: {money_ar(payment.amount, contract.currency)}"]
     if invoice is not None:
         lines.append(f"الفاتورة: {invoice.number} — تستحق السداد بحلول "
@@ -859,7 +1048,8 @@ def mark_payment_due(contract, payment, on_date, reason="", sprint=None):
     return payment
 
 
-def generate_invoice_for_payment(contract, payment, actor_id=None):
+def generate_invoice_for_payment(contract, payment, actor_id=None,
+                                 origin="automatic", reason=""):
     """Create the real invoice for a due payment. One ACTIVE invoice
     per payment: re-calls return the existing one. Default mode is a
     DRAFT awaiting human accounting issue (posting to the ledger and
@@ -906,7 +1096,8 @@ def generate_invoice_for_payment(contract, payment, actor_id=None):
               f"تولّدت فاتورة {invoice.number} لدفعة «{payment.title}» "
               f"({money_ar(payment.amount, contract.currency)})، استحقاق "
               f"{invoice.due_date}.", sprint=payment.sprint,
-              meta={"invoice_id": invoice.id})
+              meta={"invoice_id": invoice.id, "payment_id": payment.id,
+                  "origin": origin, "reason": reason})
     db.session.flush()
     if (contract.invoice_mode or "draft") == "auto_send":
         issue_payment_invoice(contract, payment, actor_id=actor_id)

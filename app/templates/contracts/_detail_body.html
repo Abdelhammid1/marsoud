@@ -76,18 +76,18 @@ details.cx-sprint summary{cursor:pointer;list-style:none}
   {% if has_permission('contracts.manage') %}
   <div class="flex flex-wrap gap-2 mt-4">
     {% if contract.status.value == 'draft' %}
-    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.activate', contract_id=contract.id) }}"><button class="btn-primary text-sm">تفعيل العقد</button></form>
+    <form class="cx-ajax" method="POST" data-guard="سيُفعَّل العقد ويُثبَّت الجدول الأساسي، وستستحق دفعة التوقيع وتُولّد فاتورتها المسودة ويُرسل إيميل التفعيل والاستحقاق إلى العميل." action="{{ url_for('contracts.activate', contract_id=contract.id) }}"><button class="btn-primary text-sm">تفعيل العقد</button></form>
     {% endif %}
     {% if contract.status.value == 'paused' %}
-    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.resume', contract_id=contract.id) }}"><button class="btn-primary text-sm">استئناف العقد</button></form>
+    <form class="cx-ajax" method="POST" data-guard="سيُستأنف تنفيذ العقد." action="{{ url_for('contracts.resume', contract_id=contract.id) }}"><button class="btn-primary text-sm">استئناف العقد</button></form>
     {% endif %}
     {% if contract.status.value == 'active' %}
-    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.pause', contract_id=contract.id) }}"><button class="btn-secondary text-sm">إيقاف مؤقت</button></form>
-    <form class="cx-ajax" method="POST" action="{{ url_for('contracts.weekly_digest', contract_id=contract.id) }}"><button class="btn-secondary text-sm">إرسال ملخص تقدم + PDF للعميل</button></form>
+    <form class="cx-ajax" method="POST" data-guard="سيُوقف العقد مؤقتًا. لن يُرسل إيميل للعميل." action="{{ url_for('contracts.pause', contract_id=contract.id) }}"><button class="btn-secondary text-sm">إيقاف مؤقت</button></form>
+    <form class="cx-ajax" method="POST" data-guard="سيُرسل ملخص تقدم العقد مع PDF إلى العميل الآن." action="{{ url_for('contracts.weekly_digest', contract_id=contract.id) }}"><button class="btn-secondary text-sm">إرسال ملخص تقدم + PDF للعميل</button></form>
     {% endif %}
-    <form method="POST" action="{{ url_for('contracts.delete', contract_id=contract.id) }}" onsubmit="return confirm('حذف العقد؟')"><button class="btn-secondary text-sm">حذف</button></form>
+    <form method="POST" data-guard="سيُحذف العقد حذفًا ناعمًا ويختفي من القوائم." data-guard-reason="required" action="{{ url_for('contracts.delete', contract_id=contract.id) }}"><button class="btn-secondary text-sm">حذف</button></form>
   </div>
-  <form class="cx-ajax flex flex-wrap gap-2 mt-3 items-end" method="POST" action="{{ url_for('contracts.contract_settings', contract_id=contract.id) }}">
+  <form class="cx-ajax flex flex-wrap gap-2 mt-3 items-end" method="POST" data-guard="ستُصدر الفواتير عند الاستحقاق وتُرحَّل وتُرسل للعميل تلقائيًا دون اعتمادك لكل فاتورة." data-guard-if-auto-send="1" data-current-mode="{{ contract.invoice_mode or 'draft' }}" action="{{ url_for('contracts.contract_settings', contract_id=contract.id) }}">
     <label class="text-xs">عملة العقد
       <select name="currency" class="select text-sm">
         {% for code,label in currency_choices %}<option value="{{ code }}" {% if contract.currency==code %}selected{% endif %}>{{ label }}</option>{% endfor %}
@@ -103,7 +103,7 @@ details.cx-sprint summary{cursor:pointer;list-style:none}
     <label class="text-xs"><input type="checkbox" name="notify_client" {% if contract.notify_client %}checked{% endif %}> إيميلات العميل</label>
     <button class="btn-secondary text-sm">حفظ الإعدادات</button>
   </form>
-  <form class="cx-ajax flex flex-wrap gap-2 mt-3 items-end" method="POST" action="{{ url_for('contracts.portal_link_new', contract_id=contract.id) }}">
+  <form class="cx-ajax flex flex-wrap gap-2 mt-3 items-end" method="POST" data-guard="سيُرسل رابط بوابة العقد إلى العميل بإيميل الآن." data-guard-if="email_client" action="{{ url_for('contracts.portal_link_new', contract_id=contract.id) }}">
     <input name="label" placeholder="اسم رابط البوابة (اختياري)" class="input text-sm">
     <label class="text-xs">صلاحية (يوم)<input type="number" name="days" value="90" min="1" class="input text-sm"></label>
     <label class="text-xs"><input type="checkbox" name="email_client"> إرساله للعميل بإيميل</label>
@@ -112,7 +112,7 @@ details.cx-sprint summary{cursor:pointer;list-style:none}
   {% if portal_tokens %}<div class="text-sm mt-2 flex flex-wrap gap-2 items-center">روابط بوابة:
     {% for t in portal_tokens %}<span class="badge {{ 'badge-paid' if t.is_active else 'badge-cancelled' }}">
       {{ t.label or 'رابط' }} — {{ 'نشط حتى ' ~ t.expires_at.strftime('%d-%m-%Y') if t.is_active and t.expires_at else ('نشط' if t.is_active else 'ملغي/منتهي') }}</span>
-    {% if t.is_active %}<form class="cx-ajax inline" method="POST" action="{{ url_for('contracts.portal_link_revoke', contract_id=contract.id, token_id=t.id) }}">
+    {% if t.is_active %}<form class="cx-ajax inline" method="POST" data-guard="سيُلغى رابط بوابة العميل فورًا ولن يستطيع فتحه." action="{{ url_for('contracts.portal_link_revoke', contract_id=contract.id, token_id=t.id) }}">
       <button class="btn-secondary text-xs">إلغاء</button></form>{% endif %}
     {% endfor %}</div>{% endif %}
   {% endif %}
@@ -244,16 +244,16 @@ details.cx-sprint summary{cursor:pointer;list-style:none}
 {% if has_permission('contracts.manage') %}
 <div class="flex flex-wrap gap-2 mt-3">
   {% if s.status.value == 'planned' %}
-  <form class="cx-ajax" method="POST" action="{{ url_for('contracts.sprint_start', contract_id=contract.id, sprint_id=s.id) }}">
+  <form class="cx-ajax" method="POST" data-guard="سيبدأ السبرنت وسيُرسل إيميل بدء التنفيذ إلى العميل." action="{{ url_for('contracts.sprint_start', contract_id=contract.id, sprint_id=s.id) }}">
     <button class="btn-primary text-sm">بدء السبرنت</button></form>{% endif %}
   {% if s.status.value in ('in_progress','rework') %}
-  <form class="cx-ajax flex gap-2 items-center flex-wrap" method="POST" action="{{ url_for('contracts.sprint_deliver', contract_id=contract.id, sprint_id=s.id) }}">
+  <form class="cx-ajax flex gap-2 items-center flex-wrap" method="POST" data-guard="سيُسلَّم السبرنت للعميل وتبدأ مهلة مراجعته، وسيُرسل إيميل التسليم بمهلة صريحة. دفعات التسليم المرتبطة ستستحق تلقائيًا." action="{{ url_for('contracts.sprint_deliver', contract_id=contract.id, sprint_id=s.id) }}">
     <button class="btn-primary text-sm">{{ 'إعادة تسليم' if s.status.value=='rework' else 'تسليم للعميل' }}</button>
     <label class="text-xs"><input type="checkbox" name="force"> تجاوز بوابة التسليم</label>
     <input name="force_reason" placeholder="سبب التجاوز (إلزامي عند التجاوز)" class="input text-sm"></form>{% endif %}
 </div>
 {% if s.status.value == 'in_review' %}
-<form class="cx-ajax flex flex-wrap gap-2 mt-3 items-end" method="POST" action="{{ url_for('contracts.sprint_reply', contract_id=contract.id, sprint_id=s.id) }}">
+<form class="cx-ajax flex flex-wrap gap-2 mt-3 items-end" method="POST" data-guard-dynamic="reply" action="{{ url_for('contracts.sprint_reply', contract_id=contract.id, sprint_id=s.id) }}">
   <select name="reply_type" class="select text-sm"><option value="accepted">قبول العميل</option><option value="issues">ملاحظات</option></select>
   <input type="date" name="replied_on" class="input text-sm">
   <select name="classification" class="select text-sm"><option value="defect">عيب</option><option value="change_request">طلب تغيير</option><option value="mixed">مختلط</option></select>
@@ -281,18 +281,26 @@ details.cx-sprint summary{cursor:pointer;list-style:none}
 <td class="cx-num">{{ money_ar(p.amount, contract.currency) }}</td>
 <td>{{ {'on_acceptance':'عند القبول','on_delivery':'عند التسليم','fixed_date':'تاريخ ثابت'}.get(p.trigger, p.trigger) }}</td>
 <td class="cx-num">{{ (p.invoice.due_date if p.invoice else p.due_date).strftime('%d-%m-%Y') if (p.invoice and p.invoice.due_date) or p.due_date else 'عند القبول' }}</td>
-<td><span class="badge {{ p.status.badge_class }}">{{ p.status.label_ar }}</span></td>
+<td><span class="badge {{ p.status.badge_class }}">{{ p.status.label_ar }}</span>
+<div class="cx-meta" title="{{ payment_origin[p.id].reason }}">
+  <span class="badge {{ 'badge-overdue' if payment_origin[p.id].origin=='manual' else 'badge-paid' }}">{{ payment_auto_label(p) if p.status.value=='scheduled' else payment_origin[p.id].label }}</span>
+  {% if payment_origin[p.id].at %}<br>{{ payment_origin[p.id].reason }}<br><span class="cx-num">{{ payment_origin[p.id].at.strftime('%d-%m-%Y %H:%M') }}</span>{% endif %}
+</div></td>
 <td>{% if p.invoice %}<a href="{{ url_for('invoices.view', invoice_id=p.invoice.id) }}">{{ p.invoice.number }}</a>
   ({{ p.invoice.status.label_ar if p.invoice.status.label_ar is defined else p.invoice.status.value }}){% else %}—{% endif %}</td>
 <td>{% if has_permission('contracts.manage') %}<div class="flex gap-1 flex-wrap">
-  {% if not p.invoice %}<form class="cx-ajax" method="POST" action="{{ url_for('contracts.payment_invoice_generate', contract_id=contract.id, payment_id=p.id) }}">
+  {% if not p.invoice %}<form class="cx-ajax" method="POST" data-guard="ستُولّد فاتورة مسودة لهذه الدفعة{% if p.status.value=='scheduled' %} وستصبح الدفعة مستحقة وسيُرسل إيميل استحقاق إلى العميل{% if not payment_trigger[p.id][0] %}. تنبيه: {{ payment_trigger[p.id][1] }} — تجاوز يدوي للمحفز الطبيعي{% endif %}{% endif %}." {% if p.status.value=='scheduled' and not payment_trigger[p.id][0] %}data-guard-reason="required"{% endif %} action="{{ url_for('contracts.payment_invoice_generate', contract_id=contract.id, payment_id=p.id) }}">
     <button class="btn-secondary text-xs">توليد فاتورة</button></form>{% endif %}
   {% if p.invoice and p.invoice.status.value == 'DRAFT' %}
-  <form class="cx-ajax" method="POST" action="{{ url_for('contracts.payment_invoice_issue', contract_id=contract.id, payment_id=p.id) }}">
+  <form class="cx-ajax" method="POST" data-guard="ستُصدر الفاتورة وتُرحَّل محاسبيًا وتُرسل إلى العميل بالـ PDF الآن." action="{{ url_for('contracts.payment_invoice_issue', contract_id=contract.id, payment_id=p.id) }}">
     <button class="btn-primary text-xs">إصدار وإرسال الفاتورة</button></form>{% endif %}
-  <form class="cx-ajax flex gap-1" method="POST" action="{{ url_for('contracts.payment_status', contract_id=contract.id, payment_id=p.id) }}">
+  <form class="cx-ajax flex gap-1" method="POST" data-guard-dynamic="payment" data-title="{{ p.title }}" data-trigger-met="{{ '1' if payment_trigger[p.id][0] else '0' }}" data-warning="{{ payment_trigger[p.id][1] }}" action="{{ url_for('contracts.payment_status', contract_id=contract.id, payment_id=p.id) }}">
     <select name="status" class="select text-xs"><option value="due">مستحقة</option><option value="paid">مدفوعة</option><option value="waived">معفاة</option><option value="scheduled">مجدولة</option></select>
-    <button class="btn-secondary text-xs">تحديث</button></form></div>{% endif %}</td></tr>
+    <button class="btn-secondary text-xs">تحديث</button></form>
+  {% if p.status.value in ('due','invoiced') %}
+  <form class="cx-ajax" method="POST" data-guard="ستُعاد الدفعة إلى مجدولة وتُلغى فاتورتها المسودة غير المرحّلة إن وجدت. لن يُرسل إيميل للعميل." action="{{ url_for('contracts.payment_revert', contract_id=contract.id, payment_id=p.id) }}">
+    <button class="btn-secondary text-xs">تراجع عن الاستحقاق</button></form>{% endif %}
+  </div>{% endif %}</td></tr>
 {% endfor %}</tbody></table></div>
 {% if has_permission('contracts.manage') %}
 <form class="cx-ajax flex flex-wrap gap-2 mt-3 items-end" method="POST" action="{{ url_for('contracts.payment_new', contract_id=contract.id) }}">
@@ -314,7 +322,7 @@ details.cx-sprint summary{cursor:pointer;list-style:none}
 <span class="badge {{ cr.status.badge_class }}">{{ cr.status.label_ar }}</span>
 <span class="cx-meta">{{ cr.days_impact }} يوم · <span class="cx-num">{{ money_ar(cr.value_impact, contract.currency) }}</span></span>
 {% if cr.status.value=='proposed' and has_permission('contracts.manage') %}
-<form class="cx-ajax flex gap-1" method="POST" action="{{ url_for('contracts.change_request_decide', contract_id=contract.id, cr_id=cr.id) }}">
+<form class="cx-ajax flex gap-1" method="POST" data-guard="سيُحسم طلب التغيير؛ عند الاعتماد سيتحرك الجدول المتوقع وسيُرسل إيميل للعميل." action="{{ url_for('contracts.change_request_decide', contract_id=contract.id, cr_id=cr.id) }}">
 <button name="decision" value="approve" class="btn-primary text-xs">اعتماد</button>
 <button name="decision" value="reject" class="btn-secondary text-xs">رفض</button></form>{% endif %}</div>
 {% else %}<p>لا طلبات تغيير.</p>{% endfor %}

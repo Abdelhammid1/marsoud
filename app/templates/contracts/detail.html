@@ -5,6 +5,18 @@
 {# MARSOUD-CONTRACTS-UX-02 — AJAX in-place updates, no page reload. #}
 {{ ui.page_header(contract.title, subtitle="العميل: " ~ (contract.customer.name if contract.customer else '—')) }}
 <div id="cx-toast" style="display:none;position:fixed;bottom:22px;inset-inline-start:50%;transform:translateX(50%);z-index:9999;background:#0F172A;color:#fff;padding:11px 22px;border-radius:12px;font-size:13.5px;font-weight:700;box-shadow:0 10px 30px rgba(0,0,0,.25);max-width:90vw;text-align:center"></div>
+<div id="cx-guard" style="display:none;position:fixed;inset:0;z-index:10000;background:rgba(15,23,42,.55);align-items:center;justify-content:center;padding:16px">
+ <div style="background:#fff;border-radius:16px;max-width:440px;width:100%;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.3)">
+  <h3 style="font-weight:800;margin:0 0 8px">تأكيد إجراء يدوي</h3>
+  <p id="cx-guard-msg" style="font-size:14px;line-height:1.8;color:#334155;margin:0 0 10px"></p>
+  <label id="cx-guard-reason-wrap" style="display:none;font-size:12.5px;font-weight:700">السبب (موثق في سجل الأحداث)
+    <input id="cx-guard-reason" class="input text-sm" style="width:100%;margin-top:5px" placeholder="اكتب سبب هذا الإجراء اليدوي"></label>
+  <div style="display:flex;gap:8px;margin-top:16px">
+    <button type="button" id="cx-guard-ok" class="btn-primary text-sm" style="flex:1">تأكيد وتنفيذ</button>
+    <button type="button" id="cx-guard-cancel" class="btn-secondary text-sm" style="flex:1">إلغاء</button>
+  </div>
+ </div>
+</div>
 <div id="cx-root">{% include "contracts/_detail_body.html" %}</div>
 <script>
 (function(){
@@ -71,6 +83,73 @@
         toast(res.j.message||'تم',true);}
       else{toast(res.j.message||'حدث خطأ',false);if(btn)btn.disabled=false;}})
     .catch(function(){toast('تعذر الاتصال بالخادم',false);if(btn)btn.disabled=false;});
+  });
+
+  // MARSOUD-CONTRACTS-GUARD-01 — confirmation modal for manual
+  // actions with external/financial effect; reason when required.
+  var guardForm=null;
+  function guardMessage(form){
+    if(form.dataset.guardDynamic==='payment'){
+      var st=(form.querySelector('select[name=status]')||{}).value;
+      var title=form.dataset.title||'الدفعة';
+      if(st==='due')return 'سيُرسل إيميل استحقاق إلى العميل الآن عن «'+title+'» وستُولّد فاتورة مسودة.'+(form.dataset.triggerMet==='1'?'':' تنبيه: '+form.dataset.warning+' — هذا تجاوز يدوي للمحفز الطبيعي.');
+      if(st==='paid')return 'ستُعلَّم «'+title+'» مدفوعة يدويًا دون تغيير محاسبي في الفاتورة. لن يُرسل إيميل للعميل.';
+      if(st==='waived')return 'ستُعفى «'+title+'» يدويًا ولن تُطالب بها. لن يُرسل إيميل للعميل.';
+      if(st==='scheduled')return 'ستُعاد «'+title+'» إلى مجدولة وتُلغى فاتورتها المسودة غير المرحّلة إن وجدت.';
+    }
+    if(form.dataset.guardDynamic==='reply'){
+      var rt=(form.querySelector('select[name=reply_type]')||{}).value;
+      return rt==='accepted'
+        ? 'سيُسجَّل قبول العميل، وستستحق الدفعة المرتبطة تلقائيًا وتُولّد فاتورتها المسودة ويُرسل إيميل الاستحقاق إلى العميل.'
+        : 'ستُسجَّل ملاحظات العميل وتبدأ دورة الإصلاح، وسيُرسل إيميل للعميل بخطة الإصلاح.';
+    }
+    return form.dataset.guard||'';
+  }
+  function guardReasonRequired(form){
+    if(form.dataset.guardReason==='required')return true;
+    if(form.dataset.guardDynamic==='payment'){
+      var st=(form.querySelector('select[name=status]')||{}).value;
+      return st==='paid'||st==='waived'||(st==='due'&&form.dataset.triggerMet!=='1');
+    }
+    return false;
+  }
+  function needsGuard(form){
+    if(form.dataset.guardDone)return false;
+    if(form.dataset.guardIf){
+      var cb=form.querySelector('[name='+form.dataset.guardIf+']');
+      if(!cb||!cb.checked)return false;
+    }
+    if(form.dataset.guardIfAutoSend){
+      var sel=form.querySelector('select[name=invoice_mode]');
+      if(!sel||sel.value!=='auto_send'||form.dataset.currentMode==='auto_send')return false;
+    }
+    return !!(form.dataset.guard||form.dataset.guardDynamic);
+  }
+  document.addEventListener('submit',function(e){
+    var form=e.target;if(!needsGuard(form))return;
+    e.preventDefault();e.stopPropagation();guardForm=form;
+    document.getElementById('cx-guard-msg').textContent=guardMessage(form);
+    var wrap=document.getElementById('cx-guard-reason-wrap');
+    var req=guardReasonRequired(form);
+    wrap.style.display=req?'block':'none';
+    document.getElementById('cx-guard-reason').value='';
+    var m=document.getElementById('cx-guard');m.style.display='flex';
+  },true);
+  document.getElementById('cx-guard-cancel').addEventListener('click',function(){
+    document.getElementById('cx-guard').style.display='none';guardForm=null;});
+  document.getElementById('cx-guard-ok').addEventListener('click',function(){
+    if(!guardForm)return;
+    var reason=document.getElementById('cx-guard-reason').value.trim();
+    if(guardReasonRequired(guardForm)&&!reason){
+      document.getElementById('cx-guard-reason').focus();
+      toast('السبب إلزامي لهذا التجاوز اليدوي',false);return;}
+    [['confirm_guard','1'],['guard_reason',reason]].forEach(function(kv){
+      var i=document.createElement('input');i.type='hidden';
+      i.name=kv[0];i.value=kv[1];guardForm.appendChild(i);});
+    guardForm.dataset.guardDone='1';
+    document.getElementById('cx-guard').style.display='none';
+    var f=guardForm;guardForm=null;
+    if(f.requestSubmit)f.requestSubmit();else f.submit();
   });
   applyTaskFilters();
 })();
