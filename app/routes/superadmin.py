@@ -1840,7 +1840,7 @@ def rejected_signups_unblock_email():
 def contracts_index():
     from app.models import (
         Contract, ContractSprint, ContractPayment, ContractEmailLog,
-        ContractStatus, SprintStatus, PaymentStatus,
+        ContractPortalToken, ContractStatus, SprintStatus, PaymentStatus,
     )
     from app.services.feature_flags import is_module_enabled
     contracts = Contract.query.filter(Contract.deleted_at.is_(None)).all()
@@ -1849,6 +1849,7 @@ def contracts_index():
         row = by_company.setdefault(c.company_id, {
             "company": c.company, "total": 0, "active": 0,
             "sprints": 0, "accepted_sprints": 0, "due_payments": 0,
+            "overdue_payments": 0, "invoices": 0, "portal_links": 0,
             "emails": 0})
         row["total"] += 1
         if c.status == ContractStatus.ACTIVE:
@@ -1858,6 +1859,11 @@ def contracts_index():
             1 for s in c.sprints if s.status == SprintStatus.ACCEPTED)
         row["due_payments"] += sum(
             1 for p in c.payments if p.status == PaymentStatus.DUE)
+        row["overdue_payments"] += sum(
+            1 for p in c.payments if p.status == PaymentStatus.OVERDUE)
+        row["invoices"] += sum(1 for p in c.payments if p.invoice_id)
+        row["portal_links"] += ContractPortalToken.query.filter_by(
+            contract_id=c.id).count()
         row["emails"] += len(c.email_logs)
     stats = {
         "companies_using": len(by_company),
@@ -1867,6 +1873,11 @@ def contracts_index():
         "sprints": ContractSprint.query.count(),
         "due_payments": ContractPayment.query.filter_by(
             status=PaymentStatus.DUE).count(),
+        "overdue_payments": ContractPayment.query.filter_by(
+            status=PaymentStatus.OVERDUE).count(),
+        "invoices_generated": ContractPayment.query.filter(
+            ContractPayment.invoice_id.isnot(None)).count(),
+        "portal_links": ContractPortalToken.query.count(),
         "emails_sent": ContractEmailLog.query.filter_by(
             status="sent").count(),
         "emails_log_only": ContractEmailLog.query.filter_by(

@@ -511,6 +511,9 @@ class Task(db.Model):
                        default=TaskStatus.TODO, nullable=False, index=True)
 
     deadline = db.Column(db.Date)
+    # MARSOUD-CONTRACTS-UX-01 — planned start (sprint tasks appear in
+    # daily work lists only from this date; see is_scheduled).
+    start_date = db.Column(db.Date, index=True)
     notes = db.Column(db.Text)
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
@@ -563,6 +566,13 @@ class Task(db.Model):
     archived_by = db.relationship("User", foreign_keys=[archived_by_id])
     assigned_to = db.relationship("User", foreign_keys=[assigned_to_id])
     created_by = db.relationship("User", foreign_keys=[created_by_id])
+
+    @property
+    def is_scheduled(self):
+        """Future-dated, not yet started: hidden from daily lists."""
+        from datetime import date as _d
+        return bool(self.start_date and self.start_date > _d.today()
+                    and self.status == TaskStatus.TODO)
 
     @property
     def is_closed_for_assignee(self):

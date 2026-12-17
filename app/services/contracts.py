@@ -19,7 +19,8 @@ from app import db
 from app.models import (
     Contract, ContractSprint, ContractPayment, ContractDelivery,
     ContractChangeRequest, ContractEvent, ContractEmailLog,
-    ContractReminderSent, ContractStatus, SprintStatus, PaymentStatus,
+    ContractReminderSent, ContractPaymentSprint, ContractPortalToken,
+    ContractStatus, SprintStatus, PaymentStatus,
     DeliveryStatus, ChangeRequestStatus, Project, ProjectStatus,
     Milestone, Task, TaskStatus,
 )
@@ -151,6 +152,16 @@ def activate_contract(contract, manager_id=None):
     contract.status = ContractStatus.ACTIVE
     if contract.project:
         contract.project.end_date = sprints[-1].forecast_end
+    for s in sprints:
+        schedule_sprint_tasks(s)
+    # Signing / fixed-date payments fall due at activation (or their
+    # fixed date if later); invoice generation follows invoice_mode.
+    today = today_in_company_tz(contract.company)
+    for p in contract.payments:
+        if (p.trigger == "fixed_date"
+                and p.status == PaymentStatus.SCHEDULED
+                and (p.due_date is None or p.due_date <= today)):
+            mark_payment_due(contract, p, today, reason="تفعيل العقد")
     log_event(contract, "contract_activated",
               f"تم تفعيل العقد «{contract.title}» وبدء الجدول الأساسي.")
     db.session.flush()
@@ -195,6 +206,8 @@ def recompute_forecast(contract, from_sprint=None, shift_days=0):
         s.forecast_end = sprint_end(new_start, s.duration_days, rest)
         cursor = add_business_days(s.forecast_end, 1, rest)
         ensure_milestone(contract, s)
+        if s.status == SprintStatus.PLANNED:
+            schedule_sprint_tasks(s)
     if contract.project and sprints and sprints[-1].forecast_end:
         contract.project.end_date = sprints[-1].forecast_end
     db.session.flush()
@@ -255,6 +268,9 @@ def start_sprint(contract, sprint):
         raise ContractError("لا يمكن بدء هذا السبرنت من حالته الحالية")
     sprint.status = SprintStatus.IN_PROGRESS
     ensure_milestone(contract, sprint)
+    # Tasks become visible in daily lists from the actual start date.
+    schedule_sprint_tasks(
+        sprint, start=today_in_company_tz(contract.company))
     log_event(contract, "sprint_started", f"بدأ تنفيذ سبرنت «{sprint.title}».",
               sprint=sprint)
     db.session.flush()
@@ -271,9 +287,16 @@ def deliver_sprint(contract, sprint, delivered_on=None, force=False):
     force=True with the reason recorded by the caller."""
     rest = _rest(contract)
     pct, done, total = sprint_progress(sprint)
-    if total and done < total and not force:
+    unmet = [i for i in sprint.acceptance_items if not i.is_met]
+    blockers = []
+    if total and done < total:
+        blockers.append(f"{total - done} مهمة داخلية غير منتهية")
+    if unmet:
+        blockers.append(f"{len(unmet)} بند قبول غير متحقق")
+    if blockers and not force:
         raise ContractError(
-            f"يوجد {total - done} مهمة داخلية غير منتهية في هذا السبرنت")
+            "بوابة التسليم: يوجد " + " و".join(blockers) +
+            " في هذا السبرنت — أكملها أو تجاوز بسبب موثق")
     prev = _open_delivery(sprint)
     cycle = (max([d.cycle_no for d in sprint.deliveries], default=0) + 1)
     delivered_on = delivered_on or today_in_company_tz(contract.company)
@@ -289,12 +312,17 @@ def deliver_sprint(contract, sprint, delivered_on=None, force=False):
     if prev and prev.status != DeliveryStatus.ACCEPTED:
         prev.status = DeliveryStatus.SUPERSEDED
     sprint.status = SprintStatus.IN_REVIEW
-    # on_delivery payments become due
+    # on_delivery payments become due (all linked sprints delivered+)
     for p in contract.payments:
-        if (p.sprint_id == sprint.id and p.trigger == "on_delivery"
-                and p.status == PaymentStatus.SCHEDULED):
-            p.status = PaymentStatus.DUE
-            p.due_date = delivered_on
+        if (p.trigger == "on_delivery"
+                and p.status == PaymentStatus.SCHEDULED
+                and sprint.id in [x.id for x in payment_sprints(p)]
+                and all(x.status in (SprintStatus.IN_REVIEW,
+                                     SprintStatus.ACCEPTED)
+                        for x in payment_sprints(p))):
+            mark_payment_due(contract, p, delivered_on,
+                             reason=f"تسليم «{sprint.title}»",
+                             sprint=sprint)
     log_event(contract, "sprint_delivered",
               f"تم تسليم «{sprint.title}» (دورة {cycle}) ومهلة مراجعة "
               f"حتى {delivery.review_deadline}.", sprint=sprint)
@@ -385,6 +413,7 @@ def _create_fix_task(contract, sprint, delivery):
         description=delivery.issues_text,
         project_id=contract.project_id, milestone_id=sprint.milestone_id,
         assigned_to_id=contract.created_by_id,
+        start_date=today_in_company_tz(contract.company),
         deadline=delivery.fix_deadline, task_type=ttype)
     db.session.add(task)
     db.session.flush()
@@ -401,17 +430,15 @@ def accept_sprint(contract, sprint, shift_days=0, notify=True):
     ensure_milestone(contract, sprint)
     today = today_in_company_tz(contract.company)
     for p in contract.payments:
-        if (p.sprint_id == sprint.id and p.trigger == "on_acceptance"
-                and p.status == PaymentStatus.SCHEDULED):
-            p.status = PaymentStatus.DUE
-            p.due_date = today
-            log_event(contract, "payment_due",
-                      f"استحقت دفعة «{p.title}» بقبول «{sprint.title}».",
-                      sprint=sprint)
-            notify_client(contract, "payment_due",
-                          f"استحقت دفعة: {p.title}",
-                          [f"المبلغ: {p.amount} {contract.currency}"],
-                          sprint=sprint)
+        linked = payment_sprints(p)
+        if (p.trigger == "on_acceptance"
+                and p.status == PaymentStatus.SCHEDULED
+                and sprint.id in [x.id for x in linked]
+                and all(x.status == SprintStatus.ACCEPTED for x in linked)):
+            mark_payment_due(
+                contract, p, today,
+                reason="قبول " + " + ".join(x.title for x in linked),
+                sprint=sprint)
     log_event(contract, "sprint_accepted", f"قُبل سبرنت «{sprint.title}».",
               sprint=sprint, actor="client")
     if shift_days:
@@ -509,7 +536,43 @@ def _smtp_will_send(company_id):
         return False
 
 
-def notify_client(contract, event_type, subject, lines, sprint=None):
+def _email_context(contract, event_type, sprint=None, payment=None):
+    """Structured tables for the client email template."""
+    pct, done, total = contract_progress(contract)
+    sprint_rows = []
+    for s in _ordered_sprints(contract):
+        sp, sd, st = sprint_progress(s)
+        sprint_rows.append({
+            "title": s.title, "status": s.status.label_ar,
+            "baseline": f"{s.baseline_start or '—'} ← {s.baseline_end or '—'}",
+            "forecast": f"{s.forecast_start or '—'} ← {s.forecast_end or '—'}",
+            "pct": sp, "done": sd, "total": st})
+    payment_rows = []
+    for p in contract.payments:
+        inv = p.invoice
+        payment_rows.append({
+            "title": p.title, "amount": p.amount,
+            "status": p.status.label_ar,
+            "sprints": " + ".join(x.title for x in payment_sprints(p)),
+            "due": (inv.due_date if inv else p.due_date),
+            "invoice": inv.number if inv else None})
+    delivery = _open_delivery(sprint) if sprint else None
+    return {
+        "company": contract.company, "event_type": event_type,
+        "progress_pct": pct, "progress_done": done,
+        "progress_total": total, "sprint_rows": sprint_rows,
+        "payment_rows": payment_rows,
+        "acceptance_items": ([i.text for i in sprint.acceptance_items]
+                             if sprint else []),
+        "review_deadline": (delivery.review_deadline if delivery else None),
+        "ball": ball_in_court(contract)["label"],
+        "payment": payment,
+    }
+
+
+def notify_client(contract, event_type, subject, lines, sprint=None,
+                  payment=None, cta_url=None, cta_label=None,
+                  attachments=None):
     """Send + log. Status sent/log_only/failed — send_email's True is
     not proof of delivery in log-only mode."""
     if not contract.notify_client:
@@ -518,16 +581,20 @@ def notify_client(contract, event_type, subject, lines, sprint=None):
     if not recipients:
         return []
     from app.services.email import send_email
+    ctx = _email_context(contract, event_type, sprint=sprint,
+                         payment=payment)
     try:
         html = render_template(
             "emails/contract_event.html", contract=contract, sprint=sprint,
-            subject=subject, lines=lines)
+            subject=subject, lines=lines, cta_url=cta_url,
+            cta_label=cta_label or "فتح بوابة العقد", **ctx)
     except Exception:
         html = "<br>".join([subject] + list(lines))
     will_send = _smtp_will_send(contract.company_id)
     logs = []
     for rcpt in recipients:
-        ok = send_email(rcpt, subject, html, company_id=contract.company_id)
+        ok = send_email(rcpt, subject, html, attachments=attachments,
+                        company_id=contract.company_id)
         status = "sent" if (ok and will_send) else (
             "log_only" if ok else "failed")
         log = ContractEmailLog(
@@ -582,34 +649,449 @@ def process_contract_reminders(today=None):
                 delivery_id=d.id, kind=kind,
                 threshold=str(d.review_deadline)))
             sent += 1
-    # Fixed-date payments becoming due.
+    # Fixed-date payments becoming due (+ invoice generation).
     for p in ContractPayment.query.filter_by(
             status=PaymentStatus.SCHEDULED, trigger="fixed_date").all():
         contract = p.contract
+        if contract.deleted_at or contract.status != ContractStatus.ACTIVE:
+            continue
         today_c = today or today_in_company_tz(contract.company)
         if p.due_date and p.due_date <= today_c:
-            p.status = PaymentStatus.DUE
-            log_event(contract, "payment_due",
-                      f"استحقت دفعة «{p.title}» بتاريخها.", sprint=p.sprint)
-            notify_client(contract, "payment_due",
-                          f"استحقت دفعة: {p.title}",
-                          [f"المبلغ: {p.amount} {contract.currency}"],
-                          sprint=p.sprint)
+            mark_payment_due(contract, p, today_c, reason="حلّ تاريخها",
+                             sprint=p.sprint)
             sent += 1
+    # Mirror invoice settlement (paid/partial/overdue/void) + internal
+    # alerts (late sprint, payment near/overdue, review ending).
+    alerts = 0
+    for contract in Contract.query.filter(
+            Contract.deleted_at.is_(None),
+            Contract.status == ContractStatus.ACTIVE).all():
+        today_c = today or today_in_company_tz(contract.company)
+        for p in contract.payments:
+            if p.invoice_id:
+                sync_payment_invoice_status(contract, p)
+        alerts += _internal_alerts(contract, today_c)
     db.session.commit()
-    return {"contract_reminders_sent": sent}
+    return {"contract_reminders_sent": sent,
+            "contract_internal_alerts": alerts}
+
+
+def progress_pdf(contract):
+    """Weekly progress PDF via the existing WeasyPrint pipeline;
+    returns bytes or None when PDF rendering is unavailable."""
+    try:
+        from app.services.export import _weasyprint_render
+        ctx = _email_context(contract, "weekly_progress")
+        return _weasyprint_render(
+            "pdfs/contract_progress.html", contract=contract, **ctx)
+    except Exception:
+        return None
 
 
 def weekly_progress_digest(contract):
-    """Lines for the weekly client progress summary (rides the daily
-    digest job; sent explicitly per contract)."""
     lines = []
     for s in _ordered_sprints(contract):
         pct, done, total = sprint_progress(s)
         lines.append(f"• {s.title}: {s.status.label_ar} — إنجاز داخلي "
                      f"{pct}% ({done}/{total}) — التسليم المتوقع "
                      f"{s.forecast_end or '—'}")
-    ball = ball_in_court(contract)
-    lines.append(ball["label"])
+    lines.append(ball_in_court(contract)["label"])
+    pdf = progress_pdf(contract)
+    if pdf is not None and hasattr(pdf, "getvalue"):
+        pdf = pdf.getvalue()
+    attachments = ([(f"contract-{contract.id}-progress.pdf", pdf,
+                     "application/pdf")] if pdf else None)
     return notify_client(contract, "weekly_progress",
-                         f"ملخص تقدم عقدك: {contract.title}", lines)
+                         f"ملخص تقدم عقدك: {contract.title}", lines,
+                         attachments=attachments)
+
+
+# ─── MARSOUD-CONTRACTS-UX-01: scheduling, payments/invoices, portal ──
+def schedule_sprint_tasks(sprint, start=None):
+    """Align internal task dates with the sprint window. Future
+    start_date keeps tasks out of daily lists until the sprint starts
+    (Task.is_scheduled). Done tasks are never touched."""
+    if not sprint.milestone_id:
+        return 0
+    start = start or sprint.forecast_start or sprint.baseline_start
+    end = sprint.forecast_end or sprint.baseline_end
+    n = 0
+    for t in Task.query.filter_by(milestone_id=sprint.milestone_id).filter(
+            Task.archived_at.is_(None)).all():
+        if t.status == TaskStatus.DONE:
+            continue
+        if start:
+            t.start_date = start
+        if end:
+            t.deadline = end
+        n += 1
+    return n
+
+
+def payment_sprints(payment):
+    linked = [link.sprint for link in payment.sprint_links if link.sprint]
+    if linked:
+        return sorted(linked, key=lambda s: s.seq)
+    return [payment.sprint] if payment.sprint else []
+
+
+def link_payment_sprints(contract, payment, sprint_ids):
+    """Replace the payment's sprint links (company-scoped)."""
+    valid = {s.id: s for s in contract.sprints}
+    chosen = [valid[i] for i in dict.fromkeys(sprint_ids or []) if i in valid]
+    for link in list(payment.sprint_links):
+        db.session.delete(link)
+    db.session.flush()
+    for s in chosen:
+        db.session.add(ContractPaymentSprint(
+            company_id=contract.company_id, payment_id=payment.id,
+            sprint_id=s.id, created_by_id=contract.created_by_id))
+    payment.sprint_id = chosen[-1].id if chosen else None
+    db.session.flush()
+    return chosen
+
+
+def payment_terms_days(contract):
+    if contract.payment_terms_business_days:
+        return contract.payment_terms_business_days
+    company = contract.company
+    return (company.contract_payment_terms_business_days
+            if company and company.contract_payment_terms_business_days
+            else 5)
+
+
+def mark_payment_due(contract, payment, on_date, reason="", sprint=None):
+    """Due transition + invoice generation (draft by default; see
+    invoice_mode). Idempotent: an already-due/invoiced payment and an
+    existing active invoice are left alone."""
+    if payment.status not in (PaymentStatus.SCHEDULED, PaymentStatus.DUE):
+        return payment
+    payment.status = PaymentStatus.DUE
+    payment.due_date = on_date
+    log_event(contract, "payment_due",
+              f"استحقت دفعة «{payment.title}»"
+              + (f" — {reason}." if reason else "."),
+              sprint=sprint or payment.sprint)
+    invoice = generate_invoice_for_payment(contract, payment)
+    lines = [f"المبلغ: {payment.amount} {contract.currency}"]
+    if invoice is not None:
+        lines.append(f"الفاتورة: {invoice.number} — تستحق السداد بحلول "
+                     f"{invoice.due_date} ({payment_terms_days(contract)} "
+                     f"أيام عمل من الإصدار).")
+    notify_client(contract, "payment_due",
+                  f"استحقت دفعة: {payment.title}", lines,
+                  sprint=sprint or payment.sprint, payment=payment)
+    return payment
+
+
+def generate_invoice_for_payment(contract, payment, actor_id=None):
+    """Create the real invoice for a due payment. One ACTIVE invoice
+    per payment: re-calls return the existing one. Default mode is a
+    DRAFT awaiting human accounting issue (posting to the ledger and
+    tax treatment stay a deliberate act); contract.invoice_mode=
+    'auto_send' posts + emails the PDF immediately. Tax rate is 0 so
+    the invoice total equals the agreed contract amount — the issuer
+    adjusts tax on the draft if the contract is tax-exclusive."""
+    from app.models import Invoice, InvoiceItem, InvoiceStatus
+    if payment.invoice_id:
+        existing = db.session.get(Invoice, payment.invoice_id)
+        if existing and existing.status not in (
+                InvoiceStatus.VOIDED, InvoiceStatus.CANCELLED):
+            return existing
+        payment.invoice_id = None
+    today = today_in_company_tz(contract.company)
+    from app.services.numbering import next_number
+    linked = payment_sprints(payment)
+    accepted = ", ".join(
+        f"{s.title} (قُبل {s.accepted_at.date()})" if s.accepted_at
+        else s.title for s in linked)
+    desc = (f"{payment.title} — عقد «{contract.title}»"
+            + (f" — السبرنتات: {accepted}" if accepted else ""))
+    invoice = Invoice(
+        company_id=contract.company_id,
+        number=next_number(contract.company_id, "INVOICE"),
+        customer_id=contract.customer_id, issue_date=today,
+        due_date=add_business_days(today, payment_terms_days(contract),
+                                   _rest(contract)),
+        currency=(contract.currency or "SAR")[:3], tax_rate=0,
+        status=InvoiceStatus.DRAFT, source="CONTRACT",
+        notes=desc, created_by_id=actor_id or contract.created_by_id)
+    db.session.add(invoice)
+    db.session.flush()
+    db.session.add(InvoiceItem(
+        invoice_id=invoice.id, description=desc, quantity=1,
+        unit_price=float(payment.amount or 0)))
+    db.session.flush()
+    invoice.recalc()
+    payment.invoice_id = invoice.id
+    payment.invoiced_at = datetime.utcnow()
+    if payment.status == PaymentStatus.DUE:
+        payment.status = PaymentStatus.INVOICED
+    log_event(contract, "payment_invoiced",
+              f"تولّدت فاتورة {invoice.number} لدفعة «{payment.title}» "
+              f"({payment.amount} {contract.currency})، استحقاق "
+              f"{invoice.due_date}.", sprint=payment.sprint,
+              meta={"invoice_id": invoice.id})
+    db.session.flush()
+    if (contract.invoice_mode or "draft") == "auto_send":
+        issue_payment_invoice(contract, payment, actor_id=actor_id)
+    return invoice
+
+
+def issue_payment_invoice(contract, payment, actor_id=None, send_email=True):
+    """Human issue step: post draft to ledger (existing invoicing
+    service) + email the PDF via the existing invoice email."""
+    from app.models import InvoiceStatus
+    invoice = payment.invoice
+    if invoice is None:
+        invoice = generate_invoice_for_payment(contract, payment, actor_id)
+    if invoice.status == InvoiceStatus.DRAFT:
+        from app.services.invoicing import post_invoice_to_ledger
+        invoice.status = InvoiceStatus.SENT
+        post_invoice_to_ledger(
+            invoice, created_by=actor_id or contract.created_by_id)
+        log_event(contract, "invoice_issued",
+                  f"أُصدرت ورُحّلت فاتورة {invoice.number} لدفعة "
+                  f"«{payment.title}».", sprint=payment.sprint,
+                  meta={"invoice_id": invoice.id})
+    if payment.status in (PaymentStatus.DUE, PaymentStatus.SCHEDULED):
+        payment.status = PaymentStatus.INVOICED
+    db.session.flush()
+    if send_email:
+        from app.services.invoicing import send_invoice_notification
+        send_invoice_notification(invoice)
+    return invoice
+
+
+def sync_payment_invoice_status(contract, payment):
+    """Mirror invoice settlement onto the contract payment."""
+    from app.models import InvoiceStatus
+    invoice = payment.invoice
+    if invoice is None:
+        return payment.status
+    mapping = {
+        InvoiceStatus.PAID: PaymentStatus.PAID,
+        InvoiceStatus.PARTIALLY_PAID: PaymentStatus.PARTIALLY_PAID,
+        InvoiceStatus.OVERDUE: PaymentStatus.OVERDUE,
+        InvoiceStatus.SENT: PaymentStatus.INVOICED,
+        InvoiceStatus.DRAFT: PaymentStatus.INVOICED,
+    }
+    if invoice.status in (InvoiceStatus.VOIDED, InvoiceStatus.CANCELLED):
+        if payment.status != PaymentStatus.WAIVED:
+            payment.status = PaymentStatus.DUE
+            log_event(contract, "invoice_voided",
+                      f"أُلغيت فاتورة {invoice.number}؛ عادت دفعة "
+                      f"«{payment.title}» مستحقة بلا فاتورة.",
+                      sprint=payment.sprint,
+                      meta={"invoice_id": invoice.id})
+            payment.invoice_id = None
+            payment.invoiced_at = None
+        return payment.status
+    target = mapping.get(invoice.status)
+    if target and payment.status != target \
+            and payment.status != PaymentStatus.WAIVED:
+        payment.status = target
+        if target == PaymentStatus.PAID and not payment.paid_at:
+            payment.paid_at = datetime.utcnow()
+        log_event(contract, "payment_invoice_sync",
+                  f"دفعة «{payment.title}» أصبحت {target.label_ar} "
+                  f"تبعًا لفاتورة {invoice.number}.",
+                  sprint=payment.sprint, meta={"invoice_id": invoice.id})
+    return payment.status
+
+
+def contract_progress(contract):
+    """Overall % from internal tasks across sprints."""
+    done = total = 0
+    for s in _ordered_sprints(contract):
+        _pct, d, t = sprint_progress(s)
+        done += d
+        total += t
+    return (round(done * 100 / total) if total else 0), done, total
+
+
+def timeline_rows(contract):
+    """Visual timeline geometry (percent offsets) + delay flags."""
+    sprints = _ordered_sprints(contract)
+    starts = [s.baseline_start or s.forecast_start for s in sprints]
+    ends = [s.forecast_end or s.baseline_end for s in sprints]
+    starts = [d for d in starts if d]
+    ends = [d for d in ends if d]
+    if not starts or not ends:
+        return []
+    lo, hi = min(starts), max(ends)
+    span = max((hi - lo).days, 1)
+    today = today_in_company_tz(contract.company)
+    rows = []
+    for s in sprints:
+        st = s.forecast_start or s.baseline_start
+        en = s.forecast_end or s.baseline_end
+        if not st or not en:
+            continue
+        delay = 0
+        if s.baseline_end and en > s.baseline_end:
+            delay = business_days_between(s.baseline_end, en, _rest(contract))
+        rows.append({
+            "sprint": s,
+            "offset_pct": round((st - lo).days * 100 / span, 1),
+            "width_pct": max(round((en - st).days * 100 / span, 1), 2),
+            "delay_days": delay,
+            "late": bool(s.status in (SprintStatus.PLANNED,
+                                      SprintStatus.IN_PROGRESS,
+                                      SprintStatus.REWORK)
+                         and en < today),
+        })
+    return rows
+
+
+def next_action(contract):
+    """One clear next step for the contract page header."""
+    if contract.status == ContractStatus.DRAFT:
+        return {"label": "فعّل العقد لتثبيت الجدول الأساسي",
+                "kind": "activate"}
+    for s in _ordered_sprints(contract):
+        if s.status == SprintStatus.PLANNED:
+            return {"label": f"ابدأ «{s.title}»", "kind": "start",
+                    "sprint": s}
+        if s.status in (SprintStatus.IN_PROGRESS, SprintStatus.REWORK):
+            return {"label": f"سلّم «{s.title}» للعميل", "kind": "deliver",
+                    "sprint": s}
+        if s.status == SprintStatus.IN_REVIEW:
+            d = _open_delivery(s)
+            return {"label": f"بانتظار مراجعة العميل لـ«{s.title}»"
+                             + (f" حتى {d.review_deadline}"
+                                if d and d.review_deadline else ""),
+                    "kind": "wait", "sprint": s}
+    due = next_due_payment(contract)
+    if due and due.status in (PaymentStatus.DUE, PaymentStatus.OVERDUE):
+        return {"label": f"حصّل دفعة «{due.title}»", "kind": "collect",
+                "payment": due}
+    return {"label": "لا إجراء معلق", "kind": "none"}
+
+
+# ─── Client portal tokens ─────────────────────────────────────────────
+def create_portal_token(contract, label=None, days=90, actor_id=None):
+    """Returns (row, raw_token); only the hash is stored."""
+    import hashlib
+    import secrets
+    raw = secrets.token_urlsafe(32)
+    row = ContractPortalToken(
+        company_id=contract.company_id, contract_id=contract.id,
+        token_hash=hashlib.sha256(raw.encode()).hexdigest(),
+        label=label, created_by_id=actor_id or contract.created_by_id,
+        expires_at=(datetime.utcnow() + timedelta(days=days)
+                    if days else None))
+    db.session.add(row)
+    db.session.flush()
+    log_event(contract, "portal_link_created",
+              "أُنشئ رابط بوابة عميل" + (f" ({label})" if label else "")
+              + f" صالح {days} يومًا." if days else "أُنشئ رابط بوابة عميل.")
+    return row, raw
+
+
+def resolve_portal_token(raw):
+    import hashlib
+    if not raw:
+        return None
+    row = ContractPortalToken.query.filter_by(
+        token_hash=hashlib.sha256(raw.encode()).hexdigest()).first()
+    if row is None or not row.is_active:
+        return None
+    contract = row.contract
+    if contract is None or contract.deleted_at is not None \
+            or contract.company_id != row.company_id:
+        return None
+    row.last_used_at = datetime.utcnow()
+    return row
+
+
+def portal_url(contract):
+    """CTA link for client emails, if an active token + SITE_URL."""
+    try:
+        from flask import current_app, url_for
+        base = (current_app.config.get("SITE_URL") or "").rstrip("/")
+        if not base:
+            return None
+        # Raw tokens are never stored, so email CTAs can only point at
+        # a link the operator created and shared; we surface the
+        # portal root hint only when a token exists.
+        active = any(t.is_active for t in ContractPortalToken.query
+                     .filter_by(contract_id=contract.id).all())
+        return base + "/contracts/portal/" if active else None
+    except Exception:
+        return None
+
+
+def _alert_recipients(contract):
+    """Contract creator + company owners/admins (in-app bell)."""
+    from app.models.user import user_companies
+    ids = set()
+    if contract.created_by_id:
+        ids.add(contract.created_by_id)
+    rows = db.session.execute(
+        user_companies.select().where(
+            user_companies.c.company_id == contract.company_id,
+            user_companies.c.role.in_(("owner", "admin", "ceo",
+                                      "project_manager")))).fetchall()
+    ids.update(r.user_id for r in rows)
+    return sorted(ids)
+
+
+def _internal_alert(contract, kind, threshold, title, body,
+                    sprint=None, payment=None):
+    key = f"{contract.id}:{kind}:{threshold}"
+    if ContractReminderSent.query.filter_by(dedupe_key=key).first():
+        return 0
+    from app.models import Notification
+    for uid in _alert_recipients(contract):
+        db.session.add(Notification(
+            company_id=contract.company_id, user_id=uid,
+            kind="CONTRACT_ALERT", title=title, body=body,
+            link_url=f"/contracts/{contract.id}"))
+    db.session.add(ContractReminderSent(
+        company_id=contract.company_id, contract_id=contract.id,
+        sprint_id=sprint.id if sprint else None,
+        payment_id=payment.id if payment else None,
+        kind=kind, threshold=str(threshold)[:40], dedupe_key=key))
+    db.session.flush()
+    return 1
+
+
+def _internal_alerts(contract, today_c):
+    n = 0
+    rest = _rest(contract)
+    for s in _ordered_sprints(contract):
+        if (s.status in (SprintStatus.PLANNED, SprintStatus.IN_PROGRESS,
+                         SprintStatus.REWORK)
+                and s.forecast_end and s.forecast_end < today_c):
+            n += _internal_alert(
+                contract, "sprint_late", f"s{s.id}:{s.forecast_end}",
+                f"سبرنت متأخر: {s.title}",
+                f"عقد «{contract.title}» — كان متوقعًا {s.forecast_end}.",
+                sprint=s)
+        if s.status == SprintStatus.IN_REVIEW:
+            d = _open_delivery(s)
+            if d and d.review_deadline:
+                left = business_days_between(today_c, d.review_deadline, rest)
+                if left in (1, 0) or left < 0:
+                    n += _internal_alert(
+                        contract, "review_ending",
+                        f"d{d.id}:{d.review_deadline}:{left}",
+                        f"مراجعة عميل قربت تنتهي: {s.title}",
+                        f"مهلة مراجعة «{s.title}» تنتهي "
+                        f"{d.review_deadline}.", sprint=s)
+    for p in contract.payments:
+        inv = p.invoice
+        due = inv.due_date if inv else p.due_date
+        if p.status in (PaymentStatus.DUE, PaymentStatus.INVOICED,
+                        PaymentStatus.PARTIALLY_PAID,
+                        PaymentStatus.OVERDUE) and due:
+            left = business_days_between(today_c, due, rest)
+            if left <= 2:
+                n += _internal_alert(
+                    contract, "payment_due_soon", f"p{p.id}:{due}:{left}",
+                    f"دفعة قربت/تأخرت: {p.title}",
+                    f"{p.amount} {contract.currency} — الاستحقاق {due}"
+                    + (f" — فاتورة {inv.number}" if inv else ""),
+                    payment=p)
+    return n

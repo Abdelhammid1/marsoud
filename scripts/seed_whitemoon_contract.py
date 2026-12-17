@@ -52,17 +52,18 @@ REVIEW_DAYS = 5
 REREVIEW_DAYS = 3
 BUSINESS_DAYS_PER_WEEK = 5
 
-# (title, amount, trigger, sprint_seq or None, percent)
+# (title, amount, trigger, [sprint_seqs], percent) — MARSOUD-CONTRACTS-UX-01:
+# multi-sprint payments link ALL their sprints; due only when all accepted.
 PAYMENTS = [
-    ("دفعة التوقيع", "40000", "fixed_date", None, "20"),
-    ("دفعة قبول السبرنت 1 (الأسبوع 2)", "20000", "on_acceptance", 1, "10"),
-    ("دفعة قبول السبرنتين 2+3 (الأسبوع 4)", "20000", "on_acceptance", 3, "10"),
-    ("دفعة قبول السبرنت 4 (الأسبوع 6)", "20000", "on_acceptance", 4, "10"),
-    ("دفعة قبول السبرنت 5 (الأسبوع 8)", "20000", "on_acceptance", 5, "10"),
-    ("دفعة قبول السبرنتين 6+7 (الأسبوع 10)", "20000", "on_acceptance", 7, "10"),
-    ("دفعة قبول السبرنت 8 (الأسبوع 12)", "20000", "on_acceptance", 8, "10"),
+    ("دفعة التوقيع", "40000", "fixed_date", [], "20"),
+    ("دفعة قبول السبرنت 1 (الأسبوع 2)", "20000", "on_acceptance", [1], "10"),
+    ("دفعة قبول السبرنتين 2+3 (الأسبوع 4)", "20000", "on_acceptance", [2, 3], "10"),
+    ("دفعة قبول السبرنت 4 (الأسبوع 6)", "20000", "on_acceptance", [4], "10"),
+    ("دفعة قبول السبرنت 5 (الأسبوع 8)", "20000", "on_acceptance", [5], "10"),
+    ("دفعة قبول السبرنتين 6+7 (الأسبوع 10)", "20000", "on_acceptance", [6, 7], "10"),
+    ("دفعة قبول السبرنت 8 (الأسبوع 12)", "20000", "on_acceptance", [8], "10"),
     ("الدفعة الختامية — محضر التسليم والقبول (السبرنتات 9+10+11)",
-     "40000", "on_acceptance", 11, "20"),
+     "40000", "on_acceptance", [9, 10, 11], "20"),
 ]
 
 SPRINTS = [
@@ -1368,6 +1369,17 @@ def main():
 
         existing_sprints = {s.seq: s for s in contract.sprints}
         sprint_by_seq = {}
+        # Planned windows from contract start (business days) so tasks
+        # carry start/deadline even before activation freezes baseline.
+        from whitemoon_ticket_details import ticket_description
+        _rest = contract.company.rest_weekdays if contract.company else {4, 5}
+        _cursor = svc.next_business_day(contract.start_date, _rest)
+        planned = {}
+        for spec in SPRINTS:
+            _dur = spec["weeks"] * BUSINESS_DAYS_PER_WEEK
+            _end = svc.sprint_end(_cursor, _dur, _rest)
+            planned[spec["seq"]] = (_cursor, _end)
+            _cursor = svc.add_business_days(_end, 1, _rest)
         for spec in SPRINTS:
             sprint = existing_sprints.get(spec["seq"])
             duration = spec["weeks"] * BUSINESS_DAYS_PER_WEEK
@@ -1412,36 +1424,48 @@ def main():
                 if full in have_tasks:
                     skipped["tasks"] += 1
                     continue
+                _ps, _pe = planned[spec["seq"]]
                 db.session.add(Task(
                     company_id=contract.company_id, title=full,
-                    description="تذكرة من دليل مبرمج وايت مون الداخلي "
-                                f"({tid}) — سبرنت {spec['seq']}.",
+                    description=ticket_description(
+                        tid, sprint_title=spec["title"],
+                        sprint_goal=spec["goal"],
+                        acceptance_items=spec["acceptance"]),
                     project_id=contract.project_id,
                     milestone_id=sprint.milestone_id,
                     assigned_to_id=contract.created_by_id,
                     created_by_id=contract.created_by_id,
                     priority=TaskPriority.MEDIUM,
-                    deadline=sprint.forecast_end, task_type=task_type))
+                    start_date=sprint.forecast_start or _ps,
+                    deadline=sprint.forecast_end or _pe,
+                    task_type=task_type))
                 created["tasks"] += 1
             db.session.flush()
 
-        have_payments = {p.title for p in contract.payments}
-        for title, amount, trigger, sprint_seq, percent in PAYMENTS:
-            if title in have_payments:
+        have_payments = {p.title: p for p in contract.payments}
+        for title, amount, trigger, sprint_seqs, percent in PAYMENTS:
+            payment = have_payments.get(title)
+            if payment is not None:
                 skipped["payments"] += 1
                 print(f"= موجودة: {title}")
-                continue
-            db.session.add(ContractPayment(
-                company_id=contract.company_id, contract_id=contract.id,
-                sprint_id=(sprint_by_seq[sprint_seq].id
-                           if sprint_seq else None),
-                title=title, amount=Decimal(amount),
-                percent=Decimal(percent), trigger=trigger,
-                due_date=(contract.start_date
-                          if trigger == "fixed_date" else None),
-                created_by_id=contract.created_by_id))
-            created["payments"] += 1
-            print(f"{tag}+ دفعة: {title} — {amount} {CURRENCY} ({trigger})")
+            else:
+                payment = ContractPayment(
+                    company_id=contract.company_id, contract_id=contract.id,
+                    sprint_id=(sprint_by_seq[sprint_seqs[-1]].id
+                               if sprint_seqs else None),
+                    title=title, amount=Decimal(amount),
+                    percent=Decimal(percent), trigger=trigger,
+                    due_date=(contract.start_date
+                              if trigger == "fixed_date" else None),
+                    created_by_id=contract.created_by_id)
+                db.session.add(payment)
+                db.session.flush()
+                created["payments"] += 1
+                print(f"{tag}+ دفعة: {title} — {amount} {CURRENCY} ({trigger})")
+            if sprint_seqs:
+                svc.link_payment_sprints(
+                    contract, payment,
+                    [sprint_by_seq[q].id for q in sprint_seqs])
         db.session.flush()
 
         if created["sprints"] or created["payments"]:

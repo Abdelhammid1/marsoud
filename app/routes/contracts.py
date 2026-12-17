@@ -10,7 +10,8 @@ from flask_login import login_required, current_user
 from app import db
 from app.models import (
     Contract, ContractSprint, SprintAcceptanceItem, ContractPayment,
-    ContractChangeRequest, ContractStatus, SprintStatus, PaymentStatus,
+    ContractChangeRequest, ContractPortalToken, ContractStatus,
+    SprintStatus, PaymentStatus,
     ChangeRequestStatus, Customer, Project, Task, TaskStatus,
     TaskPriority, TASK_TYPES, TASK_TYPE_LABELS_AR, User,
 )
@@ -138,11 +139,23 @@ def detail(contract_id):
                 company_id=_cid(), milestone_id=s.milestone_id)
                 .filter(Task.archived_at.is_(None))
                 .order_by(Task.created_at).all())
+    for p in c.payments:
+        if p.invoice_id:
+            svc.sync_payment_invoice_status(c, p)
+    db.session.commit()
+    pct, done, total = svc.contract_progress(c)
     return render_template(
         "contracts/detail.html", contract=c, ball=svc.ball_in_court(c),
         progress=progress, tasks=tasks, users=_company_users(),
         task_types=TASK_TYPES, task_type_labels=TASK_TYPE_LABELS_AR,
-        next_payment=svc.next_due_payment(c))
+        next_payment=svc.next_due_payment(c),
+        overall_pct=pct, overall_done=done, overall_total=total,
+        timeline=svc.timeline_rows(c), next_action=svc.next_action(c),
+        payment_sprints={p.id: svc.payment_sprints(p) for p in c.payments},
+        portal_tokens=ContractPortalToken.query.filter_by(
+            contract_id=c.id, company_id=_cid())
+        .order_by(ContractPortalToken.created_at.desc()).all(),
+        new_portal_url=request.args.get("portal_url"))
 
 
 def _action(contract_id, fn, success):
@@ -229,10 +242,13 @@ def sprint_deliver(contract_id, sprint_id):
     reason = (request.form.get("force_reason") or "").strip()
     def fn(c):
         s = _sprint_or_404(c, sprint_id)
+        if force and not reason:
+            raise svc.ContractError(
+                "تجاوز بوابة التسليم يحتاج سببًا موثقًا")
         svc.deliver_sprint(c, s, force=force)
         if force and reason:
             svc.log_event(c, "delivery_forced",
-                          f"سُلّم «{s.title}» رغم مهام غير منتهية: {reason}",
+                          f"سُلّم «{s.title}» بتجاوز بوابة التسليم: {reason}",
                           sprint=s)
     return _action(contract_id, fn, "تم تسليم السبرنت وبدأت مهلة المراجعة.")
 
@@ -304,7 +320,9 @@ def sprint_task_new(contract_id, sprint_id):
             project_id=c.project_id, milestone_id=s.milestone_id,
             assigned_to_id=assignee, created_by_id=current_user.id,
             priority=TaskPriority.MEDIUM,
-            deadline=s.forecast_end, task_type=task_type))
+            start_date=(s.forecast_start or s.baseline_start),
+            deadline=(s.forecast_end or s.baseline_end),
+            task_type=task_type))
         svc.log_event(c, "sprint_task_added",
                       f"أُضيفت مهمة داخلية ({TASK_TYPE_LABELS_AR[task_type]}) "
                       f"لسبرنت «{s.title}».", sprint=s)
@@ -322,14 +340,20 @@ def payment_new(contract_id):
             amount = (c.value * _dec(percent) / Decimal("100")).quantize(
                 Decimal("0.01"))
         trigger = request.form.get("trigger") or "on_acceptance"
-        db.session.add(ContractPayment(
+        payment = ContractPayment(
             company_id=_cid(), contract_id=c.id,
             sprint_id=request.form.get("sprint_id", type=int) or None,
             title=(request.form.get("title") or "دفعة").strip(),
             percent=_dec(percent) if percent else None, amount=amount,
             trigger=trigger,
             due_date=_parse_date(request.form.get("due_date")),
-            created_by_id=current_user.id))
+            created_by_id=current_user.id)
+        db.session.add(payment)
+        db.session.flush()
+        sprint_ids = request.form.getlist("sprint_ids", type=int)
+        if not sprint_ids and payment.sprint_id:
+            sprint_ids = [payment.sprint_id]
+        svc.link_payment_sprints(c, payment, sprint_ids)
     return _action(contract_id, fn, "تمت إضافة الدفعة.")
 
 
@@ -397,3 +421,139 @@ def change_request_decide(contract_id, cr_id):
 def weekly_digest(contract_id):
     return _action(contract_id, lambda c: svc.weekly_progress_digest(c),
                    "تم إرسال ملخص التقدم للعميل (أو تسجيله).")
+
+
+# ─── MARSOUD-CONTRACTS-UX-01: invoices, settings, client portal ──────
+def _payment_or_404(contract, payment_id):
+    p = ContractPayment.query.filter_by(
+        id=payment_id, contract_id=contract.id, company_id=_cid()).first()
+    if p is None:
+        abort(404)
+    return p
+
+
+@bp.route("/<hid:contract_id>/payments/<hid:payment_id>/invoice",
+          methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def payment_invoice_generate(contract_id, payment_id):
+    def fn(c):
+        p = _payment_or_404(c, payment_id)
+        if p.status == PaymentStatus.SCHEDULED:
+            svc.mark_payment_due(c, p, date.today(),
+                                 reason="استحقاق يدوي", sprint=p.sprint)
+        else:
+            svc.generate_invoice_for_payment(c, p, current_user.id)
+    return _action(contract_id, fn, "تم توليد فاتورة الدفعة (مسودة).")
+
+
+@bp.route("/<hid:contract_id>/payments/<hid:payment_id>/invoice/issue",
+          methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def payment_invoice_issue(contract_id, payment_id):
+    def fn(c):
+        p = _payment_or_404(c, payment_id)
+        try:
+            svc.issue_payment_invoice(c, p, actor_id=current_user.id)
+        except Exception as e:  # ledger setup errors surface clearly
+            raise svc.ContractError(f"تعذر إصدار الفاتورة: {e}")
+    return _action(contract_id, fn,
+                   "أُصدرت الفاتورة ورُحّلت وأُرسلت للعميل بالـ PDF.")
+
+
+@bp.route("/<hid:contract_id>/settings", methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def contract_settings(contract_id):
+    def fn(c):
+        terms = request.form.get("payment_terms_business_days", type=int)
+        c.payment_terms_business_days = terms or None
+        mode = request.form.get("invoice_mode") or "draft"
+        c.invoice_mode = mode if mode in ("draft", "auto_send") else "draft"
+        c.notify_client = bool(request.form.get("notify_client"))
+        svc.log_event(c, "contract_settings",
+                      f"حُدّثت إعدادات العقد: مهلة سداد "
+                      f"{svc.payment_terms_days(c)} أيام عمل، "
+                      f"وضع الفوترة {c.invoice_mode}.")
+    return _action(contract_id, fn, "تم حفظ إعدادات العقد.")
+
+
+@bp.route("/<hid:contract_id>/portal-links/new", methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def portal_link_new(contract_id):
+    c = _contract_or_404(contract_id)
+    days = request.form.get("days", type=int) or 90
+    row, raw = svc.create_portal_token(
+        c, label=(request.form.get("label") or None), days=days,
+        actor_id=current_user.id)
+    db.session.commit()
+    url = url_for("contracts.portal", token=raw, _external=True)
+    if request.form.get("email_client"):
+        svc.notify_client(
+            c, "portal_link", f"بوابة متابعة عقدك: {c.title}",
+            ["يمكنكم متابعة تقدم السبرنتات والدفعات وقبول التسليمات "
+             "أو التعليق عليها من بوابة العقد."],
+            cta_url=url, cta_label="فتح بوابة العقد")
+        db.session.commit()
+    flash("أُنشئ رابط بوابة العميل — انسخه الآن، لن يظهر مرة أخرى.",
+          "success")
+    return redirect(url_for("contracts.detail", contract_id=c.id,
+                            portal_url=url))
+
+
+@bp.route("/<hid:contract_id>/portal-links/<hid:token_id>/revoke",
+          methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def portal_link_revoke(contract_id, token_id):
+    def fn(c):
+        row = ContractPortalToken.query.filter_by(
+            id=token_id, contract_id=c.id, company_id=_cid()).first()
+        if row is None:
+            abort(404)
+        row.revoked_at = datetime.utcnow()
+        svc.log_event(c, "portal_link_revoked", "أُلغي رابط بوابة عميل.")
+    return _action(contract_id, fn, "أُلغي رابط البوابة.")
+
+
+def _portal_contract(token):
+    row = svc.resolve_portal_token(token)
+    if row is None:
+        abort(404)
+    db.session.commit()  # last_used_at
+    return row.contract
+
+
+@bp.route("/portal/<token>")
+def portal(token):
+    """Public token link: read-only progress/payments, no internal
+    tasks or costs. Tenant isolation via the token's contract."""
+    c = _portal_contract(token)
+    pct, done, total = svc.contract_progress(c)
+    return render_template(
+        "contracts/portal.html", contract=c, token=token,
+        ball=svc.ball_in_court(c), overall_pct=pct,
+        progress={s.id: svc.sprint_progress(s) for s in c.sprints},
+        payment_sprints={p.id: svc.payment_sprints(p) for p in c.payments})
+
+
+@bp.route("/portal/<token>/sprints/<hid:sprint_id>/reply", methods=["POST"])
+def portal_reply(token, sprint_id):
+    c = _portal_contract(token)
+    s = ContractSprint.query.filter_by(
+        id=sprint_id, contract_id=c.id, company_id=c.company_id).first()
+    if s is None:
+        abort(404)
+    try:
+        svc.record_client_reply(
+            c, s, request.form.get("reply_type") or "issues",
+            issues_text=(request.form.get("issues_text") or None),
+            classification="defect", fix_days=0)
+        db.session.commit()
+        flash("تم تسجيل ردكم، شكرًا لكم.", "success")
+    except svc.ContractError as e:
+        db.session.rollback()
+        flash(str(e), "danger")
+    return redirect(url_for("contracts.portal", token=token))

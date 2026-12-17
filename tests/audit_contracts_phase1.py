@@ -148,8 +148,10 @@ with app.app_context():
     check("sprint accepted", s1.status == SprintStatus.ACCEPTED)
     check("s2 shifted by actual re-review (2d)",
           s2.forecast_start == svc.add_business_days(s2_before2, 2, rest))
+    # MARSOUD-CONTRACTS-UX-01: due now also generates a draft invoice.
     check("payment due on acceptance",
-          pay.status == PaymentStatus.DUE and pay.due_date is not None)
+          pay.status in (PaymentStatus.DUE, PaymentStatus.INVOICED)
+          and pay.due_date is not None and pay.invoice_id is not None)
     check("accepted sprint dates frozen",
           s1.forecast_end == s1.baseline_end)
 

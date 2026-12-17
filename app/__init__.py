@@ -523,6 +523,7 @@ def create_app(config_class=Config):
     # hasn't done yet.
     _CHOOSE_PLAN_ALLOWLIST_PREFIXES = (
         "auth.", "static", "public.", "superadmin.",
+        "contracts.portal",  # MARSOUD-CONTRACTS-UX-01 client token link
         # MARSOUD-SUPPORT-TICKETS-01 — support agents inside Manasty
         # must reach /support-admin/ even when Manasty has no plan
         # set. And any customer must be able to open a ticket even if
