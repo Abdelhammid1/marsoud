@@ -19,6 +19,12 @@ class Invitation(db.Model):
     role = db.Column(db.String(20), nullable=False)
     token = db.Column(db.String(255), unique=True, nullable=False, index=True)
     invited_by_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    # MARSOUD-CLIENT-PORTAL-UNIFIED-01 — set when this invitation is a
+    # client-portal invite issued from a customer page: accepting it
+    # links the account to that customer (User.linked_customer_id)
+    # with role `client` in the customer's company, and nothing else.
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"),
+                            nullable=True, index=True)
     expires_at = db.Column(db.DateTime, default=_default_expiry, nullable=False)
     accepted_at = db.Column(db.DateTime)
     revoked_at = db.Column(db.DateTime)
@@ -26,6 +32,7 @@ class Invitation(db.Model):
 
     company = db.relationship("Company")
     invited_by = db.relationship("User")
+    customer = db.relationship("Customer")
 
     @property
     def is_pending(self):

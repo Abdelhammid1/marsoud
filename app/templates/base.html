@@ -626,9 +626,15 @@ tailwind.config = {
           ('payroll.index', 'الرواتب', '💼'),
         ] %}
       {% elif current_role == 'client' %}
-        {% set links = [
-          ('portal.index', 'مشاريعي', '📁'),
-        ] %}
+        {# MARSOUD-CLIENT-PORTAL-UNIFIED-01 — unified portal nav, at
+           most 6 links, only sections the company enabled. Quotes
+           live under فواتيري tabs, minutes under عقودي. #}
+        {% set links = [('portal.index', 'بوابتي', '🏠')] %}
+        {% if 'projects' in portal_sections %}{% set links = links + [('portal.projects', 'مشاريعي', '📁')] %}{% endif %}
+        {% if 'contracts' in portal_sections %}{% set links = links + [('portal.contracts', 'عقودي', '📄')] %}{% endif %}
+        {% if 'invoices' in portal_sections or 'quotes' in portal_sections %}{% set links = links + [('portal.invoices', 'فواتيري', '🧾')] %}{% endif %}
+        {% if 'files' in portal_sections %}{% set links = links + [('portal.files', 'ملفاتي', '🗂️')] %}{% endif %}
+        {% if 'support' in portal_sections %}{% set links = links + [('portal.support', 'الدعم', '🎧')] %}{% endif %}
       {# MARSOUD-PORTAL-403-FIX — `employee` had no branch here, so it fell
          through to the full sectioned (owner) sidebar below. Permission
          filtering left a handful of links standing — لوحة المعلومات,

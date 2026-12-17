@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}إعدادات بوابة العميل{% endblock %}
+{% block content %}
+{{ ui.page_header("🌐 إعدادات بوابة العميل",
+   subtitle="ما يراه عملاء " ~ company.display_name ~ " في بوابتهم. كل عميل يرى بياناته هو فقط، ولا يوجد دفع إلكتروني داخل البوابة.") }}
+
+{% if superadmin_disabled %}
+<div class="bg-red-50 border border-red-200 rounded-lg p-4 mb-4 text-sm">
+  بوابة العملاء موقوفة حاليًا من إدارة المنصة، فلن يستطيع العملاء الدخول مهما كان إعداد شركتك هنا.
+  تواصل مع دعم مرصود إن كان هذا غير متوقع.
+</div>
+{% endif %}
+
+<form method="POST" class="card p-6" style="max-width:720px" id="cp-settings">
+  <label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;cursor:pointer">
+    <input type="checkbox" name="enabled" value="1" id="cp-enabled"
+           {{ 'checked' if company.client_portal_enabled }} style="margin-top:4px;width:20px;height:20px">
+    <span><strong>بوابة العميل مفعّلة</strong>
+      <span class="block text-sm text-slate-500">إيقافها يمنع دخول العملاء فورًا ويوقف روابط بوابة العقود أيضًا. بياناتك وبيانات عملائك لا تتأثر.</span></span>
+  </label>
+
+  <h3 class="font-bold text-navy-900 mt-5 mb-2">الأقسام الظاهرة للعميل</h3>
+  <div class="text-sm text-slate-500 mb-3">أغلق أي قسم لا تريد أن يراه عملاؤك — يختفي من بوابتهم ولا تُفتح صفحاته.</div>
+  {% for key, label, desc in sections %}
+  <label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;cursor:pointer;padding:6px 0">
+    <input type="checkbox" name="sections" value="{{ key }}"
+           {{ 'checked' if key in enabled_sections }} style="margin-top:4px;width:20px;height:20px">
+    <span><strong>{{ label }}</strong>
+      <span class="block text-sm text-slate-500">{{ desc }}</span></span>
+  </label>
+  {% endfor %}
+
+  <details style="margin-top:14px">
+    <summary style="cursor:pointer;font-weight:700;min-height:32px">تفاصيل إضافية</summary>
+    <div class="text-sm text-slate-600" style="line-height:1.9;margin-top:8px">
+      دعوة العميل تكون من صفحة العميل نفسه، والرابط صالح 7 أيام ولمرة واحدة.
+      رابط بوابة العقد الواحد يبقى دخولًا محدودًا لذلك العقد فقط، بينما حساب البوابة
+      يجمع كل عقود العميل وفواتيره ومشاريعه. السداد خارج البوابة بالطريقة المتفق
+      عليها مع العميل، وحالة السداد تظهر له كما تسجلها أنت.
+    </div>
+  </details>
+
+  <input type="hidden" name="confirm_guard" id="cp-confirm" value="">
+  <button class="btn-primary" type="submit" style="width:100%;min-height:48px;margin-top:16px">حفظ الإعدادات</button>
+</form>
+<script>
+(function(){
+  var f=document.getElementById('cp-settings');
+  var wasEnabled={{ 'true' if company.client_portal_enabled else 'false' }};
+  f.addEventListener('submit',function(ev){
+    var now=document.getElementById('cp-enabled').checked;
+    if(wasEnabled && !now){
+      if(!confirm('إيقاف بوابة العميل؟ لن يستطيع عملاؤك الدخول، وستتوقف روابط بوابة العقود أيضًا. يمكنك إعادة تفعيلها في أي وقت.')){
+        ev.preventDefault(); return;
+      }
+      document.getElementById('cp-confirm').value='1';
+    }
+  });
+})();
+</script>
+{% endblock %}

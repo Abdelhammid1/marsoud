@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block page_title %}{{ ticket.title }} — دعم العملاء{% endblock %}
+{% block content %}
+<div class="mb-4">
+  <a href="{{ url_for('customers.client_support') }}" class="text-sm text-brand-600 hover:underline">← كل طلبات دعم العملاء</a>
+  <h2 class="text-2xl font-bold text-navy-900 mt-2">{{ ticket.title }}</h2>
+  <div class="text-sm text-slate-500 mt-1">
+    العميل: <a class="hover:text-brand-600" href="{{ url_for('customers.view', customer_id=ticket.customer_id) }}">{{ ticket.customer.name }}</a>
+    — الحالة: <span class="badge {{ ticket.badge_class }}">{{ ticket.status_label_staff_ar }}</span>
+    {% if ticket.priority == 'HIGH' %}<span class="badge badge-overdue">أولوية عالية</span>{% endif %}
+  </div>
+</div>
+
+<div class="card p-5" style="margin-bottom:14px" id="cs-thread">
+  <div style="padding-bottom:12px;border-bottom:1px solid #eef2f7">
+    <strong>{{ ticket.customer.name }}</strong>
+    <span class="text-sm text-slate-500">— {{ ticket.created_at | company_dt('%Y-%m-%d %H:%M') }}</span>
+    <div style="margin-top:6px;line-height:1.8;white-space:pre-line">{{ ticket.description or ticket.title }}</div>
+  </div>
+  {% for c in comments %}
+  <div style="padding:12px 0;border-bottom:1px solid #eef2f7;{{ 'background:#fffbeb;border-radius:10px;padding-inline:12px' if c.is_internal }}">
+    <strong>{{ c.user.full_name if c.user else '' }}</strong>
+    <span class="text-sm text-slate-500">
+      {{ '— العميل' if c.from_client else ('— ملاحظة داخلية، لا يراها العميل' if c.is_internal else '— فريقك') }}
+      · {{ c.created_at | company_dt('%Y-%m-%d %H:%M') }}</span>
+    <div style="margin-top:6px;line-height:1.8;white-space:pre-line">{{ c.content }}</div>
+  </div>
+  {% else %}
+  <div class="text-sm text-slate-500" style="padding:12px 0">لا ردود بعد — ردّك الأول سيصل العميل في بوابته.</div>
+  {% endfor %}
+</div>
+
+<form method="POST" id="cs-reply" class="card p-5"
+      action="{{ url_for('customers.client_support_reply', ticket_id=ticket.id) }}">
+  <label class="block font-bold text-navy-900 mb-2" for="cs-content">ردّك على العميل</label>
+  <textarea id="cs-content" name="content" rows="4" required
+            placeholder="اكتب ردّك — سيظهر للعميل في بوابته…"
+            style="width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:12px;padding:10px 14px;font-family:inherit;font-size:15px;margin-bottom:12px"></textarea>
+  <label class="text-sm text-slate-600" style="display:flex;gap:8px;align-items:center;min-height:36px;margin-bottom:10px">
+    <input type="checkbox" name="is_internal" value="1">
+    ملاحظة داخلية للفريق فقط — لن يراها العميل
+  </label>
+  <button class="btn-primary" type="submit" style="width:100%;min-height:48px">إرسال الرد</button>
+</form>
+
+<details style="margin-top:14px">
+  <summary style="cursor:pointer;font-weight:700;min-height:32px">تغيير حالة الطلب</summary>
+  <form method="POST" action="{{ url_for('customers.client_support_status', ticket_id=ticket.id) }}"
+        style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center">
+    <select name="status" aria-label="حالة الطلب"
+            style="min-height:46px;border:1px solid #cbd5e1;border-radius:12px;padding:8px 12px;font-family:inherit;background:#fff">
+      <option value="OPEN" {{ 'selected' if ticket.status == 'OPEN' }}>جديدة</option>
+      <option value="IN_PROGRESS" {{ 'selected' if ticket.status == 'IN_PROGRESS' }}>قيد المعالجة</option>
+      <option value="WAITING_ON_CLIENT" {{ 'selected' if ticket.status == 'WAITING_ON_CLIENT' }}>بانتظار رد العميل</option>
+      <option value="RESOLVED" {{ 'selected' if ticket.status == 'RESOLVED' }}>تم الحل</option>
+      <option value="CLOSED" {{ 'selected' if ticket.status == 'CLOSED' }}>مغلقة</option>
+    </select>
+    <button class="btn-secondary" type="submit" style="min-height:46px">حفظ الحالة</button>
+    <span class="text-sm text-slate-500">الحالة الجديدة تظهر للعميل في بوابته.</span>
+  </form>
+</details>
+<div id="cs-toast" role="status"
+     style="position:fixed;bottom:18px;inset-inline-start:50%;transform:translateX(50%);background:#0f172a;color:#fff;border-radius:12px;padding:12px 20px;font-size:14.5px;z-index:60;display:none;max-width:92vw;text-align:center"></div>
+<script>
+(function(){
+  var toast=document.getElementById('cs-toast');
+  function show(msg){toast.textContent=msg;toast.style.display='block';
+    setTimeout(function(){toast.style.display='none';},4500);}
+  var f=document.getElementById('cs-reply');
+  f.addEventListener('submit',function(ev){
+    ev.preventDefault();
+    var btn=f.querySelector('button[type=submit]'); btn.disabled=true;
+    fetch(f.action,{method:'POST',body:new FormData(f),
+      headers:{'X-Requested-With':'fetch'}})
+      .then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j};});})
+      .then(function(res){
+        show(res.j.message||'تم.'); btn.disabled=false;
+        if(res.ok && res.j.comment){
+          var d=document.createElement('div');
+          d.style.cssText='padding:12px 0;border-bottom:1px solid #eef2f7'
+            +(res.j.comment.is_internal?';background:#fffbeb;border-radius:10px;padding-inline:12px':'');
+          var head=document.createElement('strong');
+          head.textContent=res.j.comment.author;
+          var meta=document.createElement('span');
+          meta.className='text-sm text-slate-500';
+          meta.textContent=(res.j.comment.is_internal
+            ?' — ملاحظة داخلية، لا يراها العميل':' — فريقك')
+            +' · '+res.j.comment.created_at;
+          var body=document.createElement('div');
+          body.style.cssText='margin-top:6px;line-height:1.8;white-space:pre-line';
+          body.textContent=res.j.comment.content;
+          d.appendChild(head); d.appendChild(meta); d.appendChild(body);
+          document.getElementById('cs-thread').appendChild(d);
+          f.reset();
+        }
+      })
+      .catch(function(){btn.disabled=false;
+        show('تعذّر الإرسال الآن. تحقق من اتصالك ثم حاول مرة أخرى.');});
+  });
+})();
+</script>
+{% endblock %}

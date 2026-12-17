@@ -1,0 +1,42 @@
+{# MARSOUD-CLIENT-PORTAL-UNIFIED-01 — shared portal header: the
+   COMPANY's identity (logo/brand colour/name), one clear primary
+   action per screen passed in as primary_url/primary_label. #}
+<style>
+.cp{--cp-brand:{{ company.invoice_brand_color or '#059669' }}}
+.cp-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.cp-logo{height:52px;width:auto;max-width:170px;object-fit:contain;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:4px}
+.cp-title{font-size:22px;font-weight:800;color:#0f172a;margin:0}
+.cp-sub{font-size:13.5px;color:#475569;margin-top:2px;line-height:1.6}
+.cp-btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:10px 22px;border-radius:12px;background:var(--cp-brand);color:#fff;font-weight:700;font-size:15px;border:0;cursor:pointer;text-decoration:none}
+.cp-btn:hover{filter:brightness(.94)}
+.cp-btn-ghost{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:10px 20px;border-radius:12px;background:#fff;color:#334155;font-weight:700;font-size:14.5px;border:1px solid #cbd5e1;cursor:pointer;text-decoration:none}
+.cp-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:900px){.cp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.cp-grid{grid-template-columns:1fr}}
+.cp-card{display:block;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:18px;text-decoration:none;color:inherit}
+a.cp-card:hover{border-color:var(--cp-brand);box-shadow:0 4px 14px rgba(15,23,42,.07)}
+.cp-card h3{margin:0 0 6px;font-size:16px;font-weight:800;color:#0f172a}
+.cp-muted{color:#64748b;font-size:13px;line-height:1.7}
+.cp-num{font-size:26px;font-weight:800;color:#0f172a}
+.cp-bar{background:#e2e8f0;border-radius:8px;height:10px;overflow:hidden;margin:8px 0}
+.cp-bar>div{background:var(--cp-brand);height:100%;border-radius:8px}
+.cp-search{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.cp-search input[type=search]{flex:1;min-width:180px;min-height:46px;border:1px solid #cbd5e1;border-radius:12px;padding:8px 14px;font-size:15px;font-family:inherit}
+.cp-search select{min-height:46px;border:1px solid #cbd5e1;border-radius:12px;padding:8px 12px;font-size:14.5px;font-family:inherit;background:#fff}
+.cp-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.cp-tab{min-height:44px;display:inline-flex;align-items:center;padding:8px 18px;border-radius:999px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:700;text-decoration:none;font-size:14.5px}
+.cp-tab.on{background:var(--cp-brand);border-color:var(--cp-brand);color:#fff}
+.cp-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 0;border-bottom:1px solid #eef2f7}
+.cp-row:last-child{border-bottom:0}
+.cp-alert{background:#fffbeb;border:1px solid #fde68a;border-radius:16px;padding:16px 18px;margin-bottom:14px}
+.cp-toast{position:fixed;bottom:18px;inset-inline-start:50%;transform:translateX(50%);background:#0f172a;color:#fff;border-radius:12px;padding:12px 20px;font-size:14.5px;z-index:60;display:none;max-width:92vw;text-align:center}
+</style>
+<div class="cp">
+<div class="cp-head">
+  {% if company.logo_path %}<img class="cp-logo" src="{{ company.logo_path }}" alt="شعار {{ company.display_name }}">{% endif %}
+  <div style="flex:1;min-width:200px">
+    <h2 class="cp-title">{{ title }}</h2>
+    <div class="cp-sub">{{ subtitle }}</div>
+  </div>
+  {% if primary_url %}<a class="cp-btn" href="{{ primary_url }}">{{ primary_label }}</a>{% endif %}
+</div>

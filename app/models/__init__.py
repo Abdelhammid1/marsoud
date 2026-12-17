@@ -241,6 +241,12 @@ from app.models.manufacturing import (
     WorkOrderConsumption,
 )
 from app.models.invitation import Invitation
+# MARSOUD-CLIENT-PORTAL-UNIFIED-01 (Abdelhamid 2026-12-17).
+from app.models.client_portal import (
+    ClientSupportTicket, ClientSupportComment,
+    ALL_CLIENT_TICKET_STATUSES, CLIENT_TICKET_PRIORITIES,
+    CLIENT_TICKET_PRIORITY_LABELS_AR,
+)
 from app.models.agent_chat import AgentMessage
 from app.models.agent_conversation import AgentConversation
 from app.models.agent_proposal import (

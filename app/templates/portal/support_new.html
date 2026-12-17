@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block page_title %}طلب دعم جديد — {{ company.display_name }}{% endblock %}
+{% block content %}
+{% with title='طلب دعم جديد',
+        subtitle='اشرح ما تحتاجه وسيرد عليك فريق ' ~ company.display_name ~ ' داخل البوابة.',
+        primary_url=None, primary_label=None %}
+  {% include "portal/_head.html" %}
+{% endwith %}
+<form method="POST" class="card p-5" style="max-width:680px">
+  <label style="display:block;font-weight:700;margin-bottom:6px" for="cp-title">عنوان الطلب</label>
+  <input id="cp-title" name="title" required maxlength="200" value="{{ form.get('title','') }}"
+         placeholder="مثال: سؤال عن فاتورة الشهر الماضي"
+         style="width:100%;box-sizing:border-box;min-height:48px;border:1px solid #cbd5e1;border-radius:12px;padding:10px 14px;font-family:inherit;font-size:15px;margin-bottom:14px">
+  <label style="display:block;font-weight:700;margin-bottom:6px" for="cp-desc">التفاصيل</label>
+  <textarea id="cp-desc" name="description" rows="5"
+            placeholder="اكتب التفاصيل التي تساعد الفريق على الرد بسرعة…"
+            style="width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:12px;padding:10px 14px;font-family:inherit;font-size:15px;margin-bottom:14px">{{ form.get('description','') }}</textarea>
+  <details style="margin-bottom:16px">
+    <summary style="cursor:pointer;font-weight:700;min-height:32px">خيارات إضافية</summary>
+    <label style="display:block;margin:10px 0 6px" for="cp-prio">الأولوية</label>
+    <select id="cp-prio" name="priority"
+            style="min-height:46px;border:1px solid #cbd5e1;border-radius:12px;padding:8px 12px;font-family:inherit;background:#fff">
+      <option value="LOW">منخفضة</option>
+      <option value="MEDIUM" selected>متوسطة</option>
+      <option value="HIGH">عالية — أحتاج ردًا سريعًا</option>
+    </select>
+  </details>
+  <button class="cp-btn" type="submit" style="width:100%">إرسال الطلب</button>
+</form>
+</div>
+{% endblock %}

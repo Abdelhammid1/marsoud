@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}بوابة العميل{% endblock %}
+{% block content %}
+{% with title='بوابة العميل متوقفة حاليًا',
+        subtitle='أوقفت ' ~ company.display_name ~ ' بوابة العملاء مؤقتًا، فلا يمكن عرض مشاريعك أو فواتيرك هنا الآن. بياناتك محفوظة كما هي.',
+        primary_url=None, primary_label=None %}
+  {% include "portal/_head.html" %}
+{% endwith %}
+{{ ui.empty_state("تواصل مع فريق الشركة مباشرة",
+     sub="إن احتجت فاتورة أو متابعة مشروع، راسل فريق " ~ company.display_name ~ " بالطريقة المعتادة بينكما، وسيعيدون تفعيل البوابة متى جاهزت.",
+     icon="🌐") }}
+</div>
+{% endblock %}

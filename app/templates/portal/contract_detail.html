@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}{{ contract.title }} — {{ company.display_name }}{% endblock %}
+{% block content %}
+{% with title=contract.title,
+        subtitle=responsibility.label ~ (' — متبقٍ ' ~ responsibility.days_left ~ ' يوم عمل للمراجعة' if responsibility.days_left is not none and responsibility.holder == 'client' else ''),
+        primary_url=url_for('portal.contracts'), primary_label='كل عقودي' %}
+  {% include "portal/_head.html" %}
+{% endwith %}
+
+<div class="card p-5" style="margin-bottom:14px">
+  <div class="cp-row" style="border:0;padding:0">
+    <div>حالة العقد <span class="badge {{ contract.status.badge_class }}">{{ contract.status.label_ar }}</span></div>
+    <div class="cp-muted">قيمة العقد {{ money_ar(contract.value, contract.currency) }} — بدأ {{ date_ar(contract.start_date) }}</div>
+  </div>
+  <div class="cp-bar"><div style="width:{{ overall_pct }}%"></div></div>
+  <div class="cp-muted">الإنجاز الكلي {{ overall_pct }}٪</div>
+</div>
+
+{% for s in contract.sprints %}
+<div class="card p-5" style="margin-bottom:12px">
+  <div class="cp-row" style="border:0;padding:0">
+    <h3 style="margin:0;font-size:16px;font-weight:800">
+      <span class="badge badge-sent">{{ s.seq }}</span> {{ sprint_name(s) }}</h3>
+    <span class="badge {{ s.status.badge_class }}">{{ s.status.label_ar }}</span>
+  </div>
+  {% if s.goal %}<div class="cp-muted" style="margin-top:6px">{{ s.goal }}</div>{% endif %}
+  <div class="cp-bar"><div style="width:{{ progress[s.id][0] }}%"></div></div>
+  <div class="cp-muted">الإنجاز {{ progress[s.id][0] }}٪
+    {% if s.forecast_end %}— التسليم المتوقع {{ date_ar(s.forecast_end) }}{% endif %}</div>
+
+  {% if s.acceptance_items %}
+  <details style="margin-top:10px" {% if s.status.value == 'in_review' %}open{% endif %}>
+    <summary style="cursor:pointer;font-weight:700;min-height:32px">بنود القبول ({{ s.acceptance_items|length }})</summary>
+    <ul style="margin:8px 0 0;padding-inline-start:20px;line-height:1.9">
+      {% for i in s.acceptance_items|sort(attribute='seq') %}
+      <li>{{ '✅' if i.is_met else '⬜' }} {{ i.text }}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+
+  {% if s.status.value == 'in_review' %}
+  <div class="cp-alert" style="margin:12px 0 0">
+    <strong>هذه المرحلة بانتظار مراجعتك.</strong>
+    <div class="cp-muted">راجع بنود القبول أعلاه، ثم اقبل التسليم أو أرسل ملاحظاتك ليصلحها الفريق ويعيد التسليم.</div>
+    <form method="POST" class="cp-reply-form"
+          action="{{ url_for('portal.contract_reply', contract_id=contract.id, sprint_id=s.id) }}">
+      <textarea name="issues_text" rows="3" placeholder="ملاحظاتك إن وجدت (مطلوبة عند طلب تعديلات)"
+        style="width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:12px;padding:10px 14px;font-family:inherit;font-size:15px;margin:10px 0"></textarea>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="cp-btn" name="reply_type" value="accepted" type="submit">قبول التسليم</button>
+        <button class="cp-btn-ghost" name="reply_type" value="issues" type="submit">إرسال ملاحظات</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% else %}
+{{ ui.empty_state("لا مراحل بعد", sub="ستظهر مراحل تنفيذ العقد هنا فور جدولتها من الفريق.", icon="📄") }}
+{% endfor %}
+
+<div class="card p-5" style="margin-bottom:14px">
+  <h3 style="margin:0 0 4px;font-size:16px;font-weight:800">الدفعات والفواتير</h3>
+  <div class="cp-muted">تستحق كل دفعة بقبول مخرجات المراحل المرتبطة بها، وتُسدد بالطريقة المتفق عليها مع الشركة بعد إصدار فاتورتها.</div>
+  {% for p in contract.payments %}
+  <div class="cp-row">
+    <div><strong>{{ p.title }}</strong>
+      <span class="badge {{ p.status.badge_class }}">{{ p.status.label_ar }}</span>
+      <div class="cp-muted">
+        المراحل: {% for s in payment_sprints[p.id] %}{{ s.seq }}{% if not loop.last %} + {% endif %}{% else %}—{% endfor %}
+        — الاستحقاق {{ date_ar(p.invoice.due_date if p.invoice else p.due_date) if (p.invoice or p.due_date) else 'عند قبول المراحل' }}
+        {% if p.invoice and p.invoice.status.value != 'DRAFT' %}— فاتورة {{ p.invoice.number }}{% endif %}
+      </div></div>
+    <div style="text-align:left">
+      <strong>{{ money_ar(p.amount, contract.currency) }}</strong>
+      {% if p.invoice and p.invoice.status.value != 'DRAFT' and 'invoices' in enabled_sections %}
+      <div><a href="{{ url_for('portal.invoice_detail', invoice_id=p.invoice.id) }}">عرض الفاتورة</a></div>
+      {% endif %}
+    </div>
+  </div>
+  {% else %}
+  <div class="cp-muted" style="padding:12px 0">لا دفعات مجدولة على هذا العقد بعد.</div>
+  {% endfor %}
+</div>
+
+{% if minutes %}
+<div class="card p-5">
+  <h3 style="margin:0 0 4px;font-size:16px;font-weight:800">محاضر قبول هذا العقد</h3>
+  {% for m in minutes %}
+  <div class="cp-row">
+    <div><strong>محضر {{ m.number }}</strong>
+      <div class="cp-muted">{% if m.sprint %}المرحلة {{ m.sprint.seq }} — {% endif %}{{ m.accepted_at | company_dt('%Y-%m-%d') }}</div></div>
+    <a class="cp-btn-ghost" href="{{ url_for('portal.minute_pdf', contract_id=contract.id, minute_id=m.id) }}">تحميل PDF</a>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+<div class="cp-toast" id="cp-toast" role="status"></div>
+</div>
+<script>
+(function(){
+  var toast=document.getElementById('cp-toast');
+  function show(msg){toast.textContent=msg;toast.style.display='block';
+    setTimeout(function(){toast.style.display='none';},4500);}
+  document.querySelectorAll('.cp-reply-form').forEach(function(f){
+    f.addEventListener('submit',function(ev){
+      var btn=ev.submitter; if(!btn) return;
+      ev.preventDefault();
+      var data=new FormData(f); data.set('reply_type',btn.value);
+      btn.disabled=true;
+      fetch(f.action,{method:'POST',body:data,
+        headers:{'X-Requested-With':'fetch'}})
+        .then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j};});})
+        .then(function(res){
+          show(res.j.message||'تم.');
+          if(res.ok){setTimeout(function(){location.reload();},1200);}
+          else{btn.disabled=false;}
+        })
+        .catch(function(){btn.disabled=false;
+          show('تعذّر الإرسال الآن. تحقق من اتصالك ثم حاول مرة أخرى.');});
+    });
+  });
+})();
+</script>
+{% endblock %}

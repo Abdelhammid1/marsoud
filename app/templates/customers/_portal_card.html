@@ -1,0 +1,103 @@
+{# MARSOUD-CLIENT-PORTAL-UNIFIED-01 — portal access card on the
+   customer page: linked accounts, pending invites, invite form. #}
+<div class="card p-6" style="margin-top:16px">
+  <div class="flex items-center justify-between mb-2" style="flex-wrap:wrap;gap:8px">
+    <h2 class="text-xl font-bold text-navy-900">🌐 بوابة العميل</h2>
+    {% if has_permission('client_portal.manage') %}
+    <a href="{{ url_for('customers.portal_settings') }}" class="text-sm text-brand-600 hover:underline">إعدادات البوابة</a>
+    {% endif %}
+  </div>
+  <p class="text-sm text-slate-500 mb-4">
+    حساب بوابة يرى فيه العميل مشاريعه وعقوده وفواتيره وملفاته وطلبات الدعم —
+    بياناته هو فقط، دون دفع إلكتروني.
+  </p>
+
+  {% if not portal_card.enabled %}
+  <div class="bg-amber-50 border border-amber-200 rounded-lg p-4 mb-4 text-sm">
+    بوابة العميل متوقفة حاليًا، فلن يستطيع العميل الدخول.
+    {% if has_permission('client_portal.manage') %}
+    فعّلها من <a class="text-brand-600 hover:underline" href="{{ url_for('customers.portal_settings') }}">إعدادات البوابة</a> أولًا.
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if portal_card.invite_url %}
+  <div class="bg-emerald-50 border border-emerald-200 rounded-lg p-4 mb-4">
+    <div class="font-bold text-emerald-800 text-sm mb-2">رابط الدعوة — انسخه الآن، لن يظهر مرة أخرى هنا</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input readonly value="{{ portal_card.invite_url }}" id="cp-invite-url"
+             style="flex:1;min-width:220px;min-height:44px;border:1px solid #a7f3d0;border-radius:10px;padding:8px 12px;font-size:13px" dir="ltr">
+      <button type="button" class="btn-primary text-sm" style="min-height:44px"
+              onclick="navigator.clipboard.writeText(document.getElementById('cp-invite-url').value);this.textContent='تم النسخ ✓'">نسخ الرابط</button>
+    </div>
+    <div class="text-xs text-slate-500 mt-2">الرابط صالح 7 أيام ولمرة واحدة، ويربط الحساب بهذا العميل فقط.</div>
+  </div>
+  {% endif %}
+
+  {% if portal_card.users %}
+  <h3 class="font-bold text-navy-900 mb-2">حسابات لديها وصول</h3>
+  {% for u in portal_card.users %}
+  <div class="flex items-center justify-between py-2 border-b border-slate-100" style="flex-wrap:wrap;gap:8px">
+    <div>
+      <strong>{{ u.full_name }}</strong>
+      <span class="text-sm text-slate-500" dir="ltr">{{ u.email }}</span>
+      {% if not u.is_active %}<span class="badge badge-cancelled">حساب معطّل</span>{% endif %}
+    </div>
+    {% if has_permission('client_portal.manage') %}
+    <form method="POST" action="{{ url_for('customers.portal_unlink', customer_id=customer.id, user_id=u.id) }}"
+          onsubmit="return confirm('إيقاف وصول {{ u.full_name }} إلى بوابة هذا العميل؟ لن يستطيع الدخول بعد ذلك، وبيانات العميل لا تتأثر.')">
+      <input type="hidden" name="confirm_guard" value="1">
+      <button class="btn-secondary text-sm" style="min-height:40px">إيقاف الوصول</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="text-sm text-slate-500 mb-2">لا حساب بوابة لهذا العميل بعد — ادعُه بالأسفل ليبدأ المتابعة بنفسه.</div>
+  {% endif %}
+
+  {% if portal_card.invites %}
+  <h3 class="font-bold text-navy-900 mt-4 mb-2">دعوات بانتظار القبول</h3>
+  {% for inv in portal_card.invites %}
+  <div class="flex items-center justify-between py-2 border-b border-slate-100" style="flex-wrap:wrap;gap:8px">
+    <div><span dir="ltr">{{ inv.email }}</span>
+      <span class="text-xs text-slate-500">— تنتهي {{ inv.expires_at | company_dt('%Y-%m-%d') }}</span></div>
+    {% if has_permission('client_portal.manage') %}
+    <form method="POST" action="{{ url_for('customers.portal_invite_revoke', customer_id=customer.id, invitation_id=inv.id) }}"
+          onsubmit="return confirm('إلغاء هذه الدعوة؟ لن يعمل رابطها بعد ذلك.')">
+      <input type="hidden" name="confirm_guard" value="1">
+      <button class="btn-secondary text-sm" style="min-height:40px">إلغاء الدعوة</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  {% if has_permission('client_portal.manage') %}
+  <form method="POST" action="{{ url_for('customers.portal_invite', customer_id=customer.id) }}"
+        style="margin-top:16px">
+    <label class="block text-sm font-bold text-navy-900 mb-2" for="cp-invite-email">دعوة العميل إلى البوابة</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input id="cp-invite-email" name="email" type="email" required
+             value="{{ customer.email or '' }}" placeholder="بريد العميل"
+             style="flex:1;min-width:220px;min-height:46px;border:1px solid #cbd5e1;border-radius:12px;padding:8px 14px;font-family:inherit">
+      <button class="btn-primary" type="submit" style="min-height:46px">إنشاء الدعوة</button>
+    </div>
+    <label class="text-sm text-slate-600" style="display:flex;gap:8px;align-items:center;margin-top:10px;min-height:32px">
+      <input type="checkbox" name="send_email" value="1" checked>
+      إرسال رابط الدعوة لبريد العميل أيضًا
+    </label>
+    <div class="text-xs text-slate-500">بريد عضو في فريقك لا يصلح — حساب العميل منفصل تمامًا عن حسابات الفريق.</div>
+  </form>
+  {% endif %}
+
+  {% if portal_card.tickets and has_permission('client_portal.support') %}
+  <h3 class="font-bold text-navy-900 mt-5 mb-2">أحدث طلبات دعم العميل</h3>
+  {% for t in portal_card.tickets %}
+  <div class="flex items-center justify-between py-2 border-b border-slate-100" style="flex-wrap:wrap;gap:8px">
+    <a href="{{ url_for('customers.client_support_detail', ticket_id=t.id) }}" class="font-semibold hover:text-brand-600">{{ t.title }}</a>
+    <span class="badge {{ t.badge_class }}">{{ t.status_label_staff_ar }}</span>
+  </div>
+  {% endfor %}
+  {% endif %}
+</div>

@@ -226,6 +226,10 @@ SUB_ITEM_CATALOG = {
         ("pos.index", "نقطة البيع", "🛒"),
         ("invoices.index", "الفواتير", "🧾"),
         ("customers.index", "العملاء", "👥"),
+        # MARSOUD-CLIENT-PORTAL-UNIFIED-01 (backfilled in p136 for
+        # plans that already carry customers.index)
+        ("customers.portal_settings", "بوابة العميل", "🌐"),
+        ("customers.client_support", "دعم العملاء", "🎧"),
         # MARSOUD-PLAN-SUBITEMS-27 (2026-08-09). Note the label
         # collision with purchases/recurring_bills.index — that's
         # the purchases side; this one is the sales side and it's

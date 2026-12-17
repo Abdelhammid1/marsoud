@@ -1,0 +1,48 @@
+{% extends "admin/base.html" %}
+{% block page_title %}بوابة العملاء — إدارة المنصة{% endblock %}
+{% block content %}
+{# MARSOUD-CLIENT-PORTAL-UNIFIED-01 (Abdelhamid 2026-12-17) #}
+<h2>🌐 بوابة العملاء الموحدة</h2>
+<p>كل شركة تدير بوابة عملائها (دعوات من صفحة العميل، أقسام ظاهرة، دعم عملاء)
+  من إعداداتها؛ هنا رؤية عبر الشركات ومفتاح إيقاف منصّي لكل شركة لا تستطيع
+  الشركة تجاوزه — الإيقاف يغلق حسابات البوابة وروابط بوابة العقود معًا.
+  لا دفع إلكتروني داخل البوابة.</p>
+<div class="card p-6 mb-4">
+  <p>شركات: {{ stats.companies }} · بوابتها تعمل: {{ stats.enabled }}
+     · حسابات عميل مرتبطة: {{ stats.linked }}
+     · طلبات دعم عملاء مفتوحة: {{ stats.open_tickets }}</p>
+</div>
+<div class="card p-6">
+  <table class="data-table">
+    <thead><tr>
+      <th>الشركة</th><th>حالة البوابة</th><th>الأقسام الظاهرة</th>
+      <th>حسابات مرتبطة</th><th>دعوات معلّقة</th><th>دعم مفتوح</th>
+      <th>مفتاح المنصة</th>
+    </tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td>{{ r.company.name }} (#{{ r.company.id }})</td>
+        <td>{% if r.superadmin_disabled %}<strong class="text-rose-600">موقوفة من المنصة</strong>
+            {% elif r.company_enabled %}<strong>مفعّلة</strong>
+            {% else %}موقوفة من الشركة{% endif %}</td>
+        <td>{% for k in r.sections %}{{ section_labels[k] }}{% if not loop.last %}، {% endif %}{% else %}لا أقسام{% endfor %}</td>
+        <td>{{ r.linked_users }}</td>
+        <td>{{ r.pending_invites }}</td>
+        <td>{{ r.open_tickets }}</td>
+        <td>
+          <form method="POST" action="{{ url_for('superadmin.client_portal_toggle', company_id=r.company.id) }}"
+                onsubmit="return confirm('{{ 'إعادة السماح ببوابة عملاء' if r.superadmin_disabled else 'إيقاف بوابة عملاء' }} شركة {{ r.company.name }} من المنصة؟{{ '' if r.superadmin_disabled else ' لن يستطيع عملاؤها الدخول وستتوقف روابط بوابة العقود.' }}')">
+            <button class="btn-secondary text-xs" style="min-height:36px">
+              {{ '▶️ إعادة سماح' if r.superadmin_disabled else '⏸️ إيقاف منصّي' }}
+            </button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7">لا شركات.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -2263,6 +2263,54 @@ def budgets_toggle(company_id):
     return redirect(url_for("superadmin.budgets_index"))
 
 
+# ─── MARSOUD-CLIENT-PORTAL-UNIFIED-01 (Abdelhamid 2026-12-17) ──────
+# Superadmin layer: every company's client-portal state (linked
+# client accounts, pending invites, open client-support tickets,
+# enabled sections) + a platform kill switch per company that the
+# company cannot override (blocks account portal AND guest links).
+@bp.route("/client-portal")
+@login_required
+@superadmin_required
+def client_portal_index():
+    from app.services.client_portal import (
+        SECTION_LABELS_AR, superadmin_overview)
+    rows = superadmin_overview()
+    stats = {
+        "companies": len(rows),
+        "enabled": sum(1 for r in rows if r["enabled"]),
+        "linked": sum(r["linked_users"] for r in rows),
+        "open_tickets": sum(r["open_tickets"] for r in rows),
+    }
+    return render_template("admin/client_portal.html", rows=rows,
+                           stats=stats,
+                           section_labels=SECTION_LABELS_AR)
+
+
+@bp.route("/client-portal/<int:company_id>/toggle", methods=["POST"])
+@login_required
+@superadmin_required
+def client_portal_toggle(company_id):
+    from app.models import Company
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.client_portal_index"))
+    company.client_portal_superadmin_disabled = not bool(
+        company.client_portal_superadmin_disabled)
+    db.session.commit()
+    log_platform_action(
+        "client_portal_toggle", target_company_id=company_id,
+        actor_id=current_user.id,
+        details=("disabled" if
+                 company.client_portal_superadmin_disabled
+                 else "enabled"))
+    flash(f"بوابة عملاء شركة {company.name}: "
+          + ("موقوفة من المنصة" if
+             company.client_portal_superadmin_disabled else "مسموحة"),
+          "success")
+    return redirect(url_for("superadmin.client_portal_index"))
+
+
 @bp.route("/feature-flags", methods=["GET", "POST"])
 @login_required
 @superadmin_required

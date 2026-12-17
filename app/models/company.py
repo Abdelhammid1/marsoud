@@ -127,6 +127,19 @@ class Company(db.Model):
         db.Integer, default=90, nullable=False)
     budgets_superadmin_disabled = db.Column(
         db.Boolean, default=False, nullable=False)
+    # MARSOUD-CLIENT-PORTAL-UNIFIED-01 (Abdelhamid 2026-12-17) — the
+    # unified client portal (/portal/): company on/off, superadmin
+    # kill switch the company cannot override, and which sections the
+    # client sees (CSV of projects/contracts/invoices/quotes/files/
+    # support; empty/NULL = all sections).
+    client_portal_enabled = db.Column(
+        db.Boolean, default=True, nullable=False)
+    client_portal_superadmin_disabled = db.Column(
+        db.Boolean, default=False, nullable=False)
+    client_portal_sections = db.Column(
+        db.String(200),
+        default="projects,contracts,invoices,quotes,files,support",
+        nullable=False)
     weekend_days = db.Column(db.String(20))  # CSV of Python weekday ints, "4,5" = Fri,Sat
     timezone = db.Column(db.String(50), default="Asia/Riyadh")
     parent_id = db.Column(db.Integer, db.ForeignKey("companies.id"))  # sub-company hierarchy

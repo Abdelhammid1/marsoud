@@ -1,32 +1,85 @@
 {% extends "base.html" %}
-{% block page_title %}بوابة العميل — {{ customer.name }}{% endblock %}
+{% import '_macros.html' as ui %}
+{% block page_title %}بوابتي — {{ company.display_name }}{% endblock %}
 {% block content %}
-<div class="mb-5">
-  <h2 class="text-2xl font-bold text-navy-900">مرحباً {{ customer.name }} 👋</h2>
-  <p class="text-sm text-slate-500 mt-1">تجد بالأسفل جميع مشاريعك مع حالتها ونسبة إنجازها.</p>
+{% with title='مرحبًا ' ~ customer.name,
+        subtitle='كل ما يخصك لدى ' ~ company.display_name ~ ' في مكان واحد: مشاريعك وعقودك وفواتيرك وملفاتك وطلبات الدعم.',
+        primary_url=(url_for('portal.support_new') if 'support' in enabled_sections else None),
+        primary_label='طلب دعم جديد' %}
+  {% include "portal/_head.html" %}
+{% endwith %}
+
+{% if summary.waiting_reviews %}
+<div class="cp-alert">
+  <h3 style="margin:0 0 6px;font-size:16px;font-weight:800">⏳ تسليم بانتظار مراجعتك</h3>
+  {% for c, s in summary.waiting_reviews %}
+  <div class="cp-row">
+    <div><strong>{{ c.title }}</strong>
+      <div class="cp-muted">المرحلة {{ s.seq }} — راجع بنود القبول ثم اقبل التسليم أو أرسل ملاحظاتك.</div></div>
+    <a class="cp-btn" href="{{ url_for('portal.contract_detail', contract_id=c.id) }}">مراجعة التسليم</a>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="cp-grid">
+  {% if 'projects' in enabled_sections %}
+  <a class="cp-card" href="{{ url_for('portal.projects') }}">
+    <h3>📁 مشاريعي</h3>
+    <div class="cp-num">{{ summary.projects|length }}</div>
+    <div class="cp-muted">{% for p in summary.projects[:3] %}{{ p.name }}{% if not loop.last %}، {% endif %}{% else %}لا مشاريع بعد — ستظهر هنا عند بدء أول مشروع.{% endfor %}</div>
+  </a>
+  {% endif %}
+  {% if 'contracts' in enabled_sections %}
+  <a class="cp-card" href="{{ url_for('portal.contracts') }}">
+    <h3>📄 عقودي</h3>
+    <div class="cp-num">{{ summary.contracts|length }}</div>
+    <div class="cp-muted">{% for c in summary.contracts[:3] %}{{ c.title }}{% if not loop.last %}، {% endif %}{% else %}لا عقود بعد.{% endfor %}</div>
+  </a>
+  {% endif %}
+  {% if 'invoices' in enabled_sections %}
+  <a class="cp-card" href="{{ url_for('portal.invoices') }}">
+    <h3>🧾 فواتيري</h3>
+    <div class="cp-num">{{ summary.open_invoices|length }}</div>
+    <div class="cp-muted">{% if summary.open_invoices %}فاتورة بانتظار السداد — افتحها لمعرفة المبلغ والموعد وتحميل نسختها.{% else %}لا فواتير بانتظار السداد حاليًا.{% endif %}</div>
+  </a>
+  {% endif %}
+  {% if 'quotes' in enabled_sections %}
+  <a class="cp-card" href="{{ url_for('portal.invoices', tab='quotes') }}">
+    <h3>💬 عروض الأسعار</h3>
+    <div class="cp-num">{{ summary.quotes|length }}</div>
+    <div class="cp-muted">العروض المُعدّة لك، مع نسخة PDF لكل عرض.</div>
+  </a>
+  {% endif %}
+  {% if 'files' in enabled_sections %}
+  <a class="cp-card" href="{{ url_for('portal.files') }}">
+    <h3>🗂️ ملفاتي</h3>
+    <div class="cp-num">{{ summary.files|length }}</div>
+    <div class="cp-muted">الملفات التي شاركها معك الفريق على مشاريعك.</div>
+  </a>
+  {% endif %}
+  {% if 'support' in enabled_sections %}
+  <a class="cp-card" href="{{ url_for('portal.support') }}">
+    <h3>🎧 طلبات الدعم</h3>
+    <div class="cp-num">{{ summary.open_tickets|length }}</div>
+    <div class="cp-muted">{% if summary.open_tickets %}طلب مفتوح — تابع رد الفريق هنا.{% else %}لا طلبات مفتوحة. احتجت شيئًا؟ افتح طلبًا جديدًا.{% endif %}</div>
+  </a>
+  {% endif %}
 </div>
 
-<div class="grid grid-cols-2 gap-4">
-  {% for p in projects %}
-  <a href="{{ url_for('portal.project_detail', project_id=p.id) }}" class="card p-5 hover:border-brand-500 transition block">
-    <div class="flex items-center justify-between mb-3">
-      <h3 class="font-bold text-navy-900">{{ p.name }}</h3>
-      <span class="badge {{ p.status.badge_class }}">{{ p.status.label_ar }}</span>
-    </div>
-    <div class="text-sm text-slate-500 mb-3">{{ p.type }}</div>
-    <div class="mb-2">
-      <div class="flex items-center justify-between text-xs mb-1">
-        <span>التقدم</span>
-        <span class="font-mono font-bold">{{ "%.0f"|format(p.progress_pct) }}%</span>
-      </div>
-      <div class="bg-slate-100 rounded-full h-2 overflow-hidden">
-        <div class="bg-gradient-to-l from-brand-400 to-brand-700 h-full" style="width: {{ p.progress_pct }}%"></div>
-      </div>
-    </div>
-    <div class="text-xs text-slate-500 font-mono">{{ p.start_date.isoformat() }} → {{ p.end_date.isoformat() }}</div>
-  </a>
-  {% else %}
-  <div class="col-span-2 card p-8 text-center text-slate-500">لا توجد مشاريع بعد.</div>
+{% if summary.open_invoices and 'invoices' in enabled_sections %}
+<div class="card p-5" style="margin-top:14px">
+  <h3 style="margin:0 0 4px;font-size:16px;font-weight:800">فواتير بانتظار السداد</h3>
+  <div class="cp-muted">السداد يتم بالطريقة المتفق عليها مع الشركة — البوابة للاطّلاع والتحميل فقط.</div>
+  {% for inv in summary.open_invoices[:5] %}
+  <div class="cp-row">
+    <div><strong>فاتورة {{ inv.number }}</strong>
+      <span class="badge {{ invoice_badge.get(inv.status.value, 'badge-draft') }}">{{ invoice_labels.get(inv.status.value, '') }}</span>
+      <div class="cp-muted">الاستحقاق {{ date_ar(inv.due_date) }} — المتبقي {{ money_ar(inv.balance, inv.currency) }}</div></div>
+    <a class="cp-btn-ghost" href="{{ url_for('portal.invoice_detail', invoice_id=inv.id) }}">عرض الفاتورة</a>
+  </div>
   {% endfor %}
+</div>
+{% endif %}
 </div>
 {% endblock %}

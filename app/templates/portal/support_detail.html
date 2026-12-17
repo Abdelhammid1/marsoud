@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block page_title %}{{ ticket.title }} — طلبات الدعم{% endblock %}
+{% block content %}
+{% with title=ticket.title,
+        subtitle='طلب دعم لدى ' ~ company.display_name ~ ' — الحالة: ' ~ ticket.status_label_ar,
+        primary_url=url_for('portal.support'), primary_label='كل طلباتي' %}
+  {% include "portal/_head.html" %}
+{% endwith %}
+
+<div class="card p-5" style="margin-bottom:14px" id="cp-thread">
+  <div style="padding-bottom:12px;border-bottom:1px solid #eef2f7">
+    <strong>{{ customer.name }}</strong>
+    <span class="cp-muted">— {{ ticket.created_at | company_dt('%Y-%m-%d %H:%M') }}</span>
+    <div style="margin-top:6px;line-height:1.8;white-space:pre-line">{{ ticket.description or ticket.title }}</div>
+  </div>
+  {% for c in comments %}
+  <div style="padding:12px 0;border-bottom:1px solid #eef2f7">
+    <strong>{{ c.user.full_name if c.user else '' }}</strong>
+    <span class="cp-muted">{{ '— أنت' if c.from_client else '— فريق ' ~ company.display_name }} · {{ c.created_at | company_dt('%Y-%m-%d %H:%M') }}</span>
+    <div style="margin-top:6px;line-height:1.8;white-space:pre-line">{{ c.content }}</div>
+  </div>
+  {% else %}
+  <div class="cp-muted" style="padding:12px 0">لم يرد الفريق بعد — سيظهر الرد هنا، ويمكنك إضافة تفاصيل بالأسفل.</div>
+  {% endfor %}
+</div>
+
+<form method="POST" id="cp-reply" class="card p-5"
+      action="{{ url_for('portal.support_reply', ticket_id=ticket.id) }}">
+  <label style="display:block;font-weight:700;margin-bottom:6px" for="cp-content">ردّك</label>
+  <textarea id="cp-content" name="content" rows="4" required
+            placeholder="اكتب رسالتك للفريق…"
+            style="width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:12px;padding:10px 14px;font-family:inherit;font-size:15px;margin-bottom:12px"></textarea>
+  <button class="cp-btn" type="submit" style="width:100%">إرسال الرد</button>
+</form>
+
+<details style="margin-top:14px">
+  <summary style="cursor:pointer;font-weight:700;min-height:32px">خيارات الطلب</summary>
+  <form method="POST" action="{{ url_for('portal.support_status', ticket_id=ticket.id) }}"
+        style="margin-top:10px" id="cp-status-form">
+    {% if ticket.is_open %}
+    <input type="hidden" name="status" value="CLOSED">
+    <button class="cp-btn-ghost" type="submit">إغلاق الطلب — تم حل مشكلتي</button>
+    {% else %}
+    <input type="hidden" name="status" value="OPEN">
+    <button class="cp-btn-ghost" type="submit">إعادة فتح الطلب</button>
+    {% endif %}
+  </form>
+</details>
+<div class="cp-toast" id="cp-toast" role="status"></div>
+</div>
+<script>
+(function(){
+  var toast=document.getElementById('cp-toast');
+  function show(msg){toast.textContent=msg;toast.style.display='block';
+    setTimeout(function(){toast.style.display='none';},4500);}
+  var f=document.getElementById('cp-reply');
+  f.addEventListener('submit',function(ev){
+    ev.preventDefault();
+    var btn=f.querySelector('button[type=submit]'); btn.disabled=true;
+    fetch(f.action,{method:'POST',body:new FormData(f),
+      headers:{'X-Requested-With':'fetch'}})
+      .then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j};});})
+      .then(function(res){
+        show(res.j.message||'تم.');
+        btn.disabled=false;
+        if(res.ok && res.j.comment){
+          var d=document.createElement('div');
+          d.style.cssText='padding:12px 0;border-bottom:1px solid #eef2f7';
+          var head=document.createElement('strong');
+          head.textContent=res.j.comment.author;
+          var meta=document.createElement('span');
+          meta.className='cp-muted';
+          meta.textContent=' — أنت · '+res.j.comment.created_at;
+          var body=document.createElement('div');
+          body.style.cssText='margin-top:6px;line-height:1.8;white-space:pre-line';
+          body.textContent=res.j.comment.content;
+          d.appendChild(head); d.appendChild(meta); d.appendChild(body);
+          document.getElementById('cp-thread').appendChild(d);
+          f.reset();
+        }
+      })
+      .catch(function(){btn.disabled=false;
+        show('تعذّر الإرسال الآن. تحقق من اتصالك ثم حاول مرة أخرى.');});
+  });
+  var sf=document.getElementById('cp-status-form');
+  sf.addEventListener('submit',function(ev){
+    var closing=sf.querySelector('input[name=status]').value==='CLOSED';
+    if(closing && !confirm('إغلاق الطلب يعني أن مشكلتك حُلّت. يمكنك إعادة فتحه لاحقًا إن احتجت. متابعة؟')){
+      ev.preventDefault();
+    }
+  });
+})();
+</script>
+{% endblock %}
