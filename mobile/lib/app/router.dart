@@ -14,6 +14,7 @@ import '../features/custody/custody_screen.dart';
 import '../features/daily_reports/daily_report_detail_screen.dart';
 import '../features/daily_reports/daily_reports_screen.dart';
 import '../features/company/company_screens.dart';
+import '../features/contracts/contracts_screen.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/files/files_screen.dart';
 import '../features/home/home_shell.dart';
@@ -110,9 +111,15 @@ final routerProvider = Provider<GoRouter>((ref) {
               conversationId: int.parse(state.pathParameters['id']!),
             ),
           ),
+          // MARSOUD-MOBILE-CONTRACTS-01 — real contracts board.
           GoRoute(path: '/contracts',
-              builder: (_, __) =>
-                  const ModuleScreen(moduleKey: 'contracts')),
+              builder: (_, __) => const ContractsScreen()),
+          GoRoute(
+            path: '/contracts/:id',
+            builder: (context, state) => ContractDetailScreen(
+              contractId: int.parse(state.pathParameters['id']!),
+            ),
+          ),
           // MARSOUD-MOBILE-INVOICES-01 — real invoices + collection.
           GoRoute(
             path: '/invoices',

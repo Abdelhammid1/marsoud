@@ -4,8 +4,8 @@
 // customers (new /api/v1/customers). Invoices + collection are
 // real since MARSOUD-MOBILE-INVOICES-01 (features/invoices/).
 // WhatsApp is real since MARSOUD-MOBILE-WHATSAPP-01
-// (features/whatsapp/). Contracts get an honest guided screen
-// (no fake data) until their API batch lands.
+// (features/whatsapp/). Contracts are real since
+// MARSOUD-MOBILE-CONTRACTS-01 (features/contracts/).
 // «المزيد» lists every Marsoud module; each card opens a live
 // screen or its guided module screen — never a dead card.
 import 'package:flutter/material.dart';
@@ -331,8 +331,9 @@ const _modules = <String, _ModuleInfo>{
     'العقود وتشغيل المشاريع',
     'سبرنتات وقبول العميل ودفعات ومحاضر قبول، بحارس تأكيد قبل أي إجراء خارجي.',
     Icons.description_outlined,
-    'العقود تعمل على الويب الآن، وشاشات الموبايل في دفعة العقود. مهام ومشاريع العقد متاحة لك هنا:',
+    'العقود متاحة على الموبايل الآن: لوحة وسبرنتات وقبول ودفعات.',
     [
+      ('العقود', 'لوحة العقود والسبرنتات والدفعات', Icons.description_outlined, '/contracts'),
       ('المشاريع', 'مشاريع الشركة ومهامها', Icons.folder_outlined, '/projects'),
       ('مهامي', 'مهامك المفتوحة اليوم', Icons.check_circle_outline, '/tasks'),
       ('العملاء', 'عملاء العقود وأرصدتهم', Icons.people_outline, '/customers'),

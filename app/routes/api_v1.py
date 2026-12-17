@@ -1575,6 +1575,561 @@ def whatsapp_conversation_add_note(conv_id):
         "created_at": _iso(note.created_at)}}), 201
 
 
+# ─── Contracts (mobile) ─────────────────────────────────────────
+# MARSOUD-MOBILE-CONTRACTS-01 (Abdelhamid 2026-12-17) — batch 3:
+# contracts on mobile. Thin JSON surface over the SAME web
+# contracts services (services/contracts.py): dashboard board,
+# responsibility (waiting client review / in execution with us /
+# waiting payment), delivery gate, client-reply recording,
+# acceptance -> payment due at acceptance + draft invoice due
+# within payment_terms (5 business days default) from issue,
+# acceptance minutes — no parallel contract logic here. Company
+# isolation in every query; access via can_access("contracts.index")
+# (role permission + plan module/sub-item + overrides, same
+# decision as web), writes additionally require contracts.manage
+# exactly like the web routes, and every external/financial
+# action needs an explicit confirm:true (manual-action guard,
+# MARSOUD-CONTRACTS-GUARD-01) plus a documented guard_reason when
+# overriding the natural flow (acceptance before delivery or with
+# unmet acceptance items, delivery past the delivery gate).
+_CONTRACT_FILTERS = ("all", "waiting_client", "waiting_us",
+                     "waiting_payment", "overdue")
+
+
+def _contracts_access_or_error(write=False):
+    from app.services.access import can_access
+    allowed, reason = can_access("contracts.index", current_user,
+                                 g.active_company)
+    if not allowed:
+        return _err("contracts access denied", 403, reason=reason)
+    if write and not has_permission("contracts.manage"):
+        return _err("contracts.manage permission required", 403,
+                    reason="permission")
+    return None
+
+
+def _contract_bucket(contract):
+    """Board bucket from live sprint/payment state (same states
+    services.contracts.responsibility reports, split so waiting
+    review and waiting payment are separate mobile filters)."""
+    from app.models import PaymentStatus, SprintStatus
+    statuses = [s.status for s in contract.sprints]
+    if SprintStatus.IN_REVIEW in statuses:
+        return "waiting_client"
+    if (SprintStatus.IN_PROGRESS in statuses
+            or SprintStatus.REWORK in statuses):
+        return "waiting_us"
+    if any(p.status in (PaymentStatus.DUE, PaymentStatus.INVOICED,
+                        PaymentStatus.PARTIALLY_PAID,
+                        PaymentStatus.OVERDUE)
+           for p in contract.payments):
+        return "waiting_payment"
+    return None
+
+
+def _contract_payment_brief(contract, payment):
+    from app.services import contracts as svc
+    invoice = payment.invoice
+    origin = svc.payment_origin(contract, payment)
+    expected = svc.expected_payment_date(contract, payment)
+    return {
+        "id": payment.id,
+        "title": payment.title,
+        "amount": float(payment.amount or 0),
+        "percent": (float(payment.percent)
+                    if payment.percent is not None else None),
+        "currency": contract.currency,
+        "trigger": payment.trigger,
+        "trigger_label_ar": svc.payment_auto_label(payment),
+        "status": payment.status.value if payment.status else None,
+        "status_label_ar": (payment.status.label_ar
+                            if payment.status else None),
+        "due_date": (payment.due_date.isoformat()
+                     if payment.due_date else None),
+        "expected_date": expected.isoformat() if expected else None,
+        "sprint_ids": [s.id for s in svc.payment_sprints(payment)],
+        "origin": origin["origin"],
+        "origin_label_ar": origin["label"],
+        "origin_reason": origin["reason"],
+        "invoice": ({
+            "id": invoice.id,
+            "number": invoice.number,
+            "status": (invoice.status.value
+                       if invoice.status else None),
+            "total": float(invoice.total or 0),
+            "issue_date": (invoice.issue_date.isoformat()
+                           if invoice.issue_date else None),
+            "due_date": (invoice.due_date.isoformat()
+                         if invoice.due_date else None),
+        } if invoice is not None else None),
+        "paid_at": _iso(payment.paid_at),
+    }
+
+
+def _contract_brief(contract, row=None):
+    from app.services import contracts as svc
+    if row is None:
+        resp = svc.responsibility(contract)
+        pct, done, total = svc.contract_progress(contract)
+        overdue_items = []
+        next_payment = svc.next_due_payment(contract)
+        next_action = svc.next_action(contract)
+    else:
+        resp = row["responsibility"]
+        pct, done, total = row["pct"], row["done"], row["total"]
+        overdue_items = row["overdue_items"]
+        next_payment = row["next_payment"]
+        next_action = row["next_action"]
+    return {
+        "id": contract.id,
+        "title": contract.title,
+        "contract_number": contract.contract_number,
+        "customer_id": contract.customer_id,
+        "customer_name": (contract.customer.name
+                          if contract.customer else None),
+        "status": contract.status.value if contract.status else None,
+        "status_label_ar": (contract.status.label_ar
+                            if contract.status else None),
+        "value": float(contract.value or 0),
+        "currency": contract.currency,
+        "start_date": (contract.start_date.isoformat()
+                       if contract.start_date else None),
+        "progress_pct": pct,
+        "tasks_done": done,
+        "tasks_total": total,
+        "bucket": _contract_bucket(contract),
+        "responsibility": {
+            "holder": resp["holder"],
+            "label_ar": resp["label"],
+            "short_ar": resp["short"],
+            "days_left": resp["days_left"],
+            "sprint_id": resp["sprint"].id if resp["sprint"] else None,
+        },
+        "overdue_items": overdue_items,
+        "next_action": {"label_ar": next_action["label"],
+                        "kind": next_action["kind"]},
+        "next_payment": (_contract_payment_brief(contract, next_payment)
+                         if next_payment is not None else None),
+        "created_at": _iso(contract.created_at),
+    }
+
+
+def _contract_or_none(contract_id):
+    from app.models import Contract
+    contract = Contract.query.filter_by(
+        id=contract_id, company_id=g.active_company.id).first()
+    if contract is None or contract.deleted_at is not None:
+        return None
+    return contract
+
+
+def _contract_sprint_or_none(contract, sprint_id):
+    from app.models import ContractSprint
+    return ContractSprint.query.filter_by(
+        id=sprint_id, contract_id=contract.id,
+        company_id=g.active_company.id).first()
+
+
+def _sprint_delivery_blockers(sprint):
+    """Preview of the existing delivery gate (deliver_sprint
+    enforces it server-side; this only explains it to the UI)."""
+    from app.services import contracts as svc
+    _pct, done, total = svc.sprint_progress(sprint)
+    blockers = []
+    if total and done < total:
+        blockers.append(f"{total - done} مهمة داخلية غير منتهية")
+    unmet = [i for i in sprint.acceptance_items if not i.is_met]
+    if unmet:
+        blockers.append(f"{len(unmet)} بند قبول غير متحقق")
+    return blockers
+
+
+def _contract_sprint_brief(contract, sprint):
+    from app.models import DeliveryStatus, SprintStatus
+    from app.services import contracts as svc
+    pct, done, total = svc.sprint_progress(sprint)
+    deliveries = sorted(sprint.deliveries,
+                        key=lambda d: d.cycle_no or 0)
+    open_delivery = svc._open_delivery(sprint)
+    blockers = _sprint_delivery_blockers(sprint)
+    return {
+        "id": sprint.id,
+        "seq": sprint.seq,
+        "title": sprint.title,
+        "name_ar": svc.sprint_name(sprint),
+        "goal": sprint.goal,
+        "status": sprint.status.value if sprint.status else None,
+        "status_label_ar": (sprint.status.label_ar
+                            if sprint.status else None),
+        "duration_days": sprint.duration_days,
+        "baseline_start": (sprint.baseline_start.isoformat()
+                           if sprint.baseline_start else None),
+        "baseline_end": (sprint.baseline_end.isoformat()
+                         if sprint.baseline_end else None),
+        "forecast_start": (sprint.forecast_start.isoformat()
+                           if sprint.forecast_start else None),
+        "forecast_end": (sprint.forecast_end.isoformat()
+                         if sprint.forecast_end else None),
+        "progress_pct": pct,
+        "tasks_done": done,
+        "tasks_total": total,
+        "accepted_at": _iso(sprint.accepted_at),
+        "accepted_by": sprint.accepted_by,
+        "acceptance_items": [{
+            "id": item.id, "seq": item.seq, "text": item.text,
+            "is_met": bool(item.is_met),
+            "met_at": _iso(item.met_at), "note": item.note,
+        } for item in sorted(sprint.acceptance_items,
+                             key=lambda i: (i.seq or 0, i.id))],
+        "deliveries": [{
+            "id": d.id, "cycle_no": d.cycle_no,
+            "delivered_at": _iso(d.delivered_at),
+            "review_deadline": (d.review_deadline.isoformat()
+                                if d.review_deadline else None),
+            "client_replied_at": _iso(d.client_replied_at),
+            "reply_type": d.reply_type,
+            "issues_text": d.issues_text,
+            "classification": d.classification,
+            "fix_days": d.fix_days,
+            "fix_deadline": (d.fix_deadline.isoformat()
+                             if d.fix_deadline else None),
+            "status": d.status.value if d.status else None,
+            "status_label_ar": (d.status.label_ar
+                                if d.status else None),
+        } for d in deliveries],
+        "open_delivery_id": (open_delivery.id
+                             if open_delivery is not None
+                             and open_delivery.status
+                             == DeliveryStatus.IN_REVIEW else None),
+        "review_deadline": (
+            open_delivery.review_deadline.isoformat()
+            if open_delivery is not None
+            and open_delivery.review_deadline else None),
+        "delivery_blockers": blockers,
+        "can_deliver": sprint.status in (
+            SprintStatus.IN_PROGRESS, SprintStatus.REWORK),
+        "can_reply": bool(
+            open_delivery is not None
+            and open_delivery.status == DeliveryStatus.IN_REVIEW),
+    }
+
+
+@bp.route("/contracts", methods=["GET"])
+def contracts_list():
+    denied = _contracts_access_or_error()
+    if denied:
+        return denied
+    from app.models import Contract
+    from app.services import contracts as svc
+    q = (request.args.get("q") or "").strip()
+    filter_key = (request.args.get("filter") or "all").strip()
+    if filter_key not in _CONTRACT_FILTERS:
+        return _err("unknown filter", 400)
+    status = (request.args.get("status") or "").strip()
+    try:
+        limit = min(max(int(request.args.get("limit", 50)), 1), 100)
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        return _err("limit/offset must be integers", 400)
+    contracts = (Contract.query
+                 .filter_by(company_id=g.active_company.id)
+                 .filter(Contract.deleted_at.is_(None))
+                 .order_by(Contract.created_at.desc(),
+                           Contract.id.desc()).all())
+    # Same aggregated board as web (stats + upcoming payments).
+    board = svc.contract_dashboard(contracts=contracts)
+    rows = {r["contract"].id: r for r in board["rows"]}
+    briefs = [_contract_brief(c, rows.get(c.id)) for c in contracts]
+    counts = {"all": len(briefs)}
+    for key in _CONTRACT_FILTERS[1:]:
+        if key == "overdue":
+            counts[key] = sum(1 for b in briefs if b["overdue_items"])
+        else:
+            counts[key] = sum(1 for b in briefs
+                              if b["bucket"] == key)
+    if q:
+        needle = q.lower()
+        briefs = [b for b in briefs if needle in " ".join(
+            str(b.get(k) or "") for k in
+            ("title", "contract_number", "customer_name")).lower()]
+    if status:
+        briefs = [b for b in briefs if b["status"] == status]
+    if filter_key == "overdue":
+        briefs = [b for b in briefs if b["overdue_items"]]
+    elif filter_key != "all":
+        briefs = [b for b in briefs if b["bucket"] == filter_key]
+    total = len(briefs)
+    stats = dict(board["stats"])
+    stats["waiting_client_review"] = counts["waiting_client"]
+    stats["waiting_us"] = counts["waiting_us"]
+    stats["waiting_payment"] = counts["waiting_payment"]
+    return jsonify({
+        "count": len(briefs[offset:offset + limit]),
+        "total": total, "limit": limit, "offset": offset,
+        "filter": filter_key, "filter_counts": counts,
+        "stats": stats,
+        "can_manage": has_permission("contracts.manage"),
+        "upcoming_payments": [{
+            "contract_id": u["contract"].id,
+            "contract_title": u["contract"].title,
+            "customer_name": (u["contract"].customer.name
+                              if u["contract"].customer else None),
+            "payment": _contract_payment_brief(u["contract"],
+                                               u["payment"]),
+            "date": u["date"].isoformat() if u["date"] else None,
+            "amount": float(u["amount"] or 0),
+            "currency": u["currency"],
+        } for u in board["upcoming"][:20]],
+        "contracts": briefs[offset:offset + limit],
+    })
+
+
+@bp.route("/contracts/<int:contract_id>", methods=["GET"])
+def contract_detail(contract_id):
+    denied = _contracts_access_or_error()
+    if denied:
+        return denied
+    from app.models import AcceptanceMinute
+    from app.services import contracts as svc
+    contract = _contract_or_none(contract_id)
+    if contract is None:
+        return _err("contract not found", 404)
+    minutes = (AcceptanceMinute.query
+               .filter_by(contract_id=contract.id,
+                          company_id=g.active_company.id)
+               .order_by(AcceptanceMinute.id.desc()).all())
+    events = sorted(contract.events,
+                    key=lambda e: e.id or 0, reverse=True)[:20]
+    return jsonify({
+        "contract": _contract_brief(contract),
+        "can_manage": has_permission("contracts.manage"),
+        "payment_terms_business_days": svc.payment_terms_days(contract),
+        "review_days": contract.review_days,
+        "rereview_days": contract.rereview_days,
+        "notes": contract.notes,
+        "sprints": [_contract_sprint_brief(contract, s)
+                    for s in svc._ordered_sprints(contract)],
+        "payments": [_contract_payment_brief(contract, p)
+                     for p in sorted(contract.payments,
+                                     key=lambda p: p.id)],
+        "minutes": [{
+            "id": m.id, "number": m.number, "kind": m.kind,
+            "sprint_id": m.sprint_id, "payment_id": m.payment_id,
+            "accepted_at": _iso(m.accepted_at),
+        } for m in minutes],
+        "change_requests": [{
+            "id": cr.id, "sprint_id": cr.sprint_id,
+            "title": cr.title, "description": cr.description,
+            "days_impact": cr.days_impact,
+            "value_impact": float(cr.value_impact or 0),
+            "status": cr.status.value if cr.status else None,
+            "status_label_ar": (cr.status.label_ar
+                                if cr.status else None),
+            "decided_at": _iso(cr.decided_at),
+        } for cr in sorted(contract.change_requests,
+                           key=lambda cr: cr.id, reverse=True)],
+        "events": [{
+            "id": e.id, "event_type": e.event_type,
+            "label_ar": svc.event_label_ar(e.event_type),
+            "actor": e.actor, "summary": e.summary,
+            "sprint_id": e.sprint_id,
+            "occurred_at": _iso(e.occurred_at),
+        } for e in events],
+    })
+
+
+def _contract_confirm_or_error(body, summary):
+    """Manual-action guard: without confirm:true nothing runs;
+    the summary is what the app shows in its dialog."""
+    if body.get("confirm") is True:
+        return None
+    return _err("يلزم تأكيد صريح قبل تنفيذ هذا الإجراء", 400,
+                code="confirmation_required", summary=summary)
+
+
+def _contract_action_response(contract, sprint, message):
+    from app.models import AcceptanceMinute, PaymentStatus
+    due = [p for p in contract.payments
+           if p.status in (PaymentStatus.DUE,
+                           PaymentStatus.INVOICED,
+                           PaymentStatus.PARTIALLY_PAID,
+                           PaymentStatus.OVERDUE)]
+    minute = (AcceptanceMinute.query
+              .filter_by(contract_id=contract.id,
+                         company_id=g.active_company.id,
+                         sprint_id=sprint.id)
+              .order_by(AcceptanceMinute.id.desc()).first())
+    return jsonify({
+        "ok": True, "message": message,
+        "contract": _contract_brief(contract),
+        "sprint": _contract_sprint_brief(contract, sprint),
+        "due_payments": [_contract_payment_brief(contract, p)
+                         for p in sorted(due, key=lambda p: p.id)],
+        "minute": ({"id": minute.id, "number": minute.number,
+                    "kind": minute.kind}
+                   if minute is not None else None),
+    })
+
+
+@bp.route("/contracts/<int:contract_id>/sprints/<int:sprint_id>/reply",
+          methods=["POST"])
+def contract_sprint_reply(contract_id, sprint_id):
+    denied = _contracts_access_or_error(write=True)
+    if denied:
+        return denied
+    from app.models import DeliveryStatus, SprintStatus
+    from app.services import contracts as svc
+    contract = _contract_or_none(contract_id)
+    if contract is None:
+        return _err("contract not found", 404)
+    sprint = _contract_sprint_or_none(contract, sprint_id)
+    if sprint is None:
+        return _err("sprint not found", 404)
+    body = request.get_json(silent=True) or {}
+    reply_type = (body.get("reply_type") or "").strip()
+    if reply_type not in ("accepted", "issues", "change_request"):
+        return _err("reply_type must be accepted/issues/"
+                    "change_request", 400)
+    labels = {"accepted": "قبول العميل",
+              "issues": "ملاحظات عيوب من العميل",
+              "change_request": "طلب تغيير من العميل"}
+    summary = (f"تسجيل {labels[reply_type]} على سبرنت "
+               f"«{svc.sprint_name(sprint)}» في عقد "
+               f"«{contract.title}»")
+    if reply_type == "accepted":
+        summary += (" — سيُقبل السبرنت وتستحق الدفعات المرتبطة "
+                    "به وتتولد فواتيرها المسودة")
+    denied = _contract_confirm_or_error(body, summary)
+    if denied:
+        return denied
+    if sprint.status in (SprintStatus.ACCEPTED,
+                         SprintStatus.CANCELLED):
+        return _err("هذا السبرنت محسوم بالفعل "
+                    f"({sprint.status.label_ar})", 422)
+    reason = (body.get("guard_reason") or "").strip()
+    issues_text = (body.get("issues_text") or "").strip() or None
+    try:
+        fix_days = int(body.get("fix_days") or 0)
+    except (TypeError, ValueError):
+        return _err("fix_days must be an integer", 400)
+    open_delivery = svc._open_delivery(sprint)
+    in_review = bool(open_delivery is not None
+                     and open_delivery.status
+                     == DeliveryStatus.IN_REVIEW)
+    try:
+        if reply_type in ("issues", "change_request"):
+            if not in_review:
+                return _err(
+                    "لا توجد دورة مراجعة مفتوحة لهذا السبرنت — "
+                    "سلّم السبرنت للعميل أولًا ثم سجّل رده", 422,
+                    code="no_open_review")
+            if not issues_text:
+                return _err("اكتب نص ملاحظات العميل أولًا", 400)
+            svc.record_client_reply(
+                contract, sprint, "issues",
+                issues_text=issues_text,
+                classification=("change_request"
+                                if reply_type == "change_request"
+                                else "defect"),
+                fix_days=fix_days)
+            message = "تم تسجيل رد العميل وفتح إصلاح الملاحظات."
+        else:
+            unmet = [i for i in sprint.acceptance_items
+                     if not i.is_met]
+            overrides = []
+            if not in_review:
+                overrides.append("قبول قبل التسليم/دورة المراجعة")
+            if unmet:
+                overrides.append(
+                    f"{len(unmet)} بند قبول غير متحقق")
+            if overrides and not reason:
+                return _err(
+                    "هذا القبول تجاوز للمسار الطبيعي ("
+                    + "، ".join(overrides)
+                    + ") ويحتاج سببًا موثقًا", 422,
+                    code="override_reason_required",
+                    override_reasons=overrides)
+            if in_review:
+                svc.record_client_reply(contract, sprint, "accepted")
+            else:
+                # Documented override only (guard above): accept
+                # through the same service so payment due +
+                # draft invoice + minute stay identical to web.
+                svc.accept_sprint(contract, sprint, notify=True)
+            if overrides:
+                svc.log_event(
+                    contract, "acceptance_override",
+                    f"قُبل «{sprint.title}» بتجاوز موثق من الموبايل "
+                    f"({ '، '.join(overrides) }): {reason}",
+                    sprint=sprint,
+                    meta={"origin": "manual", "reason": reason,
+                          "overrides": overrides})
+            message = ("تم تسجيل قبول العميل — استحقت الدفعات "
+                       "المرتبطة وتولدت فواتيرها المسودة.")
+        db.session.commit()
+    except svc.ContractError as e:
+        db.session.rollback()
+        return _err(str(e), 422)
+    return _contract_action_response(contract, sprint, message)
+
+
+@bp.route("/contracts/<int:contract_id>/sprints/<int:sprint_id>/deliver",
+          methods=["POST"])
+def contract_sprint_deliver(contract_id, sprint_id):
+    denied = _contracts_access_or_error(write=True)
+    if denied:
+        return denied
+    from app.models import SprintStatus
+    from app.services import contracts as svc
+    contract = _contract_or_none(contract_id)
+    if contract is None:
+        return _err("contract not found", 404)
+    sprint = _contract_sprint_or_none(contract, sprint_id)
+    if sprint is None:
+        return _err("sprint not found", 404)
+    body = request.get_json(silent=True) or {}
+    summary = (f"تسليم سبرنت «{svc.sprint_name(sprint)}» للعميل "
+               f"في عقد «{contract.title}» وبدء مهلة المراجعة")
+    denied = _contract_confirm_or_error(body, summary)
+    if denied:
+        return denied
+    if sprint.status not in (SprintStatus.IN_PROGRESS,
+                             SprintStatus.REWORK):
+        return _err(
+            "لا يمكن تسليم هذا السبرنت من حالته الحالية "
+            f"({sprint.status.label_ar if sprint.status else '—'})"
+            " — التسليم للسبرنت قيد التنفيذ أو قيد إصلاح "
+            "الملاحظات فقط", 422, code="not_deliverable")
+    force = body.get("force") is True
+    reason = (body.get("guard_reason") or "").strip()
+    blockers = _sprint_delivery_blockers(sprint)
+    if blockers and force and not reason:
+        return _err("تجاوز بوابة التسليم يحتاج سببًا موثقًا", 422,
+                    code="override_reason_required",
+                    blockers=blockers)
+    try:
+        # Same delivery gate as web: deliver_sprint refuses when
+        # tasks/acceptance items are unfinished unless forced.
+        svc.deliver_sprint(contract, sprint,
+                           force=bool(blockers and force))
+        if blockers and force:
+            svc.log_event(
+                contract, "delivery_forced",
+                f"سُلّم «{sprint.title}» بتجاوز بوابة التسليم "
+                f"من الموبايل: {reason}",
+                sprint=sprint,
+                meta={"origin": "manual", "reason": reason,
+                      "blockers": blockers})
+        db.session.commit()
+    except svc.ContractError as e:
+        db.session.rollback()
+        return _err(str(e), 422, code="delivery_gate",
+                    blockers=blockers)
+    return _contract_action_response(
+        contract, sprint,
+        "تم تسليم السبرنت وبدأت مهلة مراجعة العميل.")
+
+
 @bp.route("/projects", methods=["GET"])
 def projects_list():
     # MARSOUD-AGENT-API-01 — was missing a permission check.
