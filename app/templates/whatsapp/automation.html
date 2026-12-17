@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% block page_title %}أتمتة واتساب{% endblock %}
+{% block content %}
+{# MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3) — rules + scheduled
+   follow-ups + execution ledger. Simple Arabic, one primary action
+   (create a rule), advanced folded, guided empty states, human
+   errors, big touch targets, AJAX toggle/cancel with form fallback. #}
+<div class="max-w-5xl mx-auto space-y-4">
+  <div class="flex items-center justify-between flex-wrap gap-2">
+    <div>
+      <h2 class="text-xl font-bold">⏰ أتمتة واتساب</h2>
+      <p class="text-xs text-slate-500 mt-1">رسائل تُرسل تلقائيًا بقالب معتمد عند حدوث شيء مهم (عميل جديد، فاتورة، دفعة…) أو متابعة مجدولة. تُحترم موافقة العميل وساعات عمل شركتك دائمًا، وتُلغى المتابعة لو ردّ العميل.</p>
+    </div>
+    <a href="{{ url_for('whatsapp_inbox.index') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">← المحادثات</a>
+  </div>
+
+  {% if company.whatsapp_automation_superadmin_disabled %}
+  <div class="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
+    أتمتة واتساب موقوفة لشركتك من إدارة المنصة حاليًا — القواعد محفوظة لكن لن يُرسل شيء تلقائيًا حتى تُعاد.
+  </div>
+  {% elif not company.whatsapp_automation_enabled %}
+  <div class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+    الأتمتة موقوفة عندك — لن تُرسل متابعات أو قواعد حتى تفعّلها من الإعدادات تحت.
+  </div>
+  {% endif %}
+
+  <section class="card p-4 space-y-3">
+    <h3 class="font-bold text-lg">قاعدة جديدة: عند حدوث… أرسل قالبًا</h3>
+    {% if templates %}
+    <form method="POST" action="{{ url_for('whatsapp_automation.rule_create') }}" class="space-y-3">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <label class="block">
+          <span class="text-sm font-semibold">عند حدوث</span>
+          <select name="event_type" id="wa-event" class="input w-full min-h-[52px]" required>
+            {% for key, label in events.items() %}
+            <option value="{{ key }}" data-desc="{{ event_descriptions[key] }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="block">
+          <span class="text-sm font-semibold">أرسل هذا القالب المعتمد</span>
+          <select name="template_id" class="input w-full min-h-[52px]" required>
+            {% for t in templates %}
+            <option value="{{ t.id }}">{{ t.name }} — {{ t.category_label_ar }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="block">
+          <span class="text-sm font-semibold">بعد</span>
+          <span class="flex gap-2">
+            <input type="number" name="delay_value" value="0" min="0" class="input w-24 min-h-[52px]">
+            <select name="delay_unit" class="input flex-1 min-h-[52px]">
+              <option value="minutes">دقيقة</option>
+              <option value="hours">ساعة</option>
+              <option value="days">يوم</option>
+            </select>
+          </span>
+        </label>
+      </div>
+      <p id="wa-event-desc" class="text-sm text-slate-600 bg-slate-50 rounded p-3"></p>
+      <details>
+        <summary class="text-sm font-semibold cursor-pointer py-2">خيارات إضافية (شرط وقيم القالب)</summary>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+          <label class="block"><span class="text-sm font-semibold">اسم القاعدة (اختياري)</span>
+            <input type="text" name="name" class="input w-full min-h-[48px]" placeholder="مثال: تذكير فاتورة قبل الاستحقاق"></label>
+          <label class="block"><span class="text-sm font-semibold">فقط لو المبلغ أكبر من أو يساوي</span>
+            <input type="number" step="0.01" name="min_amount" class="input w-full min-h-[48px]" placeholder="اتركه فارغًا للكل"></label>
+          <label class="block"><span class="text-sm font-semibold">قبل الاستحقاق/التجديد بعدد أيام</span>
+            <input type="number" name="days_before" min="0" class="input w-full min-h-[48px]" placeholder="للفاتورة والتجديد فقط"></label>
+          <label class="block"><span class="text-sm font-semibold">قبل الاجتماع بعدد ساعات</span>
+            <input type="number" name="hours_before" min="0" class="input w-full min-h-[48px]" placeholder="للموعد فقط (الافتراضي 24)"></label>
+          <label class="block md:col-span-2"><span class="text-sm font-semibold">قيم متغيرات القالب (سطر لكل قيمة، اختياري — تُملأ تلقائيًا إن تركتها)</span>
+            <textarea name="params" rows="3" class="input w-full" placeholder="{% raw %}{name}&#10;{invoice_number}&#10;{amount}{% endraw %}"></textarea>
+            <span class="text-xs text-slate-500">رموز جاهزة: {% for key, label in placeholders.items() %}<code dir="ltr">{{ '{' }}{{ key }}{{ '}' }}</code> {{ label }}{% if not loop.last %} · {% endif %}{% endfor %}</span></label>
+          <label class="inline-flex items-center gap-2 min-h-[48px] cursor-pointer">
+            <input type="checkbox" name="respect_work_hours" value="1" checked class="w-5 h-5 accent-emerald-600">
+            <span class="text-sm font-semibold">أرسل في ساعات عمل الشركة فقط (لا رسائل ليلًا أو في العطلة)</span>
+          </label>
+        </div>
+      </details>
+      <button class="btn btn-primary w-full sm:w-auto min-h-[52px] px-8 text-base">إنشاء القاعدة وتفعيلها</button>
+    </form>
+    {% else %}
+    <p class="text-sm text-slate-600">لا توجد قوالب معتمدة بعد، والقواعد ترسل قوالب معتمدة فقط.
+      <a class="font-bold underline" href="{{ url_for('whatsapp_inbox.templates') }}">قدّم حزمة القوالب العربية الجاهزة لاعتماد Meta من هنا</a>
+      ثم ارجع لإنشاء أول قاعدة.</p>
+    {% endif %}
+  </section>
+
+  <section class="card p-4 space-y-3">
+    <h3 class="font-bold">قواعدك ({{ rules | length }})</h3>
+    {% for r in rules %}
+    <div class="flex flex-wrap items-center gap-2 border rounded-lg p-3">
+      <div class="flex-1 min-w-[220px]">
+        <div class="font-semibold">{{ r.name }}
+          {% if r.is_enabled %}<span class="badge badge-green">تعمل</span>{% else %}<span class="badge badge-gray">موقوفة</span>{% endif %}
+        </div>
+        <div class="text-xs text-slate-500">{{ r.event_label_ar }} ← قالب {{ r.template.name if r.template else '—' }}
+          {% if r.delay_minutes %}· بعد {{ r.delay_minutes }} دقيقة{% endif %}
+          {% if r.last_triggered_at %}· آخر تشغيل {{ r.last_triggered_at | company_dt('%Y-%m-%d %H:%M') }}{% endif %}
+        </div>
+      </div>
+      <form method="POST" action="{{ url_for('whatsapp_automation.rule_toggle', rule_id=r.id) }}" data-ajax>
+        <button class="btn btn-secondary min-h-[48px] px-5">{{ 'إيقاف القاعدة' if r.is_enabled else 'تشغيل القاعدة' }}</button>
+      </form>
+      <form method="POST" action="{{ url_for('whatsapp_automation.rule_delete', rule_id=r.id) }}"
+            onsubmit="return confirm('حذف القاعدة «{{ r.name }}» وإلغاء متابعاتها المجدولة؟')">
+        <button class="btn btn-secondary min-h-[48px] px-5 text-rose-700">حذف</button>
+      </form>
+    </div>
+    {% else %}
+    <p class="text-sm text-slate-600">لا قواعد بعد. ابدأ بقاعدة واحدة بسيطة من فوق — مثال: «عميل محتمل جديد ← قالب ترحيب».</p>
+    {% endfor %}
+  </section>
+
+  <section class="card p-4 space-y-3">
+    <h3 class="font-bold">المتابعات المجدولة والأخيرة</h3>
+    {% for f in followups %}
+    <div class="flex flex-wrap items-center gap-2 border rounded-lg p-3">
+      <div class="flex-1 min-w-[220px]">
+        <div class="font-semibold">{{ f.recipient_label }} — قالب {{ f.template.name if f.template else '—' }}
+          <span class="badge {% if f.status=='sent' %}badge-green{% elif f.status=='scheduled' %}badge-amber{% else %}badge-gray{% endif %}">{{ f.status_label_ar }}</span>
+        </div>
+        <div class="text-xs text-slate-500">الموعد: {{ f.scheduled_at | company_dt('%Y-%m-%d %H:%M') }}
+          · {{ 'تسويقية (تحتاج موافقة العميل)' if f.category=='MARKETING' else 'خدمة' }}
+          {% if f.error_message %}· {{ f.error_message }}{% endif %}</div>
+      </div>
+      {% if f.status == 'scheduled' %}
+      <form method="POST" action="{{ url_for('whatsapp_automation.followup_cancel', followup_id=f.id) }}" data-ajax>
+        <button class="btn btn-secondary min-h-[48px] px-5">إلغاء المتابعة</button>
+      </form>
+      {% endif %}
+    </div>
+    {% else %}
+    <p class="text-sm text-slate-600">لا متابعات مجدولة. تقدر تجدول متابعة من داخل أي محادثة أو من صفحة العميل المحتمل، وستُلغى تلقائيًا لو ردّ العميل.</p>
+    {% endfor %}
+  </section>
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">سجل التنفيذ (ماذا أُرسل أو تُخطّي ولماذا)</summary>
+    <div class="space-y-2 pt-3">
+      {% for e in executions %}
+      <div class="text-sm border rounded-lg p-3">
+        <b>{{ e.event_label_ar }}</b> — {{ e.status_label_ar }}
+        <span class="text-xs text-slate-500">{{ e.created_at | company_dt('%Y-%m-%d %H:%M') }}{% if e.detail %} · {{ e.detail }}{% endif %}</span>
+      </div>
+      {% else %}
+      <p class="text-sm text-slate-600">لا تنفيذات بعد — ستظهر هنا أول مرة تعمل فيها قاعدة.</p>
+      {% endfor %}
+    </div>
+  </details>
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">إعدادات الأتمتة والدفع</summary>
+    <form method="POST" action="{{ url_for('whatsapp_automation.automation_settings') }}" class="space-y-3 pt-3">
+      <label class="inline-flex items-center gap-2 min-h-[48px] cursor-pointer">
+        <input type="checkbox" name="automation_enabled" value="1" {% if company.whatsapp_automation_enabled %}checked{% endif %} class="w-5 h-5 accent-emerald-600">
+        <span class="text-sm font-semibold">الأتمتة تعمل (إيقافها يوقف كل القواعد والمتابعات المجدولة)</span>
+      </label>
+      <label class="block"><span class="text-sm font-semibold">أقصى رسائل تلقائية في اليوم</span>
+        <input type="number" name="daily_limit" min="1" value="{{ company.whatsapp_auto_daily_limit }}" class="input w-full sm:w-40 min-h-[48px]"></label>
+      <label class="block"><span class="text-sm font-semibold">رابط الدفع الحالي عندك (اختياري — يُرفق مع فاتورة PDF في المحادثة)</span>
+        <input type="url" name="payment_link_url" dir="ltr" value="{{ company.whatsapp_payment_link_url or '' }}" class="input w-full min-h-[48px]"
+               placeholder="https://pay.example.com/invoice/{invoice_number}?amount={amount}">
+        <span class="text-xs text-slate-500">الصق رابط بوابة الدفع التي تستخدمها أصلًا؛ مرصود لا يضيف مزوّد دفع جديدًا. الرموز <code dir="ltr">{invoice_number}</code> و<code dir="ltr">{amount}</code> تُستبدل تلقائيًا.</span></label>
+      <label class="block"><span class="text-sm font-semibold">قالب تأكيد استلام الدفعة (يُرسل تلقائيًا عند السداد)</span>
+        <select name="payment_template_id" class="input w-full min-h-[48px]">
+          <option value="">بدون تأكيد تلقائي</option>
+          {% for t in templates %}
+          <option value="{{ t.id }}" {% if company.whatsapp_payment_template_id==t.id %}selected{% endif %}>{{ t.name }}</option>
+          {% endfor %}
+        </select></label>
+      <button class="btn btn-primary min-h-[52px] px-8">حفظ الإعدادات</button>
+    </form>
+  </details>
+</div>
+<script>
+(function(){
+  var sel=document.getElementById('wa-event'),desc=document.getElementById('wa-event-desc');
+  function show(){if(sel&&desc)desc.textContent=sel.options[sel.selectedIndex].dataset.desc||'';}
+  if(sel){sel.addEventListener('change',show);show();}
+  document.querySelectorAll('form[data-ajax]').forEach(function(form){
+    form.addEventListener('submit',function(ev){
+      ev.preventDefault();
+      fetch(form.action,{method:'POST',body:new FormData(form),
+        headers:{'X-Requested-With':'fetch','Accept':'application/json'}})
+      .then(function(r){return r.json();})
+      .then(function(d){if(d.ok){window.location.reload();}else{form.submit();}})
+      .catch(function(){form.submit();});
+    });
+  });
+})();
+</script>
+{% endblock %}

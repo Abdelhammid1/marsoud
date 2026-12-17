@@ -442,3 +442,303 @@ class WhatsAppQuickReply(db.Model):
                               nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow,
                            nullable=False)
+
+
+# ─── MARSOUD-WHATSAPP-AUTOMATION-01 (Abdelhamid 2026-12-17) batch 3 ───
+# Scheduled follow-ups + event automation rules/executions + button
+# actions. Follow-ups send an APPROVED template (utility or
+# marketing) at scheduled_at via cron; marketing needs a recorded
+# opt-in, every send respects opt-out / company work hours+weekend /
+# daily caps, and any customer reply cancels pending follow-ups.
+FOLLOWUP_STATUS_LABELS_AR = {
+    "scheduled": "مجدولة — ستُرسل في موعدها",
+    "sent": "أُرسلت",
+    "cancelled": "أُلغيت",
+    "failed": "فشل الإرسال",
+    "skipped": "تُخطّيت (لم تُرسل)",
+}
+FOLLOWUP_CANCEL_LABELS_AR = {
+    "customer_reply": "ردّ العميل، فلا داعي للمتابعة",
+    "opt_out": "العميل طلب إيقاف الرسائل",
+    "manual": "أوقفها موظف يدويًا",
+    "automation_off": "الأتمتة موقوفة عند الشركة",
+    "platform_off": "الأتمتة موقوفة من إدارة المنصة",
+    "marketing_no_optin": "رسالة تسويقية بلا موافقة مسجلة من العميل",
+    "blocked": "الرقم محظور عند الشركة",
+    "no_phone": "لا يوجد رقم هاتف صالح للعميل",
+    "template_not_approved": "القالب غير معتمد من Meta",
+}
+
+EVENT_LABELS_AR = {
+    "lead_created": "عميل محتمل جديد",
+    "invoice_due": "فاتورة قرب استحقاقها",
+    "invoice_overdue": "فاتورة تأخر سدادها",
+    "payment_received": "استلام دفعة من عميل",
+    "subscription_renewal": "قرب تجديد اشتراك/فاتورة متكررة",
+    "sprint_delivered": "تسليم مرحلة في عقد",
+    "sprint_accepted": "قبول العميل لمرحلة في عقد",
+    "appointment_reminder": "قرب موعد/اجتماع مع عميل محتمل",
+}
+EVENT_DESCRIPTIONS_AR = {
+    "lead_created": "عند إضافة عميل محتمل جديد برقم هاتف.",
+    "invoice_due": "قبل تاريخ استحقاق الفاتورة بعدد أيام تختاره.",
+    "invoice_overdue": "عندما تتأخر فاتورة عن تاريخ استحقاقها.",
+    "payment_received": "عند تسجيل دفعة على فاتورة عميل (تأكيد استلام).",
+    "subscription_renewal": "قبل موعد الفاتورة المتكررة التالية بعدد أيام.",
+    "sprint_delivered": "عند تسليم مرحلة عقد للعميل للمراجعة.",
+    "sprint_accepted": "عند قبول مرحلة عقد.",
+    "appointment_reminder": "قبل اجتماع العميل المحتمل بساعات تختارها.",
+}
+
+EXECUTION_STATUS_LABELS_AR = {
+    "scheduled": "مجدولة للإرسال",
+    "sent": "أُرسلت",
+    "skipped": "تُخطّيت",
+    "failed": "فشلت",
+    "cancelled": "أُلغيت",
+}
+
+BUTTON_ACTION_LABELS_AR = {
+    "accept": "قبول",
+    "reject": "رفض",
+    "call_request": "طلب مكالمة",
+    "opt_out": "إيقاف الرسائل",
+    "transfer": "تحويل لموظف",
+}
+
+
+class WhatsAppFollowup(db.Model):
+    """One scheduled template send to a lead/customer/conversation.
+    dedupe_key is unique per company: scheduling the same follow-up
+    twice returns the existing row, never a second send."""
+    __tablename__ = "whatsapp_followups"
+    __table_args__ = (
+        db.UniqueConstraint("company_id", "dedupe_key",
+                            name="uq_wa_followup_company_dedupe"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    integration_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_integrations.id"),
+        nullable=True, index=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=True, index=True)
+    lead_id = db.Column(db.Integer, db.ForeignKey("leads.id"),
+                        nullable=True, index=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"),
+                            nullable=True, index=True)
+    template_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_templates.id"),
+        nullable=False, index=True)
+    # Param templates: literal text or {placeholder} resolved fresh
+    # at send time from context_json ids (balance etc. stay current).
+    params_json = db.Column(db.Text, nullable=True)
+    context_json = db.Column(db.Text, nullable=True)
+    category = db.Column(db.String(24), default="UTILITY",
+                         nullable=False)
+    scheduled_at = db.Column(db.DateTime, nullable=False, index=True)
+    status = db.Column(db.String(16), default="scheduled",
+                       nullable=False, index=True)
+    dedupe_key = db.Column(db.String(200), nullable=False)
+    # manual / rule / payment_confirmation
+    source = db.Column(db.String(30), default="manual",
+                       nullable=False)
+    rule_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_automation_rules.id"),
+        nullable=True, index=True)
+    respect_work_hours = db.Column(db.Boolean, default=True,
+                                   nullable=False)
+    cancel_reason = db.Column(db.String(60), nullable=True)
+    error_message = db.Column(db.Text, nullable=True)
+    message_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_messages.id"),
+        nullable=True)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                              nullable=True)
+    sent_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           onupdate=datetime.utcnow, nullable=False)
+
+    template = db.relationship("WhatsAppTemplate")
+    conversation = db.relationship("WhatsAppConversation")
+    lead = db.relationship("Lead", foreign_keys=[lead_id])
+    customer = db.relationship("Customer", foreign_keys=[customer_id])
+
+    @property
+    def status_label_ar(self):
+        label = FOLLOWUP_STATUS_LABELS_AR.get(self.status,
+                                              self.status)
+        if self.cancel_reason:
+            reason = FOLLOWUP_CANCEL_LABELS_AR.get(
+                self.cancel_reason, self.cancel_reason)
+            label = f"{label} — {reason}"
+        return label
+
+    @property
+    def recipient_label(self):
+        if self.customer is not None:
+            return self.customer.name
+        if self.lead is not None:
+            return self.lead.client_name
+        if self.conversation is not None:
+            return self.conversation.display_name
+        return "—"
+
+    def params(self):
+        import json as _json
+        try:
+            return _json.loads(self.params_json or "[]") or []
+        except (ValueError, TypeError):
+            return []
+
+    def context(self):
+        import json as _json
+        try:
+            return _json.loads(self.context_json or "{}") or {}
+        except (ValueError, TypeError):
+            return {}
+
+
+class WhatsAppAutomationRule(db.Model):
+    """Company rule: event → (simple condition) → delay → approved
+    template with buttons. One primary action in the UI; condition
+    + param mapping live in the folded advanced section."""
+    __tablename__ = "whatsapp_automation_rules"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    name = db.Column(db.String(150), nullable=False)
+    event_type = db.Column(db.String(40), nullable=False, index=True)
+    template_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_templates.id"),
+        nullable=False, index=True)
+    integration_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_integrations.id"),
+        nullable=True, index=True)
+    delay_minutes = db.Column(db.Integer, default=0, nullable=False)
+    # {min_amount, max_amount, source, days_before, hours_before}
+    condition_json = db.Column(db.Text, nullable=True)
+    # Optional param templates with {placeholder}; empty = auto.
+    params_json = db.Column(db.Text, nullable=True)
+    respect_work_hours = db.Column(db.Boolean, default=True,
+                                   nullable=False)
+    is_enabled = db.Column(db.Boolean, default=True, nullable=False,
+                           index=True)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                              nullable=True)
+    last_triggered_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           onupdate=datetime.utcnow, nullable=False)
+
+    template = db.relationship("WhatsAppTemplate")
+
+    @property
+    def event_label_ar(self):
+        return EVENT_LABELS_AR.get(self.event_type, self.event_type)
+
+    def condition(self):
+        import json as _json
+        try:
+            return _json.loads(self.condition_json or "{}") or {}
+        except (ValueError, TypeError):
+            return {}
+
+    def params(self):
+        import json as _json
+        try:
+            return _json.loads(self.params_json or "[]") or []
+        except (ValueError, TypeError):
+            return []
+
+
+class WhatsAppAutomationExecution(db.Model):
+    """Execution ledger: every rule firing (or skip/failure) once,
+    deduped per company — the audit trail behind the rules screen
+    and the superadmin view."""
+    __tablename__ = "whatsapp_automation_executions"
+    __table_args__ = (
+        db.UniqueConstraint("company_id", "dedupe_key",
+                            name="uq_wa_exec_company_dedupe"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    rule_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_automation_rules.id"),
+        nullable=True, index=True)
+    event_type = db.Column(db.String(40), nullable=False, index=True)
+    dedupe_key = db.Column(db.String(220), nullable=False)
+    status = db.Column(db.String(16), default="scheduled",
+                       nullable=False, index=True)
+    followup_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_followups.id"),
+        nullable=True, index=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=True, index=True)
+    lead_id = db.Column(db.Integer, db.ForeignKey("leads.id"),
+                        nullable=True, index=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"),
+                            nullable=True, index=True)
+    context_json = db.Column(db.Text, nullable=True)
+    detail = db.Column(db.String(500), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)
+    executed_at = db.Column(db.DateTime, nullable=True)
+
+    rule = db.relationship("WhatsAppAutomationRule")
+    followup = db.relationship("WhatsAppFollowup")
+
+    @property
+    def status_label_ar(self):
+        return EXECUTION_STATUS_LABELS_AR.get(self.status,
+                                              self.status)
+
+    @property
+    def event_label_ar(self):
+        return EVENT_LABELS_AR.get(self.event_type, self.event_type)
+
+
+class WhatsAppButtonAction(db.Model):
+    """A quick-reply button press acted on (accept / reject / call
+    request / opt-out / transfer to staff), linked to conversation
+    + lead/customer + optional context (invoice/sprint/quote). One
+    row per inbound message: replaying the webhook never re-acts."""
+    __tablename__ = "whatsapp_button_actions"
+    __table_args__ = (
+        db.UniqueConstraint("company_id", "message_id",
+                            name="uq_wa_button_company_message"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=False, index=True)
+    message_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_messages.id"),
+        nullable=False, index=True)
+    lead_id = db.Column(db.Integer, db.ForeignKey("leads.id"),
+                        nullable=True, index=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"),
+                            nullable=True, index=True)
+    action = db.Column(db.String(30), nullable=False, index=True)
+    button_id = db.Column(db.String(200), nullable=True)
+    button_title = db.Column(db.String(300), nullable=True)
+    context_type = db.Column(db.String(30), nullable=True)
+    context_id = db.Column(db.Integer, nullable=True)
+    status = db.Column(db.String(16), default="done",
+                       nullable=False)
+    detail = db.Column(db.String(500), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)
+
+    @property
+    def action_label_ar(self):
+        return BUTTON_ACTION_LABELS_AR.get(self.action, self.action)

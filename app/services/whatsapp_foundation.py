@@ -518,7 +518,7 @@ def _handle_inbound_message(integration, value, msg, contacts):
         handle_inbound_automation(
             conv, integration,
             db.session.get(Company, company_id),
-            button_id=extracted["button_id"])
+            button_id=extracted["button_id"], message=message)
     except Exception:
         db.session.rollback()
         log.exception("whatsapp inbound automation failed")

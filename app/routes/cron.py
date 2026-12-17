@@ -347,6 +347,17 @@ def tick():
         summary["whatsapp_queue"] = _run(
             "whatsapp_queue", _whatsapp_queue)
 
+        # MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3) — time-event
+        # sweep (invoice due/overdue, renewal, appointment) into
+        # rules, then send due scheduled follow-ups (opt-out /
+        # work-hours / daily-cap aware, cancel-on-reply upstream).
+        def _whatsapp_automation():
+            from app.services.whatsapp_automation import (
+                process_automation_cron)
+            return process_automation_cron()
+        summary["whatsapp_automation"] = _run(
+            "whatsapp_automation", _whatsapp_automation)
+
         # Attach the full summary to the __tick__ tracker row so a
         # human reading /admin/ops-health can see the whole payload
         # at a glance.

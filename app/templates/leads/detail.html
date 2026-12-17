@@ -234,6 +234,39 @@ function p11Log(){
       </div>
     </div>
 
+    {# MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3): scheduled follow-up #}
+    {% if has_permission('whatsapp.reply') %}
+    <details class="mt-5 border border-slate-200 rounded-lg p-4">
+      <summary class="font-bold cursor-pointer py-2">⏰ متابعة واتساب مجدولة</summary>
+      <div class="space-y-3 pt-3">
+        {% for f in wa_followups %}
+        <div class="flex flex-wrap items-center gap-2 border rounded-lg p-3 text-sm">
+          <span class="flex-1 min-w-[200px]">قالب {{ f.template.name if f.template else '—' }} · {{ f.scheduled_at | company_dt('%Y-%m-%d %H:%M') }} · {{ f.status_label_ar }}</span>
+          {% if f.status == 'scheduled' %}
+          <form method="POST" action="{{ url_for('whatsapp_automation.followup_cancel', followup_id=f.id) }}">
+            <input type="hidden" name="back" value="/leads/{{ lead.id }}">
+            <button class="btn-secondary min-h-[44px] px-4">إلغاء</button>
+          </form>
+          {% endif %}
+        </div>
+        {% else %}
+        <p class="text-sm text-slate-600">لا متابعات مجدولة لهذا العميل. جدوِل واحدة وستُلغى تلقائيًا لو ردّ قبل موعدها.</p>
+        {% endfor %}
+        {% if wa_templates %}
+        <form method="POST" action="{{ url_for('whatsapp_automation.lead_followup', lead_id=lead.id) }}" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <select name="template_id" class="input w-full min-h-[48px]" required>
+            {% for t in wa_templates %}<option value="{{ t.id }}">{{ t.name }} — {{ t.category_label_ar }}</option>{% endfor %}
+          </select>
+          <input type="datetime-local" name="scheduled_at" class="input w-full min-h-[48px]" required>
+          <button class="btn btn-primary min-h-[48px] px-6">جدولة المتابعة</button>
+        </form>
+        {% else %}
+        <p class="text-sm text-slate-600">لا قوالب واتساب معتمدة بعد — تُقدَّم من شاشة قوالب واتساب أولًا.</p>
+        {% endif %}
+      </div>
+    </details>
+    {% endif %}
+
     {# MARSOUD-CRM-P10 — CRM fields: systems / industry / idea stage / campaign / value / unqualified reasons #}
     {% set _camp = (lead.campaign.name if lead.campaign is defined and lead.campaign else None) %}
     <div class="mt-5 border border-slate-200 rounded-lg p-4 bg-slate-50/50">

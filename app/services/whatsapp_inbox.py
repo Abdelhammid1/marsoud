@@ -1028,11 +1028,20 @@ def _send_interactive_welcome(conversation, integration, opener):
 
 def handle_inbound_automation(conversation, integration, company,
                               button_id=None, opener=None,
-                              now=None):
+                              now=None, message=None):
     """Called after an inbound message is stored (batch 1 hook).
     Department pick → route + assign; first contact → welcome
     menu; outside work hours → out-of-hours reply (once/day)."""
     now = now or datetime.utcnow()
+    # MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3): any reply cancels
+    # pending follow-ups; button presses are acted on. Runs even
+    # when opted out (the opt-out button itself must work).
+    try:
+        from app.services.whatsapp_automation import on_inbound
+        on_inbound(conversation, integration, message)
+    except Exception:
+        db.session.rollback()
+        log.exception("whatsapp automation inbound hook failed")
     if conversation.is_blocked or conversation.opt_out_at:
         return None
     if button_id and str(button_id).startswith("dept:"):

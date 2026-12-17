@@ -32,6 +32,25 @@
   </table>
   {% endif %}
 </div>
+{# MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3): rules/executions/failures #}
+<div class="card p-6 mb-4">
+  <h3>الأتمتة والمتابعات المجدولة (كل الشركات)</h3>
+  <p>قواعد: {{ automation_stats.rules_total }} (تعمل {{ automation_stats.rules_enabled }})
+     · تنفيذات: {% for status, count in automation_stats.executions_by_status.items() %}{{ status }}: {{ count }} {% endfor %}
+     · متابعات: {% for status, count in automation_stats.followups_by_status.items() %}{{ status }}: {{ count }} {% endfor %}
+     · شركات أتمتتها موقوفة من المنصة: {{ automation_stats.platform_disabled_companies }}</p>
+  {% if automation_stats.recent_failures %}
+  <table class="data-table">
+    <thead><tr><th>شركة</th><th>حدث</th><th>حالة</th><th>سبب</th></tr></thead>
+    <tbody>
+    {% for e in automation_stats.recent_failures %}
+      <tr><td>#{{ e.company_id }}</td><td>{{ e.event_label_ar }}</td>
+          <td>{{ e.status_label_ar }}</td><td>{{ e.detail or '—' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
 <div class="card p-6">
   <table class="data-table">
     <thead><tr>
@@ -64,6 +83,13 @@
                 onsubmit="return confirm('{{ 'إعادة السماح بواتساب' if r.superadmin_disabled else 'إيقاف واتساب' }} شركة {{ r.company.name }} من المنصة؟')">
             <button class="btn-secondary text-xs">
               {{ '▶️ إعادة سماح' if r.superadmin_disabled else '⏸️ إيقاف منصّي' }}
+            </button>
+          </form>
+          {% if r.company.whatsapp_automation_superadmin_disabled %}<strong class="text-rose-600">الأتمتة موقوفة من المنصة</strong>{% endif %}
+          <form method="POST" action="{{ url_for('superadmin.whatsapp_automation_toggle', company_id=r.company.id) }}"
+                onsubmit="return confirm('{{ 'إعادة سماح بأتمتة واتساب' if r.company.whatsapp_automation_superadmin_disabled else 'إيقاف أتمتة واتساب' }} شركة {{ r.company.name }} من المنصة؟')">
+            <button class="btn-secondary text-xs">
+              {{ '▶️ إعادة سماح بالأتمتة' if r.company.whatsapp_automation_superadmin_disabled else '⏸️ إيقاف الأتمتة منصّيًا' }}
             </button>
           </form>
         </td>
