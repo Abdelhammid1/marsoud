@@ -371,9 +371,9 @@ const _modules = <String, _ModuleInfo>{
     ('جدولي', 'مناوباتك القادمة', Icons.calendar_month_outlined, '/schedule'),
   ]),
   'agents': _ModuleInfo('وكلاء مرصود', 'فهيم أفندي المحاسب، عبدالغفور البرعي المحلل، وابن الشركة الدليل.', Icons.smart_toy_outlined,
-      'الوكلاء الثلاثة يعملون على الويب الآن، ومحادثة الموبايل في دفعة الوكلاء.', [
+      'الوكلاء الثلاثة متاحون على الموبايل الآن، كل واحد بمحادثته وصلاحيته.', [
+    ('وكلاء مرصود', 'فهيم أفندي · عبدالغفور البرعي · ابن الشركة', Icons.smart_toy_outlined, '/agents'),
     ('الدعم الفني', 'مساعدة فريق مرصود', Icons.support_agent_outlined, '/support'),
-    ('الرئيسية', 'مؤشرات يومك', Icons.home_outlined, '/dashboard'),
   ]),
   'settings': _ModuleInfo('الإعدادات والصلاحيات', 'إعدادات الشركة والمستخدمون والأدوار والباقة وربط الوكلاء.', Icons.settings_outlined,
       'الإعدادات الكاملة على الويب الآن. حسابك وشركتك الحالية من هنا:', [
@@ -489,7 +489,7 @@ class MoreScreen extends ConsumerWidget {
           'مشاريع وعقود وفواتير العميل', '/module/portal'),
       head('الذكاء والإعدادات'),
       card(Icons.smart_toy_outlined, 'وكلاء مرصود',
-          'فهيم أفندي · عبدالغفور البرعي · ابن الشركة', '/module/agents'),
+          'فهيم أفندي · عبدالغفور البرعي · ابن الشركة', '/agents'),
       card(Icons.settings_outlined, 'الإعدادات والصلاحيات',
           'شركة ومستخدمون وباقة وربط وكلاء', '/module/settings'),
       card(Icons.notifications_none, 'الإشعارات', 'تنبيهات مرصود',

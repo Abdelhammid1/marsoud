@@ -66,8 +66,17 @@ class ApiClient {
   }
 
   Future<dynamic> post(String path,
-      {Object? body, Map<String, dynamic>? query}) async {
-    return _run(() => _dio.post(path, data: body, queryParameters: query));
+      {Object? body,
+      Map<String, dynamic>? query,
+      Duration? receiveTimeout}) async {
+    // MARSOUD-MOBILE-AGENTS-01 — agent chat turns run tools
+    // server-side; allow a longer receive timeout per call.
+    return _run(() => _dio.post(path,
+        data: body,
+        queryParameters: query,
+        options: receiveTimeout == null
+            ? null
+            : Options(receiveTimeout: receiveTimeout)));
   }
 
   /// MARSOUD-MOBILE-ACTIVITY-FILES-01 (2026-09-17) — multipart file
