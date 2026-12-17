@@ -14,6 +14,7 @@ import '../features/custody/custody_screen.dart';
 import '../features/daily_reports/daily_report_detail_screen.dart';
 import '../features/daily_reports/daily_reports_screen.dart';
 import '../features/company/company_screens.dart';
+import '../features/approvals/approvals_screen.dart';
 import '../features/contracts/contracts_screen.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/files/files_screen.dart';
@@ -28,6 +29,7 @@ import '../features/my_account/my_account_screen.dart';
 import '../features/notifications/notifications_screen.dart';
 import '../features/projects/project_detail_screen.dart';
 import '../features/projects/projects_screen.dart';
+import '../features/reports/reports_screen.dart';
 import '../features/requests/requests_screen.dart';
 import '../features/schedule/schedule_screen.dart';
 import '../features/splash/splash_screen.dart';
@@ -132,6 +134,30 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: '/invoices/:id',
             builder: (context, state) => InvoiceDetailScreen(
               invoiceId: int.parse(state.pathParameters['id']!),
+            ),
+          ),
+          // MARSOUD-MOBILE-APPROVALS-REPORTS-01 — manager
+          // approvals inbox + basic reports (batch 4).
+          GoRoute(path: '/approvals',
+              builder: (_, __) => const ApprovalsScreen()),
+          GoRoute(
+            path: '/approvals/:type/:id',
+            builder: (context, state) => ApprovalDetailScreen(
+              type: state.pathParameters['type']!,
+              approvalId: int.parse(state.pathParameters['id']!),
+            ),
+          ),
+          GoRoute(path: '/reports',
+              builder: (_, __) => const ReportsScreen()),
+          GoRoute(
+            path: '/reports/:section/items',
+            builder: (context, state) => ReportItemsScreen(
+              section: state.pathParameters['section']!,
+              title: state.uri.queryParameters['title'] ?? 'التقارير',
+              period: state.uri.queryParameters['period'] ?? 'month',
+              kind: state.uri.queryParameters['kind'],
+              from: state.uri.queryParameters['from'],
+              to: state.uri.queryParameters['to'],
             ),
           ),
           GoRoute(path: '/more', builder: (_, __) => const MoreScreen()),

@@ -77,6 +77,8 @@ const _employeeDrawer = <_DrawerSection>[
   _DrawerSection(label: 'واتساب الأعمال', icon: Icons.chat_bubble_outline, route: '/whatsapp'),
   _DrawerSection(label: 'العقود', icon: Icons.description_outlined, route: '/contracts'),
   _DrawerSection(label: 'الفواتير', icon: Icons.receipt_long_outlined, route: '/invoices'),
+  _DrawerSection(label: 'الموافقات', icon: Icons.fact_check_outlined, route: '/approvals'),
+  _DrawerSection(label: 'التقارير', icon: Icons.bar_chart_outlined, route: '/reports'),
   _DrawerSection(label: 'اجتماعاتي', icon: Icons.calendar_month_outlined, route: '/meetings'),
   _DrawerSection(label: 'جدولي', icon: Icons.calendar_month_outlined, route: '/schedule'),
   _DrawerSection(
