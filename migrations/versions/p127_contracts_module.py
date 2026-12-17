@@ -5,6 +5,7 @@ Revises: p126_invoice_integrations
 """
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy import Boolean, Date, DateTime, Enum, Integer, JSON, Numeric, String, Text
 
 revision = "p127_contracts_module"
 down_revision = "p126_invoice_integrations"
