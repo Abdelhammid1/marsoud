@@ -29,11 +29,17 @@ curl -H "Authorization: Bearer <المفتاح>" \
 | النطاق | يسمح بـ | ويشترط صلاحية الدور |
 |---|---|---|
 | `contracts:read` | قراءة العقود ولوحتها | `contracts.view` |
-| `contracts:write` | بدء/تسليم سبرنت، استحقاق دفعة | `contracts.manage` |
-| `tasks:read` | قراءة المهام | `tasks.view` |
+| `contracts:write` | بدء/تسليم سبرنت، استحقاق دفعة، تسجيل رد عميل، إرسال ملخص تقدم | `contracts.manage` |
+| `contracts:create` | إنشاء عقد مسودة من قالب | `contracts.create` |
+| `tasks:read` | قراءة المهام (برؤية صاحب المفتاح) | `tasks.view` |
+| `tasks:write` | إنشاء وتحديث المهام وتغيير حالتها | `tasks.manage` |
 | `projects:read` | قراءة المشاريع | `projects.view` |
 | `customers:read` | قراءة العملاء | `customers.view` |
 | `invoices:read` | قراءة الفواتير | `invoices.view` |
+
+قراءة العقود تشمل اللوحة وتحليل التأخير (لكل عقد ولكل العقود)
+وقوالب العقود (ملخص بلا payload داخلي). المفاتيح القائمة لا تكتسب
+نطاقات جديدة تلقائيًا — أنشئ مفتاحًا جديدًا بالنطاقات المطلوبة.
 
 النطاق يضيّق ولا يوسّع: صلاحية الدور تُفحص في كل نداء، فلو تغيّر دور
 صاحب المفتاح أو خرج من الشركة توقف المفتاح عمليًا.
@@ -60,4 +66,22 @@ curl -X POST -H "Authorization: Bearer <المفتاح>" \
   -H "Content-Type: application/json" \
   -d '{"confirm": true}' \
   https://marsoud.com/api/v1/agent/contracts/1/sprints/2/deliver
+
+# تسجيل رد عميل (قبول أو ملاحظات)
+curl -X POST -H "Authorization: Bearer <المفتاح>" \
+  -H "Content-Type: application/json" \
+  -d '{"confirm": true, "reply_type": "issues", "issues_text": "...", "classification": "defect", "fix_days": 2}' \
+  https://marsoud.com/api/v1/agent/contracts/1/sprints/2/reply
+
+# إنشاء مهمة وتحديثها
+curl -X POST -H "Authorization: Bearer <المفتاح>" \
+  -H "Content-Type: application/json" \
+  -d '{"confirm": true, "title": "مهمة جديدة"}' \
+  https://marsoud.com/api/v1/agent/tasks
+
+# إنشاء عقد مسودة من قالب
+curl -X POST -H "Authorization: Bearer <المفتاح>" \
+  -H "Content-Type: application/json" \
+  -d '{"confirm": true, "customer_id": 5, "title": "عقد جديد", "value": 100000, "currency": "EGP", "start_date": "2027-01-01"}' \
+  https://marsoud.com/api/v1/agent/contracts/templates/1/create-contract
 ```

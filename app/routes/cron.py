@@ -299,6 +299,14 @@ def tick():
         summary["contract_review_reminders"] = _run(
             "contract_review_reminders", _contract_reminders)
 
+        # MARSOUD-CONTRACTS-DIGEST-01 — internal morning digest,
+        # one per enabled company per local day (dedupe in service).
+        def _contract_digest():
+            from app.services.contracts import process_contract_digests
+            return process_contract_digests()
+        summary["contract_morning_digest"] = _run(
+            "contract_morning_digest", _contract_digest)
+
         # Attach the full summary to the __tick__ tracker row so a
         # human reading /admin/ops-health can see the whole payload
         # at a glance.

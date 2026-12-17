@@ -462,3 +462,17 @@ class AcceptanceMinute(_Base):
     payment = db.relationship("ContractPayment", foreign_keys=[payment_id])
     __table_args__ = (db.UniqueConstraint(
         "company_id", "number", name="uq_acceptance_minute_number"),)
+
+
+class ContractDigestSent(_Base):
+    """MARSOUD-CONTRACTS-DIGEST-01 — daily dedupe for the internal
+    morning digest. One row per company per local digest date; the
+    unique constraint is the race guard against double cron ticks."""
+    __tablename__ = "contract_digest_sent"
+    digest_date = db.Column(db.Date, nullable=False, index=True)
+    recipients_count = db.Column(db.Integer, default=0, nullable=False)
+    status = db.Column(db.String(30), nullable=False, default="sent")
+    sent_at = db.Column(db.DateTime, nullable=False,
+                        default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint(
+        "company_id", "digest_date", name="uq_contract_digest_day"),)

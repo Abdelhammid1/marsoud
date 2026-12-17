@@ -176,6 +176,7 @@ from app.models.contract import (
     ContractDelivery, ContractChangeRequest, ContractEvent,
     ContractEmailLog, ContractReminderSent, ContractPaymentSprint,
     ContractPortalToken, ContractTemplate, AcceptanceMinute,
+    ContractDigestSent,
     ContractStatus, SprintStatus, PaymentStatus, DeliveryStatus,
     ChangeRequestStatus, TASK_TYPES, TASK_TYPE_LABELS_AR,
 )

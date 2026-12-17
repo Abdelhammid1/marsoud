@@ -20,6 +20,8 @@ from app.services.permissions import has_permission, get_user_role
 SCOPES = {
     "contracts:read": ("قراءة العقود", "contracts.view"),
     "contracts:write": ("تنفيذ إجراءات عقود", "contracts.manage"),
+    "contracts:create": ("إنشاء عقود من قوالب", "contracts.create"),
+    "tasks:write": ("إنشاء وتحديث المهام", "tasks.manage"),
     "tasks:read": ("قراءة المهام", "tasks.view"),
     "projects:read": ("قراءة المشاريع", "projects.view"),
     "customers:read": ("قراءة العملاء", "customers.view"),

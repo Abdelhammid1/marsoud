@@ -25,6 +25,32 @@
     <td>{{ u.payment.title }}</td><td>{{ money_ar(u.amount,u.currency) }}</td>
     <td><span class="badge {{ u.payment.status.badge_class }}">{{ u.payment.status.label_ar }}</span></td></tr>{% endfor %}</tbody></table></div>
 </div>{% endif %}
+{% if has_permission('contracts.manage') %}
+<div class="card p-5 mb-4">
+  <h3 class="font-bold mb-1">الملخص الصباحي الداخلي</h3>
+  <p class="text-sm text-slate-500 mb-3">إيميل داخلي واحد لأدوار الشركة: متأخرات، مستحقات اليوم وقريبًا، بانتظار العميل، وما يحتاج قرارًا. لا يصل للعميل أبدًا.
+  {% if digest_company.contract_digest_last_sent_on %}آخر إرسال: {{ digest_company.contract_digest_last_sent_on }} ({{ digest_company.contract_digest_last_status or '—' }}).{% endif %}</p>
+  <form method="POST" action="{{ url_for('contracts.digest_settings') }}" class="flex flex-wrap items-end gap-3">
+    <label class="text-sm"><input type="checkbox" name="enabled" value="1" {% if digest_company.contract_digest_enabled %}checked{% endif %}> تفعيل</label>
+    <label class="text-xs">الوقت <input type="time" name="time" value="{{ digest_company.contract_digest_time or '08:00' }}" class="input text-sm"></label>
+    <fieldset class="text-xs"><legend>الأيام (فارغ = أيام عمل الشركة)</legend>
+      {% for v,l in [(6,'أحد'),(0,'اثنين'),(1,'ثلاثاء'),(2,'أربعاء'),(3,'خميس'),(4,'جمعة'),(5,'سبت')] %}
+      <label><input type="checkbox" name="weekdays" value="{{ v }}" {% if digest_company.contract_digest_weekdays and v|string in digest_company.contract_digest_weekdays.split(',') %}checked{% endif %}> {{ l }}</label>{% endfor %}
+    </fieldset>
+    <fieldset class="text-xs"><legend>المستلمون</legend>
+      {% for v,l in [('owner','مالك'),('admin','مدير'),('ceo','رئيس تنفيذي'),('project_manager','مدير مشاريع'),('sales_manager','مدير مبيعات')] %}
+      <label><input type="checkbox" name="roles" value="{{ v }}" {% if v in digest_roles %}checked{% endif %}> {{ l }}</label>{% endfor %}
+    </fieldset>
+    <label class="text-xs"><input type="checkbox" name="confirm_guard" value="1" required> تأكيد الحفظ</label>
+    <button type="submit" class="btn-primary text-sm">حفظ الإعدادات</button>
+    <a href="{{ url_for('contracts.digest_preview') }}" target="_blank" class="btn-secondary text-sm">معاينة</a>
+  </form>
+  <form method="POST" action="{{ url_for('contracts.digest_test_send') }}" class="mt-2">
+    <label class="text-xs"><input type="checkbox" name="confirm_guard" value="1" required> تأكيد إرسال تجريبي لي فقط</label>
+    <button type="submit" class="btn-secondary text-sm">إرسال تجريبي لي</button>
+  </form>
+</div>
+{% endif %}
 <form method="GET" class="flex flex-wrap items-end gap-3 mb-4 card p-4">
   <div class="flex-1 min-w-[200px]"><label class="block text-xs font-semibold mb-1">بحث</label>
   <input type="text" name="q" value="{{ q }}" class="input text-sm"></div>

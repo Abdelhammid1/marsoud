@@ -64,6 +64,19 @@ class Company(db.Model):
         db.Boolean, default=False, nullable=False)
     # MARSOUD-AGENT-API-01 — superadmin/company kill switch for agent keys.
     agent_api_enabled = db.Column(db.Boolean, default=True, nullable=False)
+    # MARSOUD-CONTRACTS-DIGEST-01 — internal morning digest settings.
+    contract_digest_enabled = db.Column(
+        db.Boolean, default=False, nullable=False)
+    contract_digest_time = db.Column(
+        db.String(5), default="08:00", nullable=False)
+    # CSV of Python weekday ints; empty = company workdays.
+    contract_digest_weekdays = db.Column(db.String(30))
+    # CSV of company role codes that receive the digest.
+    contract_digest_roles = db.Column(
+        db.String(200),
+        default="owner,admin,ceo,project_manager", nullable=False)
+    contract_digest_last_sent_on = db.Column(db.Date)
+    contract_digest_last_status = db.Column(db.String(30))
     weekend_days = db.Column(db.String(20))  # CSV of Python weekday ints, "4,5" = Fri,Sat
     timezone = db.Column(db.String(50), default="Asia/Riyadh")
     parent_id = db.Column(db.Integer, db.ForeignKey("companies.id"))  # sub-company hierarchy
