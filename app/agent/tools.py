@@ -514,14 +514,38 @@ def execute_tool(name, args, company_id, user_id):
     if name in _t024_wt.WORK_TOOL_NAMES:
         return _t024_wt.run_work_tool(name, args, company_id, user_id)
 
-    if (name in WRITE_TOOL_NAMES
-            and require_confirmation_enabled()
-            and not args.get("_confirmed_proposal_id")):
-        summary, amount = summarize_write_call(name, args, company)
-        return create_proposal(
-            tool_name=name, args=args,
-            company_id=company_id, user_id=user_id,
-            summary_ar=summary, amount_readable=amount)
+    # MARSOUD-AGENT-API-01 — only the server-set flag from
+    # execute_proposal counts as confirmation; a truthy
+    # _confirmed_proposal_id invented by the model is ignored.
+    from flask import g as _agent_g
+    _server_confirmed = (
+        getattr(_agent_g, "_agent_confirmed_pid", None) is not None
+        and args.get("_confirmed_proposal_id")
+        == _agent_g._agent_confirmed_pid)
+    if name in WRITE_TOOL_NAMES and not _server_confirmed:
+        if not require_confirmation_enabled():
+            # Confirmation toggle off: still enforce the daily cap
+            # and write an audit trail (previously both vanished).
+            from app.services.agent_safety import (
+                check_and_increment_write_cap, AgentSafetyError)
+            try:
+                check_and_increment_write_cap(user_id, company_id)
+            except AgentSafetyError as e:
+                return {"error": str(e)}
+            try:
+                from app.services.superadmin import log_platform_action
+                log_platform_action(
+                    "agent_write_unconfirmed", actor_id=user_id,
+                    target_company_id=company_id,
+                    details=f"tool={name} (confirmation toggle off)")
+            except Exception:
+                pass
+        else:
+            summary, amount = summarize_write_call(name, args, company)
+            return create_proposal(
+                tool_name=name, args=args,
+                company_id=company_id, user_id=user_id,
+                summary_ar=summary, amount_readable=amount)
     try:
         if name == "list_accounts":
             q = Account.query.filter_by(company_id=company_id, is_active=True)

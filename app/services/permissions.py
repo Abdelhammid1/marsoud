@@ -24,6 +24,9 @@ P = {
     "company.edit":         {"owner", "admin"},
     "company.create":       {"owner", "admin"},
 
+    # MARSOUD-AGENT-API-01 — read gate for agent invoice scope.
+    "invoices.view":        {"owner", "admin", "accountant", "ceo",
+                             "viewer"},
     "invoices.create":      {"owner", "admin", "accountant"},
     "invoices.send":        {"owner", "admin", "accountant"},
     "invoices.refund":      {"owner", "admin", "accountant"},
@@ -178,6 +181,8 @@ P = {
                          "sales_manager"},
     "contracts.create": {"owner", "admin", "project_manager"},
     "contracts.manage": {"owner", "admin", "project_manager"},
+    # MARSOUD-AGENT-API-01 — company agent keys (owner/admin only).
+    "agent_api.manage": {"owner", "admin"},
 
     # ─── Tasks ─────────────────────────────────────────────────────────
     # ASMAA-FIX 2026-07-03 — broadened .view + .manage to every
@@ -426,6 +431,7 @@ _IMPLIES = {
     # automatically — no re-tick needed after this ticket's rollout.
     "treasury.operate":    "ops.transfer",
     "api_tokens.manage":   "users.manage",
+    "invoices.view":       "invoices.create",
     "activity_log.view":   "users.manage",
     "backup.download":     "users.manage",
     # MARSOUD-REFUNDS-01 — anyone who could already issue a sales refund

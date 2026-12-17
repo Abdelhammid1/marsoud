@@ -18,8 +18,10 @@ from flask import render_template
 from app import db
 from app.models import (
     Contract, ContractSprint, ContractPayment, ContractDelivery,
+    SprintAcceptanceItem,
     ContractChangeRequest, ContractEvent, ContractEmailLog,
     ContractReminderSent, ContractPaymentSprint, ContractPortalToken,
+    ContractTemplate, AcceptanceMinute,
     ContractStatus, SprintStatus, PaymentStatus,
     DeliveryStatus, ChangeRequestStatus, Project, ProjectStatus,
     Milestone, Task, TaskStatus,
@@ -86,9 +88,10 @@ EVENT_LABELS_AR = {
     "sprint_task_added": "أُضيفت مهمة داخلية",
     "acceptance_updated": "حُدّث بند قبول",
     "task_updated": "حُدّثت مهمة داخلية",
+    "acceptance_minute": "صدر محضر قبول",
 }
 EMAIL_STATUS_AR = {"sent": "أُرسل", "log_only": "سُجّل فقط",
-                   "failed": "فشل الإرسال"}
+                   "failed": "فشل الإرسال", "test": "تجريبي — لم يصل للعميل"}
 
 def event_label_ar(event_type):
     return EVENT_LABELS_AR.get(event_type, "حدث في العقد")
@@ -410,7 +413,8 @@ def deliver_sprint(contract, sprint, delivered_on=None, force=False):
 
 
 def record_client_reply(contract, sprint, reply_type, replied_on=None,
-                        issues_text=None, classification=None, fix_days=0):
+                        issues_text=None, classification=None, fix_days=0,
+                        accepted_by="explicit"):
     delivery = _open_delivery(sprint)
     if not delivery or delivery.status != DeliveryStatus.IN_REVIEW:
         raise ContractError("لا توجد دورة مراجعة مفتوحة لهذا السبرنت")
@@ -444,10 +448,12 @@ def record_client_reply(contract, sprint, reply_type, replied_on=None,
                           f"يوم عمل وتُرحَّل للسبرنتات التالية.",
                           sprint=sprint, actor="client", days_impact=actual,
                           cause="rework")
-        accept_sprint(contract, sprint, shift_days=extra, notify=False)
+        accept_sprint(contract, sprint, shift_days=extra, notify=False,
+                      accepted_by=accepted_by)
         notify_client(contract, "sprint_accepted",
                       f"تم قبول السبرنت {sprint.seq}: {sprint_name(sprint)}",
-                      ["شكرًا لاعتمادكم التسليم."], sprint=sprint)
+                      ["شكرًا لاعتمادكم التسليم."], sprint=sprint,
+                      attachments=minute_attachment(contract, sprint))
         return delivery
     # issues
     delivery.issues_text = issues_text
@@ -520,14 +526,21 @@ def accept_sprint(contract, sprint, shift_days=0, notify=True,
               sprint=sprint, actor="client")
     if shift_days:
         recompute_forecast(contract, from_sprint=sprint, shift_days=shift_days)
-    if all(s.status in (SprintStatus.ACCEPTED, SprintStatus.CANCELLED)
-           for s in _ordered_sprints(contract)):
+    completed = all(s.status in (SprintStatus.ACCEPTED,
+                                 SprintStatus.CANCELLED)
+                    for s in _ordered_sprints(contract))
+    if completed:
         contract.status = ContractStatus.COMPLETED
     db.session.flush()
+    # MARSOUD-CONTRACTS-SUITE-01 — electronic acceptance minute.
+    generate_acceptance_minute(contract, sprint, kind=accepted_by)
+    if completed:
+        generate_acceptance_minute(contract, None, kind="contract")
     if notify:
         notify_client(contract, "sprint_accepted",
                       f"تم قبول السبرنت {sprint.seq}: {sprint_name(sprint)}", ["شكرًا لاعتمادكم."],
-                      sprint=sprint)
+                      sprint=sprint,
+                      attachments=minute_attachment(contract, sprint))
 
 
 def decide_change_request(contract, cr, approve, decided_by_id=None):
@@ -647,17 +660,11 @@ def _email_context(contract, event_type, sprint=None, payment=None):
     }
 
 
-def notify_client(contract, event_type, subject, lines, sprint=None,
-                  payment=None, cta_url=None, cta_label=None,
-                  attachments=None):
-    """Send + log. Status sent/log_only/failed — send_email's True is
-    not proof of delivery in log-only mode."""
-    if not contract.notify_client:
-        return []
-    recipients = _recipients(contract)
-    if not recipients:
-        return []
-    from app.services.email import send_email
+def render_contract_email(contract, event_type, subject, lines,
+                          sprint=None, payment=None, cta_url=None,
+                          cta_label=None):
+    """MARSOUD-CONTRACTS-SUITE-01 — actual render used by both the
+    real send and the safe preview/test-send (identical HTML)."""
     ctx = _email_context(contract, event_type, sprint=sprint,
                          payment=payment)
     try:
@@ -667,8 +674,122 @@ def notify_client(contract, event_type, subject, lines, sprint=None,
             cta_label=cta_label or "فتح بوابة العقد", **ctx)
     except Exception:
         html = "<br>".join([subject] + list(lines))
+    return html
+
+
+# Previewable email kinds: event_type -> (subject, lines builder)
+def email_preview_spec(contract, event_type, sprint=None, payment=None):
+    sprint = sprint or next(
+        (x for x in _ordered_sprints(contract)
+         if x.status != SprintStatus.ACCEPTED), None) or (
+        _ordered_sprints(contract)[0] if _ordered_sprints(contract)
+        else None)
+    payment = payment or next_due_payment(contract)
+    specs = {
+        "contract_activated": (
+            "تم تفعيل عقدكم وبدء الجدول الزمني", _summary_lines(contract)),
+        "sprint_started": (
+            f"بدأ تنفيذ السبرنت {sprint.seq}: {sprint_name(sprint)}"
+            if sprint else "بدأ تنفيذ سبرنت",
+            [f"الهدف: {sprint.goal or sprint.title}" if sprint else ""]),
+        "sprint_delivered": (
+            f"تم تسليم السبرنت {sprint.seq}: {sprint_name(sprint)}"
+            if sprint else "تم تسليم سبرنت",
+            [f"مهلة المراجعة: {contract.review_days} أيام عمل."] +
+            ([f"• {i.text}" for i in sprint.acceptance_items]
+             if sprint else [])),
+        "sprint_accepted": (
+            f"تم قبول السبرنت {sprint.seq}: {sprint_name(sprint)}"
+            if sprint else "تم قبول سبرنت", ["شكرًا لاعتمادكم."]),
+        "payment_due": (
+            f"استحقت دفعة: {payment.title}" if payment
+            else "استحقت دفعة",
+            [f"المبلغ: {money_ar(payment.amount, contract.currency)}"]
+            if payment else []),
+        "weekly_progress": ("ملخص تقدم عقدكم", _summary_lines(contract)),
+        "feedback_received": (
+            f"استلمنا ملاحظاتكم على السبرنت {sprint.seq}"
+            if sprint else "استلمنا ملاحظاتكم",
+            ["سنعمل على الإصلاح وإعادة التسليم وفق الجدول."]),
+    }
+    if event_type not in specs:
+        raise ContractError("نوع إيميل غير قابل للمعاينة")
+    subject, lines = specs[event_type]
+    return subject, lines, sprint, payment
+
+
+def preview_contract_email(contract, event_type, sprint=None,
+                           payment=None):
+    subject, lines, sprint, payment = email_preview_spec(
+        contract, event_type, sprint=sprint, payment=payment)
+    html = render_contract_email(contract, event_type, subject, lines,
+                                 sprint=sprint, payment=payment)
+    return {"subject": subject, "html": html,
+            "recipients": _recipients(contract)}
+
+
+def send_test_contract_email(contract, event_type, user, sprint=None,
+                             payment=None):
+    """Safe test-send: ONLY to the acting user's own email, subject
+    tagged [تجريبي]; writes no client email log and changes no state."""
+    if not user or not (user.email or "").strip():
+        raise ContractError("لا يوجد إيميل لحسابك لإرسال التجربة إليه")
+    subject, lines, sprint, payment = email_preview_spec(
+        contract, event_type, sprint=sprint, payment=payment)
+    html = render_contract_email(contract, event_type, subject, lines,
+                                 sprint=sprint, payment=payment)
+    from app.services.email import send_email
+    ok = send_email(user.email.strip(), f"[تجريبي] {subject}", html,
+                    company_id=contract.company_id)
+    return {"sent_to": user.email.strip(), "ok": bool(ok),
+            "subject": f"[تجريبي] {subject}"}
+
+
+def notify_client(contract, event_type, subject, lines, sprint=None,
+                  payment=None, cta_url=None, cta_label=None,
+                  attachments=None):
+    """Send + log. Status sent/log_only/failed — send_email's True is
+    not proof of delivery in log-only mode. Company test mode
+    (MARSOUD-CONTRACTS-SUITE-01) redirects to the contract creator
+    with a [تجريبي] tag and logs status 'test' — client never gets it."""
+    if not contract.notify_client:
+        return []
+    recipients = _recipients(contract)
+    if not recipients:
+        return []
+    from app.services.email import send_email
+    html = render_contract_email(
+        contract, event_type, subject, lines, sprint=sprint,
+        payment=payment, cta_url=cta_url, cta_label=cta_label)
+    company = contract.company
+    test_mode = bool(company and getattr(
+        company, "contract_email_test_mode", False))
     will_send = _smtp_will_send(contract.company_id)
     logs = []
+    if test_mode:
+        creator = contract.created_by_id and db.session.get(
+            __import__("app.models", fromlist=["User"]).User,
+            contract.created_by_id)
+        target = (creator.email.strip()
+                  if creator and creator.email else None)
+        if target:
+            ok = send_email(target, f"[تجريبي] {subject}", html,
+                            attachments=attachments,
+                            company_id=contract.company_id)
+            status = "test" if ok else "failed"
+        else:
+            ok, target, status = False, recipients[0], "log_only"
+        log = ContractEmailLog(
+            company_id=contract.company_id, contract_id=contract.id,
+            sprint_id=sprint.id if sprint else None,
+            event_type=event_type, recipient=target,
+            subject=f"[تجريبي] {subject}", status=status,
+            error=("وضع التجربة: لم يُرسل للعميل "
+                   f"({', '.join(recipients)})"))
+        db.session.add(log)
+        logs.append(log)
+        db.session.flush()
+        return logs
     for rcpt in recipients:
         ok = send_email(rcpt, subject, html, attachments=attachments,
                         company_id=contract.company_id)
@@ -754,7 +875,8 @@ def process_contract_reminders(today=None):
                       f"{sprint_name(d.sprint)}",
                       ["انقضت مهلة المراجعة ومهلة التذكير دون ملاحظات، "
                        "فاستحقت الدفعة المرتبطة وفق العقد."],
-                      sprint=d.sprint)
+                      sprint=d.sprint,
+                      attachments=minute_attachment(contract, d.sprint))
         sent += 1
     # Fixed-date payments becoming due (+ invoice generation).
     for p in ContractPayment.query.filter_by(
@@ -1361,3 +1483,351 @@ def _internal_alerts(contract, today_c):
                     + (f" — فاتورة {inv.number}" if inv else ""),
                     payment=p)
     return n
+
+
+# ─── MARSOUD-CONTRACTS-SUITE-01: dashboard / delay / minutes / templates
+def expected_payment_date(contract, payment):
+    """Best current estimate of when a payment falls due."""
+    if payment.invoice and payment.invoice.due_date:
+        return payment.invoice.due_date
+    if payment.due_date:
+        return payment.due_date
+    linked = payment_sprints(payment)
+    ends = [s.forecast_end or s.baseline_end for s in linked]
+    ends = [d for d in ends if d]
+    return max(ends) if ends else None
+
+
+def contract_dashboard(company_id=None, contracts=None, today=None):
+    """Aggregated contracts board (company or, for superadmin, all)."""
+    if contracts is None:
+        q = Contract.query.filter(Contract.deleted_at.is_(None))
+        if company_id is not None:
+            q = q.filter_by(company_id=company_id)
+        contracts = q.order_by(Contract.created_at.desc()).all()
+    rows, upcoming, totals = [], [], {}
+    stats = {"contracts": len(contracts), "active": 0, "waiting_client": 0,
+             "waiting_us": 0, "overdue": 0, "due_payments": 0}
+    for c in contracts:
+        today_c = today or today_in_company_tz(c.company)
+        resp = responsibility(c)
+        pct, done, total = contract_progress(c)
+        overdue_items = []
+        for s in _ordered_sprints(c):
+            if (s.status in (SprintStatus.PLANNED,
+                             SprintStatus.IN_PROGRESS, SprintStatus.REWORK)
+                    and s.forecast_end and s.forecast_end < today_c):
+                overdue_items.append(f"سبرنت متأخر: {sprint_name(s)}")
+            if s.status == SprintStatus.IN_REVIEW:
+                d = _open_delivery(s)
+                if d and d.review_deadline and d.review_deadline < today_c:
+                    overdue_items.append(
+                        f"مراجعة عميل متجاوزة: {sprint_name(s)}")
+        for p in c.payments:
+            exp = expected_payment_date(c, p)
+            if p.status in (PaymentStatus.DUE, PaymentStatus.INVOICED,
+                            PaymentStatus.PARTIALLY_PAID,
+                            PaymentStatus.OVERDUE):
+                stats["due_payments"] += 1
+                if exp and exp < today_c and p.status != PaymentStatus.PAID:
+                    overdue_items.append(f"دفعة متأخرة: {p.title}")
+            if (p.status != PaymentStatus.PAID
+                    and p.status != PaymentStatus.WAIVED and exp
+                    and today_c <= exp <= today_c + timedelta(days=30)):
+                upcoming.append({"contract": c, "payment": p, "date": exp,
+                                 "amount": p.amount,
+                                 "currency": c.currency})
+                key = c.currency
+                totals[key] = totals.get(key, Decimal("0")) + (
+                    p.amount or Decimal("0"))
+        if c.status == ContractStatus.ACTIVE:
+            stats["active"] += 1
+        if resp["holder"] == "client":
+            stats["waiting_client"] += 1
+        elif resp["holder"] == "us":
+            stats["waiting_us"] += 1
+        if overdue_items:
+            stats["overdue"] += 1
+        rows.append({"contract": c, "responsibility": resp, "pct": pct,
+                     "done": done, "total": total,
+                     "overdue_items": overdue_items,
+                     "next_payment": next_due_payment(c),
+                     "next_action": next_action(c),
+                     "delay": delay_analysis(c)["totals"]})
+    upcoming.sort(key=lambda r: (r["date"], r["payment"].id))
+    return {"rows": rows, "upcoming": upcoming, "stats": stats,
+            "upcoming_totals": totals}
+
+
+DELAY_CAUSES_AR = {"us": "لدينا", "client": "مراجعة العميل",
+                   "change_request": "طلبات تغيير", "rework": "إصلاحات"}
+
+
+def delay_analysis(contract):
+    """Delay days split by cause, per sprint and total, from the
+    append-only event log + baseline/forecast. Unattributed forecast
+    drift counts as ours (execution), never silently dropped."""
+    per_sprint = {}
+    for s in _ordered_sprints(contract):
+        total_delay = 0
+        if s.baseline_end and s.forecast_end and \
+                s.forecast_end > s.baseline_end:
+            total_delay = business_days_between(
+                s.baseline_end, s.forecast_end, _rest(contract))
+        per_sprint[s.id] = {"sprint": s, "us": 0, "client": 0,
+                            "change_request": 0, "rework": 0,
+                            "total": total_delay}
+    cause_map = {"client_review_overdue": "client",
+                 "change_request": "change_request",
+                 "rework": "rework"}
+    for e in contract.events:
+        days = e.days_impact or 0
+        if not days:
+            continue
+        bucket = cause_map.get(e.cause or "")
+        if bucket is None:
+            continue
+        target = per_sprint.get(e.sprint_id)
+        if target is None:
+            # contract-level event: attribute to first unfinished sprint
+            target = next((r for r in per_sprint.values()
+                           if r["sprint"].status != SprintStatus.ACCEPTED),
+                          None)
+        if target is not None:
+            target[bucket] += days
+    totals = {"us": 0, "client": 0, "change_request": 0, "rework": 0,
+              "total": 0}
+    for row in per_sprint.values():
+        attributed = row["client"] + row["change_request"] + row["rework"]
+        row["us"] = max(row["total"] - attributed, 0)
+        # If attributed exceeds forecast drift (e.g. absorbed), keep
+        # the honest attributed total.
+        row["total"] = max(row["total"], attributed + row["us"])
+        for k in totals:
+            totals[k] += row[k]
+    max_total = max([r["total"] for r in per_sprint.values()] + [1])
+    return {"rows": list(per_sprint.values()), "totals": totals,
+            "causes_ar": DELAY_CAUSES_AR, "max_total": max_total}
+
+
+def _next_minute_number(company_id):
+    n = AcceptanceMinute.query.filter_by(company_id=company_id).count()
+    while True:
+        n += 1
+        number = f"ACC-{n:04d}"
+        if not AcceptanceMinute.query.filter_by(
+                company_id=company_id, number=number).first():
+            return number
+
+
+def generate_acceptance_minute(contract, sprint=None, kind="explicit"):
+    """Idempotent per (contract, sprint, kind-group). Snapshot freezes
+    acceptance items + linked payment state at acceptance time."""
+    if sprint is not None:
+        existing = AcceptanceMinute.query.filter_by(
+            contract_id=contract.id, sprint_id=sprint.id).first()
+        if existing:
+            return existing
+    else:
+        existing = AcceptanceMinute.query.filter_by(
+            contract_id=contract.id, kind="contract").first()
+        if existing:
+            return existing
+    linked_payments = []
+    for p in contract.payments:
+        linked = payment_sprints(p)
+        if sprint is None or sprint.id in [x.id for x in linked]:
+            linked_payments.append({
+                "title": p.title, "amount": str(p.amount or 0),
+                "status": p.status.label_ar,
+                "invoice": p.invoice.number if p.invoice else None,
+                "due_date": str(expected_payment_date(contract, p) or "")})
+    items = ([{"text": i.text, "is_met": bool(i.is_met)}
+              for i in sprint.acceptance_items] if sprint else [
+        {"text": f"{sprint_name(s)}: {i.text}", "is_met": bool(i.is_met)}
+        for s in _ordered_sprints(contract)
+        for i in s.acceptance_items])
+    snapshot = {
+        "contract_title": contract.title,
+        "contract_number": contract.contract_number,
+        "customer": contract.customer.name if contract.customer else None,
+        "sprint_seq": sprint.seq if sprint else None,
+        "sprint_title": sprint_name(sprint) if sprint else None,
+        "currency": contract.currency,
+        "value": str(contract.adjusted_value or 0),
+        "acceptance_items": items,
+        "payments": linked_payments,
+        "kind": kind,
+    }
+    minute = AcceptanceMinute(
+        company_id=contract.company_id, contract_id=contract.id,
+        sprint_id=sprint.id if sprint else None,
+        payment_id=None, number=_next_minute_number(contract.company_id),
+        kind=kind, accepted_at=(sprint.accepted_at if sprint
+                                and sprint.accepted_at
+                                else datetime.utcnow()),
+        snapshot=snapshot, created_by_id=contract.created_by_id)
+    db.session.add(minute)
+    db.session.flush()
+    log_event(contract,
+              "acceptance_minute",
+              f"صدر محضر {'استحقاق' if kind == 'implicit' else 'قبول'} "
+              f"{minute.number}"
+              + (f" لسبرنت «{sprint.title}»." if sprint
+                 else " للعقد كاملًا."),
+              sprint=sprint, actor="system",
+              meta={"minute_id": minute.id, "number": minute.number,
+                    "kind": kind})
+    db.session.flush()
+    return minute
+
+
+def minute_pdf(minute):
+    try:
+        from app.services.export import (_weasyprint_render,
+                                         _company_logo_data_uri)
+        contract = minute.contract
+        return _weasyprint_render(
+            "pdfs/acceptance_minute.html", contract=contract,
+            minute=minute, snapshot=minute.snapshot or {},
+            money_ar=money_ar,
+            company_logo_data_uri=_company_logo_data_uri(contract.company))
+    except Exception:
+        return None
+
+
+def minute_attachment(contract, sprint):
+    minute = AcceptanceMinute.query.filter_by(
+        contract_id=contract.id,
+        sprint_id=sprint.id if sprint else None).first()
+    if not minute:
+        return None
+    pdf = minute_pdf(minute)
+    if pdf is not None and hasattr(pdf, "getvalue"):
+        pdf = pdf.getvalue()
+    if not pdf:
+        return None
+    return [(f"acceptance-minute-{minute.number}.pdf", pdf,
+             "application/pdf")]
+
+
+def save_contract_as_template(contract, name, description=None,
+                              include_tasks=True, actor_id=None):
+    """Relative structure only — no customer/notify/document data."""
+    value = contract.adjusted_value or Decimal("0")
+    sprints_payload = []
+    for s in _ordered_sprints(contract):
+        tasks = []
+        if include_tasks and s.milestone_id:
+            tasks = [{"title": t.title,
+                      "task_type": getattr(t, "task_type", None) or "task",
+                      "description": t.description}
+                     for t in Task.query.filter_by(
+                         milestone_id=s.milestone_id)
+                     .filter(Task.archived_at.is_(None))
+                     .order_by(Task.created_at).all()]
+        sprints_payload.append({
+            "seq": s.seq, "title": s.title, "goal": s.goal,
+            "duration_days": s.duration_days,
+            "acceptance_items": [i.text for i in s.acceptance_items],
+            "tasks": tasks})
+    payments_payload = []
+    for p in contract.payments:
+        percent = None
+        if p.percent:
+            percent = str(p.percent)
+        elif value:
+            percent = str((Decimal(str(p.amount or 0)) * 100 / value)
+                          .quantize(Decimal("0.01")))
+        offset = None
+        if p.trigger == "fixed_date" and p.due_date:
+            offset = (p.due_date - contract.start_date).days
+        payments_payload.append({
+            "title": p.title, "percent": percent,
+            "trigger": p.trigger,
+            "sprint_seqs": [x.seq for x in payment_sprints(p)],
+            "due_offset_days": offset})
+    payload = {
+        "review_days": contract.review_days,
+        "rereview_days": contract.rereview_days,
+        "invoice_mode": contract.invoice_mode,
+        "payment_terms_business_days":
+            contract.payment_terms_business_days,
+        "sprints": sprints_payload, "payments": payments_payload}
+    tpl = ContractTemplate(
+        company_id=contract.company_id, name=name.strip()[:200],
+        description=description, payload=payload,
+        source_contract_id=contract.id,
+        created_by_id=actor_id or contract.created_by_id)
+    db.session.add(tpl)
+    db.session.flush()
+    return tpl
+
+
+def create_contract_from_template(template, *, customer, title, value,
+                                  currency, start_date, actor_id=None):
+    """Proportional amounts from percents; dates relative to start."""
+    if template.deleted_at is not None or not template.is_active:
+        raise ContractError("القالب غير مفعّل")
+    if customer.company_id != template.company_id:
+        raise ContractError("العميل ليس من شركة القالب")
+    payload = template.payload or {}
+    value = Decimal(str(value or 0))
+    c = Contract(
+        company_id=template.company_id, customer_id=customer.id,
+        title=title.strip()[:200], value=value, currency=currency,
+        start_date=start_date,
+        review_days=payload.get("review_days") or 5,
+        rereview_days=payload.get("rereview_days") or 3,
+        invoice_mode=payload.get("invoice_mode") or "draft",
+        payment_terms_business_days=payload.get(
+            "payment_terms_business_days"),
+        created_by_id=actor_id)
+    db.session.add(c)
+    db.session.flush()
+    ensure_project(c, actor_id)
+    sprint_by_seq = {}
+    for sp in payload.get("sprints", []):
+        s = ContractSprint(
+            company_id=c.company_id, contract_id=c.id,
+            seq=sp.get("seq") or len(sprint_by_seq) + 1,
+            title=sp.get("title") or "سبرنت", goal=sp.get("goal"),
+            duration_days=sp.get("duration_days") or 5,
+            created_by_id=actor_id)
+        db.session.add(s)
+        db.session.flush()
+        sprint_by_seq[s.seq] = s
+        for i, text in enumerate(sp.get("acceptance_items", []), 1):
+            db.session.add(SprintAcceptanceItem(
+                company_id=c.company_id, sprint_id=s.id, seq=i,
+                text=text, created_by_id=actor_id))
+        if sp.get("tasks"):
+            ensure_milestone(c, s)
+            for t in sp["tasks"]:
+                db.session.add(Task(
+                    company_id=c.company_id, title=t.get("title") or "مهمة",
+                    description=t.get("description"),
+                    project_id=c.project_id, milestone_id=s.milestone_id,
+                    assigned_to_id=actor_id,
+                    task_type=t.get("task_type") or "task"))
+    for pp in payload.get("payments", []):
+        percent = Decimal(str(pp.get("percent") or 0))
+        amount = (value * percent / 100).quantize(Decimal("0.01"))
+        due = None
+        if pp.get("trigger") == "fixed_date" and \
+                pp.get("due_offset_days") is not None:
+            due = start_date + timedelta(days=int(pp["due_offset_days"]))
+        p = ContractPayment(
+            company_id=c.company_id, contract_id=c.id,
+            title=pp.get("title") or "دفعة", percent=percent or None,
+            amount=amount, trigger=pp.get("trigger") or "on_acceptance",
+            due_date=due, created_by_id=actor_id)
+        db.session.add(p)
+        db.session.flush()
+        link_payment_sprints(c, p, [sprint_by_seq[seq].id
+                                    for seq in pp.get("sprint_seqs", [])
+                                    if seq in sprint_by_seq])
+    log_event(c, "contract_created",
+              f"أُنشئ عقد «{c.title}» من قالب «{template.name}».")
+    db.session.flush()
+    return c

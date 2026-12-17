@@ -98,6 +98,11 @@ def _require_api_token():
         return _err("missing or invalid bearer token", 401)
     if not tok.user or not tok.user.is_active:
         return _err("inactive user", 401)
+    # MARSOUD-AGENT-API-01 — scoped company agent keys only work on
+    # /api/v1/agent/*; they must not unlock the broad mobile API.
+    if getattr(tok, "company_id", None) is not None or \
+            (tok.scopes or "*") != "*":
+        return _err("scoped agent key: use /api/v1/agent/*", 403)
 
     # ── Load current_user for the view, without polluting session ──
     from flask_login import login_user
@@ -439,6 +444,9 @@ def me():
 
 @bp.route("/projects", methods=["GET"])
 def projects_list():
+    # MARSOUD-AGENT-API-01 — was missing a permission check.
+    if not has_permission("projects.view"):
+        return _err("projects.view permission required", 403)
     q = (request.args.get("q") or "").strip()
     status_arg = (request.args.get("status") or "").strip()
     limit = min(int(request.args.get("limit", 20) or 20), 100)
@@ -663,6 +671,10 @@ def task_create():
 # route.  Ships name + email + role for compact display.
 @bp.route("/company/users", methods=["GET"])
 def company_users_list():
+    # MARSOUD-AGENT-API-01 — was missing a permission check; member
+    # list is for assignment pickers, gated on tasks.view membership.
+    if not has_permission("tasks.view"):
+        return _err("tasks.view permission required", 403)
     from app.models.user import user_companies
     cid = g.active_company.id
     rows = db.session.execute(

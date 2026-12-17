@@ -115,6 +115,40 @@ details.cx-sprint summary{cursor:pointer;list-style:none}
     {% if t.is_active %}<form class="cx-ajax inline" method="POST" data-guard="سيُلغى رابط بوابة العميل فورًا ولن يستطيع فتحه." action="{{ url_for('contracts.portal_link_revoke', contract_id=contract.id, token_id=t.id) }}">
       <button class="btn-secondary text-xs">إلغاء</button></form>{% endif %}
     {% endfor %}</div>{% endif %}
+
+  <div class="card p-4 mt-3">
+    <div class="font-bold text-sm mb-2">وضع تجربة آمن للإيميلات
+      {% if email_test_mode %}<span class="badge badge-partial">مفعّل للشركة — لا يصل شيء للعميل</span>{% endif %}</div>
+    <div class="flex flex-wrap gap-2 items-end">
+      <label class="text-xs">نوع الإيميل
+        <select id="cx-email-kind" class="select text-sm">
+          <option value="weekly_progress">ملخص تقدم</option>
+          <option value="sprint_delivered">تسليم سبرنت</option>
+          <option value="sprint_accepted">قبول سبرنت</option>
+          <option value="payment_due">استحقاق دفعة</option>
+          <option value="contract_activated">تفعيل عقد</option>
+          <option value="sprint_started">بدء سبرنت</option>
+          <option value="feedback_received">استلام ملاحظات</option>
+        </select></label>
+      <a class="btn-secondary text-sm" target="_blank" rel="noopener"
+         href="#" onclick="this.href='{{ url_for('contracts.email_preview', contract_id=contract.id) }}?kind='+document.getElementById('cx-email-kind').value">معاينة الإيميل</a>
+      <form method="POST" action="{{ url_for('contracts.email_test_send', contract_id=contract.id) }}"
+            onsubmit="this.kind.value=document.getElementById('cx-email-kind').value;return confirm('سيُرسل إيميل تجريبي إلى بريدك أنت فقط بوسم [تجريبي]، ولن يصل شيء للعميل ولن يتغير أي سجل.')">
+        <input type="hidden" name="kind" value="weekly_progress">
+        <button class="btn-secondary text-sm">إرسال تجريبي لي</button></form>
+      <form method="POST" action="{{ url_for('contracts.email_test_mode') }}"
+            onsubmit="return confirm('{{ 'إيقاف وضع التجربة؟ ستعود إيميلات العقود للوصول للعملاء.' if email_test_mode else 'تفعيل وضع التجربة للشركة؟ ستذهب إيميلات العقود لمنشئ العقد بوسم [تجريبي] ولن تصل للعملاء.' }}')">
+        <input type="hidden" name="confirm_guard" value="1">
+        {% if not email_test_mode %}<input type="hidden" name="enabled" value="1">{% endif %}
+        <button class="btn-secondary text-sm">{{ 'إيقاف وضع تجربة الشركة' if email_test_mode else 'تفعيل وضع تجربة الشركة' }}</button></form>
+    </div>
+    <form class="cx-ajax flex flex-wrap gap-2 mt-3 items-end" method="POST"
+          action="{{ url_for('contracts.save_template', contract_id=contract.id) }}">
+      <input name="name" required placeholder="اسم قالب من هذا العقد" class="input text-sm">
+      <label class="text-xs"><input type="checkbox" name="include_tasks" checked> تضمين المهام الداخلية</label>
+      <button class="btn-secondary text-sm">حفظ كقالب</button>
+    </form>
+  </div>
   {% endif %}
 </div>
 
@@ -124,6 +158,7 @@ details.cx-sprint summary{cursor:pointer;list-style:none}
   <button class="cx-tab" data-pane="payments">الدفعات والفواتير</button>
   <button class="cx-tab" data-pane="changes">طلبات التغيير</button>
   <button class="cx-tab" data-pane="log">سجل الأحداث والإيميلات</button>
+  <button class="cx-tab" data-pane="delay">التأخير والمحاضر</button>
 </nav>
 
 <section class="cx-pane active" id="pane-overview">
@@ -137,6 +172,38 @@ details.cx-sprint summary{cursor:pointer;list-style:none}
 <div>{{ r.sprint.status.label_ar }}{% if r.delay_days %} (+{{ r.delay_days }} يوم){% endif %}{% if r.late %} — متأخر{% endif %}</div></div>
 {% endfor %}</div>
 {% else %}<p>فعّل العقد لتثبيت التواريخ وعرض الخط الزمني.</p>{% endif %}
+</div></section>
+
+<section class="cx-pane" id="pane-delay">
+<div class="card p-5 mb-4"><h3 class="font-bold mb-3">تحليل أسباب التأخير (يوم عمل)</h3>
+<div class="flex flex-wrap gap-3 mb-3">
+<span class="badge badge-draft">الإجمالي {{ delay.totals.total }}</span>
+<span class="badge badge-partial">لدينا {{ delay.totals.us }}</span>
+<span class="badge badge-sent">مراجعة العميل {{ delay.totals.client }}</span>
+<span class="badge badge-draft">طلبات تغيير {{ delay.totals.change_request }}</span>
+<span class="badge badge-overdue">إصلاحات {{ delay.totals.rework }}</span></div>
+<div style="overflow-x:auto"><table class="data-table">
+<thead><tr><th>السبرنت</th><th>الإجمالي</th><th>لدينا</th><th>العميل</th><th>تغيير</th><th>إصلاح</th><th style="min-width:160px">التوزيع</th></tr></thead>
+<tbody>{% for r in delay.rows %}<tr>
+<td><span class="cx-seq">{{ r.sprint.seq }}</span> {{ sprint_name(r.sprint) }}</td>
+<td><strong>{{ r.total }}</strong></td><td>{{ r.us }}</td><td>{{ r.client }}</td>
+<td>{{ r.change_request }}</td><td>{{ r.rework }}</td>
+<td>{% if r.total %}<div style="display:flex;height:14px;border-radius:6px;overflow:hidden">
+<span style="background:#F59E0B;width:{{ r.us*100//r.total }}%"></span>
+<span style="background:#3B82F6;width:{{ r.client*100//r.total }}%"></span>
+<span style="background:#8B5CF6;width:{{ r.change_request*100//r.total }}%"></span>
+<span style="background:#EF4444;width:{{ r.rework*100//r.total }}%"></span></div>{% else %}—{% endif %}</td></tr>
+{% endfor %}</tbody></table></div></div>
+<div class="card p-5"><h3 class="font-bold mb-3">محاضر القبول الإلكترونية</h3>
+{% if minutes %}<div style="overflow-x:auto"><table class="data-table">
+<thead><tr><th>الرقم</th><th>النوع</th><th>السبرنت</th><th>التاريخ</th><th></th></tr></thead>
+<tbody>{% for m in minutes %}<tr><td>{{ m.number }}</td>
+<td>{{ {'explicit':'قبول صريح','portal':'قبول من البوابة','implicit':'محضر استحقاق (ضمني)','contract':'اكتمال العقد'}.get(m.kind,m.kind) }}</td>
+<td>{{ sprint_name(m.sprint) if m.sprint else 'العقد كاملًا' }}</td>
+<td>{{ m.accepted_at.strftime('%d-%m-%Y') if m.accepted_at else '—' }}</td>
+<td><a class="btn-secondary text-xs" href="{{ url_for('contracts.minute_download', contract_id=contract.id, minute_id=m.id) }}">تنزيل PDF</a></td></tr>
+{% endfor %}</tbody></table></div>
+{% else %}<p class="text-sm text-slate-500">يصدر المحضر تلقائيًا عند قبول سبرنت (صريح/بوابة/ضمني) ويُرفق بإيميل القبول.</p>{% endif %}
 </div></section>
 
 <section class="cx-pane" id="pane-sprints">

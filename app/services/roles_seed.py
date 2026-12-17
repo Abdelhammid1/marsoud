@@ -22,6 +22,7 @@ from app.services.permissions import P, ALL_ROLES, ROLE_LABELS_AR
 # entries into the 4-column matrix when possible.
 PERMISSION_CATALOG = {
     # ─── المالية والمحاسبة ──────────────────────────────────────────────
+    "invoices.view":        ("المالية والمحاسبة", "الفواتير: عرض", "view"),
     "invoices.create":      ("المالية والمحاسبة", "الفواتير: إنشاء + إرسال", "add"),
     "invoices.send":        ("المالية والمحاسبة", "الفواتير: إرسال", "edit"),
     "invoices.refund":      ("المالية والمحاسبة", "الفواتير: استرداد / إلغاء", "delete"),
@@ -94,6 +95,7 @@ PERMISSION_CATALOG = {
     "contracts.view":       ("العمليات والمبيعات", "العقود: عرض", "view"),
     "contracts.create":     ("العمليات والمبيعات", "العقود: إنشاء", "add"),
     "contracts.manage":     ("العمليات والمبيعات", "العقود: إدارة التسليم والمراجعة", "edit"),
+    "agent_api.manage":     ("النظام", "ربط الوكلاء: إدارة مفاتيح الشركة", "edit"),
 
     "tasks.view":           ("العمليات والمبيعات", "المهام: عرض المسند لي فقط", "view"),
     "tasks.view_all":       ("العمليات والمبيعات", "المهام: عرض كل مهام الشركة (للمدير)", "view"),

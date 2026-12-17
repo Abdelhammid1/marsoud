@@ -67,6 +67,8 @@ def verify_token(raw: Optional[str]) -> Optional[ApiToken]:
         return None
     if tok.revoked_at is not None:
         return None
+    if tok.expires_at is not None and tok.expires_at <= datetime.utcnow():
+        return None
     if not tok.user or not tok.user.is_active:
         return None
     try:

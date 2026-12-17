@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}تحليل تأخير العقود{% endblock %}
+{% block content %}
+{{ ui.page_header("تحليل أسباب التأخير", subtitle="أيام عمل التأخير مقسمة: لدينا، مراجعة العميل، طلبات تغيير، إصلاحات — من سجل الأحداث والجدولين الأساسي والمتوقع.") }}
+<div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+  {% for k in ['total','us','client','change_request','rework'] %}
+  <div class="card p-4"><div class="text-xs text-slate-500">{{ 'الإجمالي' if k=='total' else causes_ar[k] }}</div>
+  <div class="text-2xl font-bold">{{ totals[k] }}</div><div class="text-xs">يوم عمل</div></div>
+  {% endfor %}
+</div>
+<div class="card p-6">
+{% if rows %}
+<div style="overflow-x:auto"><table class="data-table">
+<thead><tr><th>العقد</th><th>الإجمالي</th><th>لدينا</th><th>مراجعة العميل</th><th>طلبات تغيير</th><th>إصلاحات</th><th style="min-width:180px">التوزيع</th></tr></thead>
+<tbody>{% for r in rows %}{% set d=r.delay %}
+<tr><td><a href="{{ url_for('contracts.detail', contract_id=r.contract.id) }}">{{ r.contract.title }}</a></td>
+<td><strong>{{ d.total }}</strong></td><td>{{ d.us }}</td><td>{{ d.client }}</td>
+<td>{{ d.change_request }}</td><td>{{ d.rework }}</td>
+<td>{% if d.total %}<div style="display:flex;height:14px;border-radius:6px;overflow:hidden">
+<span style="background:#F59E0B;width:{{ d.us*100//d.total }}%" title="لدينا {{ d.us }}"></span>
+<span style="background:#3B82F6;width:{{ d.client*100//d.total }}%" title="العميل {{ d.client }}"></span>
+<span style="background:#8B5CF6;width:{{ d.change_request*100//d.total }}%" title="تغيير {{ d.change_request }}"></span>
+<span style="background:#EF4444;width:{{ d.rework*100//d.total }}%" title="إصلاح {{ d.rework }}"></span></div>
+{% else %}—{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+<p class="text-xs text-slate-500 mt-3">الأصفر لدينا · الأزرق مراجعة العميل · البنفسجي طلبات تغيير · الأحمر إصلاحات. الانحراف غير المنسوب لحدث موثق يُحسب لدينا.</p>
+{% else %}{{ ui.empty_state("لا عقود بعد", "سيظهر تحليل التأخير هنا.", "⏱️") }}{% endif %}
+</div>
+{% endblock %}
