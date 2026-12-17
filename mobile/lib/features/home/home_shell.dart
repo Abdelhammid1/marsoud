@@ -17,6 +17,7 @@ import '../../data/my_account_repository.dart';
 import '../../data/capabilities.dart';
 import '../../data/push_service.dart';
 import '../../widgets/module_card.dart';
+import '../../widgets/offline_banner.dart';
 
 class _DrawerLink {
   final String label;
@@ -160,6 +161,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 session: session,
                 onMenu: () => _scaffoldKey.currentState?.openDrawer(),
               ),
+              // MARSOUD-MOBILE-OFFLINE-01 — offline badge +
+              // «آخر تحديث» stamp + queued actions, on every
+              // screen, so cached data is never shown as live.
+              const OfflineBanner(),
               Expanded(child: widget.child),
             ],
           ),

@@ -24,18 +24,17 @@ class ContractsRepository {
     int limit = 50,
     int offset = 0,
   }) async {
-    final v = await _api.get('/api/v1/contracts', query: {
+    final v = await _api.getCached('contracts', '/api/v1/contracts', query: {
       'filter': filter,
       'limit': limit,
       'offset': offset,
       if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
     });
-    return v as Map<String, dynamic>;
+    return v;
   }
 
-  Future<Map<String, dynamic>> contract(int id) async =>
-      (await _api.get('/api/v1/contracts/$id'))
-          as Map<String, dynamic>;
+  Future<Map<String, dynamic>> contract(int id) =>
+      _api.getCached('contract_$id', '/api/v1/contracts/$id');
 
   /// Record the client's reply on a sprint: accepted / issues
   /// (defects) / change_request. Acceptance makes linked
@@ -48,7 +47,9 @@ class ContractsRepository {
     int fixDays = 0,
     String? guardReason,
   }) async {
-    final v = await _api.post(
+    // MARSOUD-MOBILE-OFFLINE-01 — client-reply recording
+    // (acceptance makes payments due) is NEVER queued offline.
+    final v = await _api.postOnlineOnly(
         '/api/v1/contracts/$contractId/sprints/$sprintId/reply',
         body: {
           'reply_type': replyType,
@@ -73,7 +74,9 @@ class ContractsRepository {
     bool force = false,
     String? guardReason,
   }) async {
-    final v = await _api.post(
+    // MARSOUD-MOBILE-OFFLINE-01 — sprint delivery is NEVER
+    // queued offline.
+    final v = await _api.postOnlineOnly(
         '/api/v1/contracts/$contractId/sprints/$sprintId/deliver',
         body: {
           if (force) 'force': true,

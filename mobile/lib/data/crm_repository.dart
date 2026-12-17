@@ -10,15 +10,17 @@ class CrmRepository {
   final ApiClient _api;
   CrmRepository(this._api);
 
+  // MARSOUD-MOBILE-OFFLINE-01 — cached reads (user+company
+  // isolated, 24h, network-failure fallback only).
   Future<Map<String, dynamic>> customers({String? q, int limit = 50}) {
-    return _api.get('/api/v1/customers', query: {
+    return _api.getCached('customers', '/api/v1/customers', query: {
       'limit': limit,
       if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
-    }).then((v) => v as Map<String, dynamic>);
+    });
   }
 
-  Future<Map<String, dynamic>> customer(int id) async =>
-      (await _api.get('/api/v1/customers/$id')) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> customer(int id) =>
+      _api.getCached('customer_$id', '/api/v1/customers/$id');
 }
 
 final crmRepoProvider = Provider<CrmRepository>(

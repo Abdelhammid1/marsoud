@@ -22,23 +22,25 @@ class WhatsAppRepository {
     int limit = 50,
     int offset = 0,
   }) async {
-    final v = await _api.get('/api/v1/whatsapp/conversations', query: {
+    final v = await _api.getCached(
+        'whatsapp', '/api/v1/whatsapp/conversations', query: {
       'filter': filter,
       'limit': limit,
       'offset': offset,
       if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
     });
-    return v as Map<String, dynamic>;
+    return v;
   }
 
-  Future<Map<String, dynamic>> conversation(int id) async =>
-      (await _api.get('/api/v1/whatsapp/conversations/$id'))
-          as Map<String, dynamic>;
+  Future<Map<String, dynamic>> conversation(int id) => _api.getCached(
+      'whatsapp_$id', '/api/v1/whatsapp/conversations/$id');
 
   /// Free-text reply — server enforces the 24-hour window.
   Future<Map<String, dynamic>> reply(int conversationId,
       {required String body, bool force = false}) async {
-    final v = await _api.post(
+    // MARSOUD-MOBILE-OFFLINE-01 — external sends are NEVER
+    // queued offline; refused clearly without connection.
+    final v = await _api.postOnlineOnly(
         '/api/v1/whatsapp/conversations/$conversationId/reply',
         body: {
           'body': body,
@@ -58,7 +60,7 @@ class WhatsAppRepository {
     required List<String> params,
     bool force = false,
   }) async {
-    final v = await _api.post(
+    final v = await _api.postOnlineOnly(
         '/api/v1/whatsapp/conversations/$conversationId/send-template',
         body: {
           'template_id': templateId,
@@ -75,7 +77,7 @@ class WhatsAppRepository {
     int draftId, {
     String? editedBody,
   }) async {
-    final v = await _api.post(
+    final v = await _api.postOnlineOnly(
         '/api/v1/whatsapp/conversations/$conversationId'
         '/drafts/$draftId/approve',
         body: {
@@ -105,13 +107,20 @@ class WhatsAppRepository {
   }
 
   /// Internal note — staff only, never reaches the customer.
+  /// MARSOUD-MOBILE-OFFLINE-01 — low-risk: may queue offline
+  /// with a server idempotency key; returns {'queued': true}
+  /// when it was stored instead of sent.
   Future<Map<String, dynamic>> addNote(
-      int conversationId, String body) async {
-    final v = await _api.post(
+          int conversationId, String body) =>
+      _api.postQueueable(
         '/api/v1/whatsapp/conversations/$conversationId/notes',
-        body: {'body': body});
-    return v as Map<String, dynamic>;
-  }
+        queueType: 'whatsapp_note',
+        queuePayload: {
+          'conversation_id': conversationId,
+          'body': body,
+        },
+        body: {'body': body},
+      );
 }
 
 final whatsappRepoProvider = Provider<WhatsAppRepository>(

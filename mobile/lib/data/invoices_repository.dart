@@ -19,18 +19,18 @@ class InvoicesRepository {
     int limit = 50,
     int offset = 0,
   }) async {
-    final v = await _api.get('/api/v1/invoices', query: {
+    final v = await _api.getCached('invoices', '/api/v1/invoices', query: {
       'filter': filter,
       'limit': limit,
       'offset': offset,
       if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
       if (customerId != null) 'customer_id': customerId,
     });
-    return v as Map<String, dynamic>;
+    return v;
   }
 
-  Future<Map<String, dynamic>> invoice(int id) async =>
-      (await _api.get('/api/v1/invoices/$id')) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> invoice(int id) =>
+      _api.getCached('invoice_$id', '/api/v1/invoices/$id');
 
   Future<Map<String, dynamic>> recordPayment(
     int invoiceId, {
@@ -40,7 +40,10 @@ class InvoicesRepository {
     double? exchangeRate,
     bool notifyCustomer = false,
   }) async {
-    final v = await _api.post('/api/v1/invoices/$invoiceId/payments',
+    // MARSOUD-MOBILE-OFFLINE-01 — a payment is NEVER queued
+    // offline; without connection it is refused clearly.
+    final v = await _api.postOnlineOnly(
+        '/api/v1/invoices/$invoiceId/payments',
         body: {
           'amount': amount,
           'method': method,

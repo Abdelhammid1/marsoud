@@ -42,7 +42,9 @@ class AgentsRepository {
     String? conversationId,
     String? currentPath,
   }) async {
-    final v = await _api.post(
+    // MARSOUD-MOBILE-OFFLINE-01 — agent chat and proposal
+    // execution are NEVER queued offline.
+    final v = await _api.postOnlineOnly(
       '/api/v1/agents/$key/chat',
       body: {
         'message': message,
@@ -61,7 +63,7 @@ class AgentsRepository {
   /// enforces the daily write cap + 24h expiry.
   Future<Map<String, dynamic>> executeProposal(
       String key, String proposalId) async {
-    final v = await _api.post(
+    final v = await _api.postOnlineOnly(
       '/api/v1/agents/$key/proposals/$proposalId/execute',
       body: {'confirm': true},
     );

@@ -46,7 +46,9 @@ class ApprovalsReportsRepository {
     double? amount,
     String? conditionAtHandover,
   }) async {
-    final v = await _api.post(
+    // MARSOUD-MOBILE-OFFLINE-01 — manager approvals (financial
+    // and HR decisions) are NEVER queued offline.
+    final v = await _api.postOnlineOnly(
         '/api/v1/approvals/$type/$id/decision',
         body: {
           'decision': decision,

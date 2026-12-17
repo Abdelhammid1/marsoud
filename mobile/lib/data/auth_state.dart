@@ -10,6 +10,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_client.dart';
+import 'offline.dart';
 
 class MarsoudUser {
   final int id;
@@ -134,6 +135,14 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
   }
 
   Future<void> setSession(AuthSession s) async {
+    // MARSOUD-MOBILE-OFFLINE-01 — a different user logging in on
+    // this device must never see the previous user's cached reads
+    // or queued actions. (Key isolation already prevents reads;
+    // this wipes the data itself.)
+    final previous = state.value;
+    if (previous != null && previous.user.id != s.user.id) {
+      await OfflineCache.clearAll();
+    }
     await _storage.write(key: _kTokenKey, value: s.token);
     await _storage.write(
         key: _kUserKey, value: json.encode(s.user.toJson()));
@@ -150,6 +159,12 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
   Future<void> switchCompany(int cid) async {
     final cur = state.value;
     if (cur == null) return;
+    // MARSOUD-MOBILE-OFFLINE-01 — switching company wipes all
+    // offline cache + queued actions: nothing from the previous
+    // company may appear, or be sent, under the new one.
+    if (cur.activeCompanyId != cid) {
+      await OfflineCache.clearAll();
+    }
     final ns = cur.copyWith(activeCompanyId: cid);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kActiveCidKey, cid);
@@ -157,6 +172,9 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
   }
 
   Future<void> clear() async {
+    // MARSOUD-MOBILE-OFFLINE-01 — logout (including forced 401
+    // logout) wipes cached reads and queued actions.
+    await OfflineCache.clearAll();
     await _storage.delete(key: _kTokenKey);
     await _storage.delete(key: _kUserKey);
     await _storage.delete(key: _kCompaniesKey);
@@ -173,12 +191,54 @@ final authProvider =
 /// The one ApiClient the app uses. Reads token + company_id lazily from
 /// the auth provider, so login/logout/switch flow doesn't need a rebuild.
 final apiClientProvider = Provider<ApiClient>((ref) {
-  return ApiClient(
+  late final ApiClient client;
+  Future<void> refreshPending() async {
+    final session = ref.read(authProvider).value;
+    if (session == null || session.activeCompanyId == null) {
+      ref.read(offlineStatusProvider.notifier).setPending(0);
+      return;
+    }
+    final count = await OfflineQueue.pendingCount(
+        session.user.id, session.activeCompanyId!);
+    ref.read(offlineStatusProvider.notifier).setPending(count);
+  }
+
+  client = ApiClient(
     readToken: () => ref.read(authProvider).value?.token,
     readCompanyId: () => ref.read(authProvider).value?.activeCompanyId,
+    readUserId: () => ref.read(authProvider).value?.user.id,
     onUnauthorized: () {
       // 401 → nuke session and let the router bounce to /login.
       ref.read(authProvider.notifier).clear();
+      ref.read(offlineStatusProvider.notifier).reset();
+    },
+    // MARSOUD-MOBILE-OFFLINE-01 — any successful online call
+    // clears the offline badge and flushes the low-risk queue
+    // (server idempotency makes the flush retry-safe).
+    onOnline: () {
+      ref.read(offlineStatusProvider.notifier).markOnline();
+      final session = ref.read(authProvider).value;
+      if (session == null || session.activeCompanyId == null) return;
+      OfflineQueue.flush(
+              client, session.user.id, session.activeCompanyId!)
+          .then((result) async {
+        final notifier = ref.read(offlineStatusProvider.notifier);
+        if (result.$2 > 0) {
+          notifier.setQueueError(
+              'تعذّر إرسال ${result.$2} إجراء محفوظ: '
+              '${result.$3 ?? ''}');
+        } else if (result.$1 > 0) {
+          notifier.setQueueError(null);
+        }
+        await refreshPending();
+      });
+    },
+    onOffline: ({String? surfaceAr, DateTime? savedAt}) {
+      ref
+          .read(offlineStatusProvider.notifier)
+          .markOffline(surfaceAr: surfaceAr, savedAt: savedAt);
+      refreshPending();
     },
   );
+  return client;
 });

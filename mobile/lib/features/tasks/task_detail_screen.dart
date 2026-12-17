@@ -41,14 +41,17 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
   Future<void> _changeStatus(String status) async {
     setState(() => _busy = true);
     try {
-      await ref.read(myAccountRepoProvider).setTaskStatus(
-            widget.taskId,
-            status,
-          );
+      final result = await ref
+          .read(myAccountRepoProvider)
+          .setTaskStatus(widget.taskId, status);
       if (!mounted) return;
       setState(_reload);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('تم تحديث الحالة.'),
+      // MARSOUD-MOBILE-OFFLINE-01 — queued offline is not
+      // «done»; say exactly what happened.
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(result['queued'] == true
+            ? (result['message'] ?? '').toString()
+            : 'تم تحديث الحالة.'),
       ));
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -64,12 +67,17 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
     if (text.isEmpty) return;
     setState(() => _busy = true);
     try {
-      await ref
+      final result = await ref
           .read(myAccountRepoProvider)
           .addTaskComment(widget.taskId, text);
       if (!mounted) return;
       _commentCtrl.clear();
       setState(_reload);
+      if (result['queued'] == true) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text((result['message'] ?? '').toString()),
+        ));
+      }
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)

@@ -828,11 +828,15 @@ class _WhatsAppConversationState
       return;
     }
     await _run(() async {
-      await ref
+      final result = await ref
           .read(whatsappRepoProvider)
           .addNote(widget.conversationId, text);
       _noteCtrl.clear();
-      _snack('تمت إضافة ملاحظة داخلية (لا تصل للعميل).');
+      // MARSOUD-MOBILE-OFFLINE-01 — queued offline is not
+      // «added»; say exactly what happened.
+      _snack(result['queued'] == true
+          ? (result['message'] ?? '').toString()
+          : 'تمت إضافة ملاحظة داخلية (لا تصل للعميل).');
       await _load();
     });
   }
