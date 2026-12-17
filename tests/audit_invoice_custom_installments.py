@@ -35,6 +35,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app import create_app, db
+from app.services.url_ids import encode_id  # MARSOUD-TESTS-PORTAL-SEC-01 hid routes
+
+
+def _due_dates(*offsets_days):
+    """MARSOUD-TESTS-PORTAL-SEC-01 — relative due dates; the fixed
+    2026-11-01… fixtures became past dates and the (correct)
+    'due before issue_date' validation started refusing them."""
+    return [(date.today() + timedelta(days=d)).isoformat()
+            for d in offsets_days]
 
 
 CHECKS = []
@@ -120,28 +129,9 @@ def _setup():
 
 
 def _teardown_company_hard(company_id):
-    from app.models import Company, JournalEntry, JournalLine
-    from sqlalchemy import inspect, text
-    db.session.rollback()
-    db.session.execute(text("PRAGMA foreign_keys=OFF"))
-    insp = inspect(db.engine)
-    entry_ids = [r.id for r in JournalEntry.query.filter_by(
-        company_id=company_id).all()]
-    if entry_ids:
-        JournalLine.query.filter(
-            JournalLine.entry_id.in_(entry_ids)
-        ).delete(synchronize_session=False)
-    for table in reversed(db.metadata.sorted_tables):
-        if "company_id" in {col["name"] for col in insp.get_columns(table.name)}:
-            db.session.execute(
-                table.delete().where(table.c.company_id == company_id)
-            )
-    c = db.session.get(Company, company_id)
-    if c:
-        db.session.delete(c)
-    db.session.commit()
-    db.session.execute(text("PRAGMA foreign_keys=ON"))
-    db.session.commit()
+# MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — shared teardown
+    from tests._teardown import teardown_company
+    teardown_company(company_id)
 
 
 def _make_invoice(total=10000.0):
@@ -186,7 +176,7 @@ def _():
     )
     inv = _make_invoice(10000.0)
     form = _FakeForm({
-        "custom_due_date[]": ["2026-11-01", "2026-12-01", "2027-01-01"],
+        "custom_due_date[]": _due_dates(30, 60, 90),
         "custom_amount[]":   ["3000", "5000", "2000"],
     })
     raw = _parse_custom_rows(form)
@@ -212,7 +202,7 @@ def _():
                     payment_method_id=_STATE["pm_id"],
                     notify=False)
     form = _FakeForm({
-        "custom_due_date[]": ["2026-11-01", "2026-12-01", "2027-01-01"],
+        "custom_due_date[]": _due_dates(30, 60, 90),
         "custom_amount[]":   ["3000", "5000", "1000"],
     })
     raw = _parse_custom_rows(form)
@@ -230,7 +220,7 @@ def _():
     )
     inv = _make_invoice(10000.0)
     form = _FakeForm({
-        "custom_due_date[]": ["2026-11-01", "2026-12-01", "2027-01-01"],
+        "custom_due_date[]": _due_dates(30, 60, 90),
         "custom_amount[]":   ["3000", "5000", "900"],
     })
     raw = _parse_custom_rows(form)
@@ -253,7 +243,7 @@ def _():
     )
     inv = _make_invoice(10000.0)
     form = _FakeForm({
-        "custom_due_date[]": ["2026-11-01", "2026-12-01", "2027-01-01"],
+        "custom_due_date[]": _due_dates(30, 60, 90),
         "custom_amount[]":   ["3000", "5000", "1100"],
     })
     raw = _parse_custom_rows(form)
@@ -273,7 +263,7 @@ def _():
     inv = _make_invoice(10000.0)
     yesterday = (inv.issue_date - timedelta(days=1)).isoformat()
     form = _FakeForm({
-        "custom_due_date[]": [yesterday, "2026-12-01", "2027-01-01"],
+        "custom_due_date[]": [yesterday] + _due_dates(60, 90),
         "custom_amount[]":   ["3000", "5000", "2000"],
     })
     raw = _parse_custom_rows(form)
@@ -294,7 +284,7 @@ def _():
     )
     inv = _make_invoice(10000.0)
     form = _FakeForm({
-        "custom_due_date[]": ["2026-11-01", "2026-11-01", "2027-01-01"],
+        "custom_due_date[]": _due_dates(30, 30, 90),
         "custom_amount[]":   ["3000", "5000", "2000"],
     })
     raw = _parse_custom_rows(form)
@@ -314,7 +304,7 @@ def _():
     )
     inv = _make_invoice(10000.0)
     form = _FakeForm({
-        "custom_due_date[]": ["2026-11-01", "2026-12-01"],
+        "custom_due_date[]": _due_dates(30, 60),
         "custom_amount[]":   ["0", "10000"],
     })
     raw = _parse_custom_rows(form)
@@ -359,7 +349,7 @@ def _():
     inv = _make_invoice(10000.0)
     # Simulate the save-as-quote path writing to pending_plan_json.
     form = _FakeForm({
-        "custom_due_date[]": ["2026-11-01", "2026-12-01", "2027-01-01"],
+        "custom_due_date[]": _due_dates(30, 60, 90),
         "custom_amount[]":   ["3000", "5000", "2000"],
     })
     raw = _parse_custom_rows(form)
@@ -480,7 +470,7 @@ def _():
     )
     inv_a = _make_invoice(10000.0)
     form = _FakeForm({
-        "custom_due_date[]": ["2026-11-01", "2026-12-01", "2027-01-01"],
+        "custom_due_date[]": _due_dates(30, 60, 90),
         "custom_amount[]":   ["3000", "5000", "2000"],
     })
     raw = _parse_custom_rows(form)
@@ -553,7 +543,7 @@ def _():
     inv.recalc()
     db.session.flush()
     form = _FakeForm({
-        "custom_due_date[]": ["2026-11-01", "2026-12-01", "2027-01-01"],
+        "custom_due_date[]": _due_dates(30, 60, 90),
         "custom_amount[]":   ["3000", "5000", "2000"],
     })
     rows = _validate_custom_rows(
@@ -606,7 +596,7 @@ def _():
             saved = dict(_flask_session)
         with client.session_transaction() as sess:
             sess.update(saved)
-        resp = client.post(f"/invoices/{inv_id}/send",
+        resp = client.post(f"/invoices/{encode_id(inv_id)}/send",
                             data={"email_customer": "0"},
                             follow_redirects=False)
         body = resp.data[:400].decode("utf-8", "replace") if resp.data else ""

@@ -87,39 +87,19 @@ def _setup():
 
 
 def _teardown():
-    from app.models import Company, User
+# MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — shared teardown
     from sqlalchemy import text
-    co = Company.query.filter_by(name=COMPANY_NAME).first()
-    if co:
-        cid = co.id
-        for tbl in ("journal_lines",):
-            db.session.execute(text(
-                "DELETE FROM journal_lines WHERE entry_id IN "
-                "(SELECT id FROM journal_entries WHERE company_id=:c)"),
-                {"c": cid})
-        for tbl in ("journal_entries", "payment_methods", "accounts",
-                    "user_companies", "role_permissions"):
-            try:
-                if tbl == "role_permissions":
-                    db.session.execute(text(
-                        "DELETE FROM role_permissions WHERE role_id IN "
-                        "(SELECT id FROM roles WHERE company_id=:c)"),
-                        {"c": cid})
-                else:
-                    db.session.execute(
-                        text(f"DELETE FROM {tbl} WHERE company_id=:c"),
-                        {"c": cid})
-            except Exception:
-                db.session.rollback()
-        db.session.execute(text("DELETE FROM roles WHERE company_id=:c"),
-                           {"c": cid})
-        db.session.execute(text("DELETE FROM companies WHERE id=:c"),
-                           {"c": cid})
-        db.session.commit()
-    u = User.query.filter_by(email="__acctops@audit.local").first()
-    if u:
-        db.session.delete(u)
-        db.session.commit()
+    from tests._teardown import teardown_company
+    db.session.rollback()
+    cids = [r[0] for r in db.session.execute(text(
+        "SELECT id FROM companies WHERE name = :n"),
+        {"n": COMPANY_NAME})]
+    db.session.close()
+    for cid in cids:
+        teardown_company(cid)
+    with db.engine.begin() as conn:
+        conn.execute(text(
+            "DELETE FROM users WHERE email = '__acctops@audit.local'"))
 
 
 def _client():

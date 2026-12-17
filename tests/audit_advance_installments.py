@@ -45,6 +45,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from app.services.url_ids import encode_id  # MARSOUD-TESTS-PORTAL-SEC-01 hid routes
 
 from app import create_app, db
 
@@ -120,37 +121,25 @@ def _setup():
 
 
 def _teardown():
-    from app.models import Company, User
-    from sqlalchemy import text, inspect
+# MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — shared teardown
+    from sqlalchemy import text
+    from tests._teardown import teardown_company
     db.session.rollback()
-    insp = inspect(db.engine)
-    for co in Company.query.filter(Company.name.like(f"{PREFIX}%")).all():
-        cid = co.id
-        db.session.execute(text(
-            "DELETE FROM journal_lines WHERE entry_id IN "
-            "(SELECT id FROM journal_entries WHERE company_id=:c)"), {"c": cid})
-        db.session.execute(text(
-            "DELETE FROM payroll_lines WHERE run_id IN "
-            "(SELECT id FROM payroll_runs WHERE company_id=:c)"), {"c": cid})
-        for tbl in reversed(db.metadata.sorted_tables):
-            cols = {c["name"] for c in insp.get_columns(tbl.name)}
-            if "company_id" in cols:
-                try:
-                    db.session.execute(
-                        text(f"DELETE FROM {tbl.name} WHERE company_id=:c"),
-                        {"c": cid})
-                except Exception:
-                    db.session.rollback()
-        db.session.execute(text("DELETE FROM companies WHERE id=:c"),
-                           {"c": cid})
-        db.session.commit()
-    db.session.execute(text("DELETE FROM plans WHERE code='__advinst__'"))
-    db.session.commit()
-    for u in User.query.filter(User.email.like(f"{PREFIX}%")).all():
-        db.session.execute(text("DELETE FROM user_companies WHERE user_id=:u"),
-                           {"u": u.id})
-        db.session.execute(text("DELETE FROM users WHERE id=:u"), {"u": u.id})
-    db.session.commit()
+    cids = [r[0] for r in db.session.execute(text(
+        "SELECT id FROM companies WHERE name LIKE :p"),
+        {"p": f"{PREFIX}%"})]
+    db.session.close()
+    for cid in cids:
+        teardown_company(cid)
+    with db.engine.begin() as conn:
+        conn.execute(text("DELETE FROM plans WHERE code='__advinst__'"))
+        conn.execute(text(
+            "DELETE FROM user_companies WHERE user_id IN "
+            "(SELECT id FROM users WHERE email LIKE :p)"),
+            {"p": f"{PREFIX}%"})
+        conn.execute(text(
+            "DELETE FROM users WHERE email LIKE :p"),
+            {"p": f"{PREFIX}%"})
 
 
 def _emp():
@@ -405,7 +394,7 @@ def _():
         "the instalment's month is missing from the employee's page")
 
     prof = client.get(
-        f"/payroll/employees/{_STATE['emp_id']}").get_data(as_text=True)
+        f"/payroll/employees/{encode_id(_STATE['emp_id'])}").get_data(as_text=True)
     assert "الأقساط المخصومة" in prof, (
         "the HR profile does not show the instalment history")
     return "instalments listed on /my/account and on the HR profile"

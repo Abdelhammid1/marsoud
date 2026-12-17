@@ -27,6 +27,7 @@ from decimal import Decimal
 os.environ.setdefault("MARSOUD_ORPHAN_SWEEP_ON_BOOT", "0")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from app.services.url_ids import encode_id  # MARSOUD-TESTS-PORTAL-SEC-01 hid routes
 
 CHECKS = []
 
@@ -38,6 +39,21 @@ def check(label):
     return deco
 
 
+def _teardown(prefix):
+    # MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — shared teardown
+    from sqlalchemy import text
+    from app import db
+    from tests._teardown import teardown_company, teardown_users
+    db.session.rollback()
+    cids = [r[0] for r in db.session.execute(text(
+        "SELECT id FROM companies WHERE name LIKE :p"),
+        {"p": f"__{prefix}__%"})]
+    db.session.close()
+    for cid in cids:
+        teardown_company(cid)
+    teardown_users(f"%__{prefix.lower()}__%")
+
+
 def _boot(prefix, *, loyalty=True):
     from sqlalchemy import text, inspect
     from app import db
@@ -45,26 +61,7 @@ def _boot(prefix, *, loyalty=True):
     from app.models.user import user_companies
     from app.services.seed_coa import seed_default_coa
 
-    insp = inspect(db.engine)
-    cids = [r[0] for r in db.session.execute(text(
-        "SELECT id FROM companies WHERE name LIKE :p"),
-        {"p": f"__{prefix}__%"})]
-    for cid in cids:
-        for t in reversed(db.metadata.sorted_tables):
-            cols = {c["name"] for c in insp.get_columns(t.name)}
-            if "company_id" in cols:
-                db.session.execute(text(
-                    f"DELETE FROM {t.name} WHERE company_id = :c"),
-                    {"c": cid})
-        db.session.execute(text(
-            "DELETE FROM user_companies WHERE company_id = :c"),
-            {"c": cid})
-        db.session.execute(text(
-            "DELETE FROM companies WHERE id = :c"), {"c": cid})
-    db.session.execute(text(
-        "DELETE FROM users WHERE email LIKE :p"),
-        {"p": f"%__{prefix.lower()}__%"})
-    db.session.commit()
+    _teardown(prefix)
 
     plan = Plan.query.filter_by(code=f"__{prefix}__").first()
     if not plan:
@@ -516,7 +513,7 @@ def _():
                 sess["_user_id"] = str(oid)
                 sess["_fresh"] = True
                 sess["active_company_id"] = cid
-            r = client.get(f"/pos/api/customer/{cust.id}")
+            r = client.get(f"/pos/api/customer/{encode_id(cust.id)}")
             assert r.status_code == 200, (
                 f"got {r.status_code}: {r.get_data(as_text=True)[:200]}")
             body = r.get_json()
@@ -525,7 +522,7 @@ def _():
             assert body["can_redeem"] is True, body   # owner has all perms
             assert abs(body["max_redeem_egp"] - 24.0) < 0.01, body
             # 404 for cross-tenant / unknown id.
-            r404 = client.get("/pos/api/customer/999999")
+            r404 = client.get(f"/pos/api/customer/{encode_id(999999)}")
             assert r404.status_code == 404, r404.status_code
             return "owner sees balance 240 + can_redeem=true; 404 on unknown"
         finally:
