@@ -2332,6 +2332,9 @@ def whatsapp_index():
     # MARSOUD-WHATSAPP-REPORTS-01 (batch 6)
     from app.services.whatsapp_reports import (
         superadmin_reports_stats)
+    # MARSOUD-WHATSAPP-STARTER-01
+    from app.services.whatsapp_starter import (
+        superadmin_starter_stats)
     rows = superadmin_overview()
     inbox_stats = superadmin_inbox_stats()
     automation_stats = superadmin_automation_stats()
@@ -2351,7 +2354,8 @@ def whatsapp_index():
                            automation_stats=automation_stats,
                            ai_stats=ai_stats,
                            external_stats=external_stats,
-                           reports_stats=reports_stats)
+                           reports_stats=reports_stats,
+                           starter_stats=superadmin_starter_stats())
 
 
 @bp.route("/whatsapp/<int:company_id>/toggle", methods=["POST"])
@@ -2524,6 +2528,42 @@ def whatsapp_broadcast_toggle(company_id):
           + ("موقوف من المنصة" if
              company.whatsapp_broadcast_superadmin_disabled
              else "مسموح"),
+          "success")
+    return redirect(url_for("superadmin.whatsapp_index"))
+
+
+# MARSOUD-WHATSAPP-STARTER-01 — platform starter-pack kill switch
+# per company (seeding «الأساسيات الجاهزة» stops; already-seeded
+# drafts/rules/knowledge stay untouched).
+@bp.route("/whatsapp/<int:company_id>/starter-toggle",
+          methods=["POST"])
+@login_required
+@superadmin_required
+def whatsapp_starter_toggle(company_id):
+    from app.models import Company
+    from app.services.whatsapp_foundation import audit
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.whatsapp_index"))
+    company.whatsapp_starter_superadmin_disabled = not bool(
+        company.whatsapp_starter_superadmin_disabled)
+    audit(company_id,
+          "starter_superadmin_disable"
+          if company.whatsapp_starter_superadmin_disabled
+          else "starter_superadmin_enable",
+          actor_id=current_user.id)
+    db.session.commit()
+    log_platform_action(
+        "whatsapp_starter_toggle", target_company_id=company_id,
+        actor_id=current_user.id,
+        details=("disabled" if
+                 company.whatsapp_starter_superadmin_disabled
+                 else "enabled"))
+    flash(f"حزمة أساسيات واتساب لشركة {company.name}: "
+          + ("موقوفة من المنصة" if
+             company.whatsapp_starter_superadmin_disabled
+             else "مسموحة"),
           "success")
     return redirect(url_for("superadmin.whatsapp_index"))
 
