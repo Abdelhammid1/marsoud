@@ -10,7 +10,7 @@
     </div>
   </div>
   <table class="data-table">
-    <thead><tr><th>العميل</th><th class="text-right">جاري</th><th class="text-right">1-30</th><th class="text-right">31-60</th><th class="text-right">61-90</th><th class="text-right">90+</th><th class="text-right">الإجمالي</th></tr></thead>
+    <thead><tr><th>العميل</th><th class="text-right">جاري</th><th class="text-right">1-30</th><th class="text-right">31-60</th><th class="text-right">61-90</th><th class="text-right">90+</th><th class="text-right">الإجمالي</th><th class="text-right">منه بلا ذمم دفترية*</th></tr></thead>
     <tbody>
       {% for r in data.rows %}
       <tr>
@@ -21,9 +21,10 @@
         <td class="text-right font-mono text-orange-600">{{ r.d90|money }}</td>
         <td class="text-right font-mono text-red-600 font-bold">{{ r.d90plus|money }}</td>
         <td class="text-right font-mono font-bold">{{ r.total|money }}</td>
+        <td class="text-right font-mono text-amber-700">{{ r.unrecognized|money }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="7" class="text-center text-slate-500 py-8">لا توجد ديون قائمة</td></tr>
+      <tr><td colspan="8" class="text-center text-slate-500 py-8">لا توجد ديون قائمة</td></tr>
       {% endfor %}
       <tr class="border-t-2 border-navy-900 font-bold bg-navy-50">
         <td class="py-3">الإجمالي</td>
@@ -33,9 +34,10 @@
         <td class="text-right font-mono">{{ data.totals.d90|money }}</td>
         <td class="text-right font-mono">{{ data.totals.d90plus|money }}</td>
         <td class="text-right font-mono text-lg">{{ data.totals.total|money }}</td>
+        <td class="text-right font-mono text-amber-700">{{ data.totals.unrecognized|money }}</td>
       </tr>
     </tbody>
   </table>
-  <p class="text-xs text-slate-500 mt-3">⚠ الإجمالي يطابق رصيد العملاء (1130) في الميزانية</p>
+  <p class="text-xs text-slate-500 mt-3">⚠ الإجمالي مستحق تشغيليًا بالكامل. * عمود «بلا ذمم دفترية» = فواتير مرسلة بانتظار أول دفعة: لا قيد ولا ذمم في الدفاتر بعد، وتُرحّل عند أول تحصيل — لذلك قد يزيد الإجمالي عن رصيد العملاء (1130) بهذا المقدار.</p>
 </div>
 {% endblock %}

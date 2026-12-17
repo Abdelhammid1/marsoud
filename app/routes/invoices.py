@@ -1131,8 +1131,11 @@ def delete(invoice_id):
 @login_required
 @require_permission("invoices.refund")
 def restore(invoice_id):
-    from app.models.journal import JournalEntry, JournalLine
-    from app.services.ledger import post_journal
+    # MARSOUD-INVOICE-RECOGNITION-01 — delegated to the invoicing
+    # service: voided-before-recognition restores with no journal;
+    # voided-after-recognition reinstates AR/revenue/VAT/COGS/cash
+    # and paid_amount exactly.
+    from app.services.invoicing import restore_invoice
     invoice = db.session.get(Invoice, invoice_id)
     if not invoice or invoice.company_id != g.active_company.id:
         flash("غير موجود", "error")
@@ -1140,66 +1143,30 @@ def restore(invoice_id):
     if invoice.voided_at is None:
         flash("الفاتورة نشطة بالفعل", "warning")
         return redirect(url_for("invoices.view", invoice_id=invoice_id))
-    # Find the most-recent reversal JE for this invoice. The
-    # delete route calls issue_refund() which — for FULL refunds
-    # on unpaid invoices (the delete case) — posts a JE with
-    # source_type='refund' + source_id=invoice.id. The ORIGINAL
-    # invoice posting is source_type='invoice'. We distinguish
-    # the reversal by looking at the AR sub-account: original
-    # DEBITED it, reversal CREDITED it.
-    from app.services.subsidiary import party_ar_account
-    ar_acc = party_ar_account(invoice)
-    all_entries = (JournalEntry.query
-                     .filter(JournalEntry.company_id == invoice.company_id,
-                               JournalEntry.source_id == invoice.id,
-                               JournalEntry.source_type.in_(
-                                   ("invoice", "refund")))
-                     .order_by(JournalEntry.id.asc())
-                     .all())
-    reversal = None
-    for e in all_entries:
-        for line in e.lines:
-            if line.account_id == ar_acc.id and (line.credit or 0) > 0.01:
-                reversal = e
-                break
-        if reversal:
-            break
-    if not reversal:
-        flash("مفيش قيد عكسي مربوط بالفاتورة — تواصل مع الدعم",
-              "error")
-        return redirect(url_for("invoices.view",
-                                 invoice_id=invoice_id))
-    # Post a compensating JE that undoes the reversal (Dr what
-    # was credited, Cr what was debited).
-    comp_lines = []
-    for line in reversal.lines:
-        comp_lines.append({
-            "account_id": line.account_id,
-            "debit": float(line.credit or 0),
-            "credit": float(line.debit or 0),
-            "memo": (line.memo or "") + " — استرجاع",
-        })
     try:
-        post_journal(
-            company_id=invoice.company_id,
-            description=f"استرجاع فاتورة {invoice.number}",
-            lines=comp_lines,
-            entry_date=date.today(),
-            reference=f"RESTORE-{invoice.number}",
-            currency=invoice.currency,
-            created_by=current_user.id,
-            source_type="invoice",
-            source_id=invoice.id,
-        )
+        restore_invoice(invoice, actor_id=current_user.id)
     except LedgerError as e:
-        flash(f"تعذّر ترحيل قيد الاسترجاع: {e}", "error")
-        return redirect(url_for("invoices.view",
-                                 invoice_id=invoice_id))
-    # Clear void state + recompute status from paid_amount.
-    invoice.voided_at = None
-    invoice.voided_by_id = None
-    invoice.void_reason = None
-    # MARSOUD-INVOICE-CANCEL-EMAIL-01 (2026-10-18) — clear the
+        db.session.rollback()
+        flash(f"تعذّر استرجاع الفاتورة: {e}", "error")
+        return redirect(url_for("invoices.view", invoice_id=invoice_id))
+    try:
+        from app.services.activity import log_action
+        log_action(
+            action_type="UPDATE", entity_type="invoice",
+            entity_id=invoice.id,
+            entity_label=f"استرجاع فاتورة {invoice.number}",
+            company_id=invoice.company_id,
+            extra_data={"restored": True,
+                        "new_status": invoice.status.value},
+        )
+    except Exception:
+        pass
+    flash(f"تم استرجاع الفاتورة {invoice.number} بحالة "
+          f"{invoice.status.value}", "success")
+    return redirect(url_for("invoices.view", invoice_id=invoice_id))
+
+
+# MARSOUD-INVOICE-CANCEL-EMAIL-01 (2026-10-18) — clear the
     # cancel-notification idempotency stamp too, so a future re-void
     # of this restored invoice is treated as a NEW business event
     # that re-notifies the customer.  Leaving the stamp in place

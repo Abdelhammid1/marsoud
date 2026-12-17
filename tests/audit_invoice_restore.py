@@ -86,7 +86,7 @@ def _mk_owner(suffix):
     from app.services.seed_coa import seed_default_coa
     from werkzeug.security import generate_password_hash
     plan = Plan.query.filter_by(is_active=True).first()
-    c = Company(name=f"__IR_{suffix}__", base_currency="EGP",
+    c = Company(name=f"__IR_{suffix}__", base_currency="EGP", invoice_recognition_basis="accrual",
                  subdomain=f"ir-{suffix.lower()}",
                  subscription_started_at=datetime.utcnow(),
                  subscription_expires_at=datetime(2999, 1, 1),

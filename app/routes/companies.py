@@ -340,6 +340,21 @@ def edit(company_id):
             "overdue_bcc": _parse_bcc(request.form.get("reminders_overdue_bcc", "")),
         })
 
+        # MARSOUD-INVOICE-RECOGNITION-01 — recognition basis guard:
+        # changing it needs explicit confirmation; it applies only
+        # to invoices sent after the change (each invoice snapshots
+        # its basis at send), never retroactively.
+        _basis = (request.form.get("invoice_recognition_basis")
+                  or "").strip()
+        if _basis in ("first_payment", "accrual") and _basis != (
+                company.invoice_recognition_basis or "first_payment"):
+            if request.form.get("confirm_recognition_basis") == "1":
+                company.invoice_recognition_basis = _basis
+            else:
+                flash("لم يُغيَّر أساس اعتراف الفواتير: أكّد التغيير "
+                      "أولًا. التغيير يطبق على الفواتير المرسلة "
+                      "الجديدة فقط ولا يمس المرسلة سابقًا.", "warning")
+
         db.session.commit()
         flash("تم الحفظ", "success")
         return redirect(url_for("companies.index"))

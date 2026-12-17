@@ -60,8 +60,30 @@ def index():
                                        start_date=start, end_date=end)
         except ValueError as e:
             flash(str(e), "error")
+    # MARSOUD-INVOICE-RECOGNITION-01 — operational due awaiting
+    # first payment (no ledger AR yet); shown beside, never inside,
+    # the journal-based closing balance.
+    unrecognized_due = 0.0
+    unrecognized_count = 0
+    if statement and kind == "customer" and party_id:
+        from app.models import Invoice, InvoiceStatus
+        _pend = Invoice.query.filter(
+            Invoice.company_id == cid,
+            Invoice.customer_id == party_id,
+            Invoice.recognition_basis == "first_payment",
+            Invoice.recognized_at.is_(None),
+            Invoice.status.notin_([
+                InvoiceStatus.DRAFT, InvoiceStatus.VOIDED,
+                InvoiceStatus.CANCELLED,
+                InvoiceStatus.REFUNDED])).all()
+        unrecognized_count = len(_pend)
+        unrecognized_due = round(sum(
+            float(i.balance or 0)
+            - float(i.pending_credit_amount or 0) for i in _pend), 2)
     return render_template(
         "party_ledger/index.html",
+        unrecognized_due=unrecognized_due,
+        unrecognized_count=unrecognized_count,
         kind=kind, kind_label=KIND_LABELS[kind],
         kind_labels=KIND_LABELS,
         parties=parties, party_id=party_id,

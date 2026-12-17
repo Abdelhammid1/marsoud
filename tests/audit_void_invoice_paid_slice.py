@@ -178,19 +178,20 @@ def _credit_lines(je, account_id):
 
 
 # ─── Checks ────────────────────────────────────────────────────────
-@check("1. Unpaid FULL void: cash untouched, AR credited for total")
+@check("1. Unpaid FULL void: no journal at all (first-payment rule)")
 def _():
+    # MARSOUD-INVOICE-RECOGNITION-01 — sent-but-unpaid invoice was
+    # never recognised, so voiding it posts NOTHING (previously it
+    # credited AR for the total). Cash and AR both untouched.
+    from app.models import Refund
     inv = _fresh_invoice(unit_price=100)   # total = 115 (15% VAT)
-    total = float(inv.total)
     _void(inv)
-    je = _void_je(inv)
-    cash_credits = _credit_lines(je, _cash_account_id())
-    ar_credits = _credit_lines(je, _ar_account_id_for(inv))
-    assert cash_credits == [], f"cash should be untouched, got {cash_credits}"
-    assert len(ar_credits) == 1 and abs(ar_credits[0] - total) < 0.01, \
-        f"AR credit expected {total}, got {ar_credits}"
+    r = Refund.query.filter_by(invoice_id=inv.id).order_by(
+        Refund.id.desc()).first()
+    assert r is not None and r.journal_entry_id is None, \
+        "pre-recognition void must have no journal"
     assert float(inv.paid_amount or 0) == 0.0
-    return f"AR credited {total:.2f}, cash untouched"
+    return "no JE, cash+AR untouched"
 
 
 @check("2. Fully-paid FULL void: cash credited for total, AR untouched")

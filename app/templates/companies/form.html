@@ -307,6 +307,19 @@
     {% if company %}
     <div class="ms-panel" role="tabpanel" id="tab-payments" aria-labelledby="t-payments">
 
+      <div class="ms-section" style="border-color:#BFDBFE;background:#EFF6FF">
+        <h3>🧾 الاعتراف المحاسبي بالفواتير المرسلة</h3>
+        <p class="ms-hint">«عند أول دفعة» (الافتراضي): إرسال الفاتورة لا يرحّل أي قيد؛ عند أول تحصيل يُرحّل الاعتراف الكامل (نقدية بالمحصّل + ذمم بالباقي / إيراد + ضريبة + تكلفة). «عند الإرسال»: الأساس التقليدي، قيد كامل لحظة الإرسال. التغيير يطبق على الفواتير المرسلة الجديدة فقط — كل فاتورة تحتفظ بأساسها وقت إرسالها.</p>
+        <select name="invoice_recognition_basis" class="input text-sm">
+          <option value="first_payment" {% if (company.invoice_recognition_basis or 'first_payment') == 'first_payment' %}selected{% endif %}>عند أول دفعة — بلا قيد عند الإرسال</option>
+          <option value="accrual" {% if company.invoice_recognition_basis == 'accrual' %}selected{% endif %}>عند الإرسال — أساس الاستحقاق التقليدي</option>
+        </select>
+        <label class="block text-xs font-semibold text-slate-700 mt-2">
+          <input type="checkbox" name="confirm_recognition_basis" value="1">
+          أؤكد تغيير أساس الاعتراف للفواتير المرسلة الجديدة فقط (لن تتغير أي فاتورة مرسلة سابقًا)
+        </label>
+      </div>
+
       <div class="ms-section" style="border-color:#A7F3D0;background:#ECFDF5">
         <h3>🏦 بيانات التحويل البنكي</h3>
         <p class="ms-hint">تظهر على فاتورة الـ PDF. اختياري — أي حقل بيفضل فاضي بيختفي تلقائياً.</p>

@@ -177,9 +177,17 @@ def _():
         pm = _make_pm(cid)
         inv = _make_invoice(cid, cust, 100)
         # tax_rate=15 → subtotal 100, tax 15, total 115.
+        # MARSOUD-INVOICE-RECOGNITION-01 — base-currency invoice now
+        # also defers: no JE at issue, recognition at first payment.
         entry = post_invoice_to_ledger(inv, created_by=oid)
-        assert entry is not None, "EGP invoice must still post at issue"
-        # AR + Revenue (per-CC split, one bucket) + VAT
+        assert entry is None, "EGP invoice must defer until first payment"
+        inv.status = InvoiceStatus.SENT
+        db.session.commit()
+        record_payment(inv, 115, payment_method_id=pm.id,
+                        created_by=oid, notify=False)
+        entry = JournalEntry.query.filter_by(
+            source_type="payment", source_id=inv.id).first()
+        assert entry is not None, "first payment must recognise"
         lines = JournalLine.query.filter_by(entry_id=entry.id).all()
         ar_acc = Account.query.filter_by(
             company_id=cid, code="1130").first()
@@ -191,14 +199,11 @@ def _():
             by_code.setdefault(acc.code, l)
         assert "4100" in by_code, "revenue line missing"
         assert abs(float(by_code["4100"].credit) - 100.0) < 0.01
-        # Now pay full.
-        record_payment(inv, 115, payment_method_id=pm.id,
-                        created_by=oid, notify=False)
         db.session.refresh(inv)
         assert inv.status == InvoiceStatus.PAID
         assert inv.fx_rate_at_receipt is None, (
             "EGP path must not stamp fx_rate_at_receipt")
-        return "EGP happy path unchanged; no FX pollution"
+        return "EGP defers to first payment; no FX pollution"
 
 
 @check("2. SAR-in-EGP invoice at issue → post returns None, no JE")

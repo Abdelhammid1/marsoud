@@ -1,5 +1,5 @@
 """Invoice posting logic — when an invoice is sent or paid, post journals automatically."""
-from datetime import date
+from datetime import date, datetime
 from app import db
 from app.models import Invoice, InvoiceStatus, Payment, Account, Refund, RefundType, CreditNote, PaymentMethod
 from app.services.ledger import post_journal, reverse_journal, get_account_by_code, LedgerError
@@ -16,7 +16,57 @@ def send_invoice_notification(invoice):
         return False
 
 
-def _revenue_lines_by_cost_center(invoice, revenue_account_id):
+# MARSOUD-INVOICE-RECOGNITION-01 (Abdelhamid 2026-12-17) — sent
+# invoices post NO journal until first money arrives; first payment
+# (partial or full) recognises everything at once: Dr cash (collected)
+# + Dr AR (remainder) / Cr revenue + Cr VAT, COGS in the same entry.
+# Physical stock still moves at send. Exempt sources keep accrual:
+# POS (completed cash sale, paid in the same transaction) and
+# SAAS_BILLING (platform subscription books). Everything else —
+# manual, contract, recurring, webhook, agent — follows the company
+# setting, snapshotted onto the invoice at send.
+RECOGNITION_EXEMPT_SOURCES = {"POS", "SAAS_BILLING"}
+RECOGNITION_BASES = ("first_payment", "accrual")
+
+
+def _capture_recognition_basis(invoice, is_foreign):
+    """Snapshot the basis at send. Returns the basis. Idempotent:
+    an already-captured invoice keeps its basis forever."""
+    if invoice.recognition_basis:
+        return invoice.recognition_basis
+    if is_foreign:
+        invoice.recognition_basis = "fx_proportional"
+    elif (invoice.source or "MANUAL") in RECOGNITION_EXEMPT_SOURCES:
+        invoice.recognition_basis = "accrual"
+    else:
+        basis = getattr(invoice.company, "invoice_recognition_basis",
+                        None) or "first_payment"
+        invoice.recognition_basis = (
+            basis if basis in RECOGNITION_BASES else "first_payment")
+    return invoice.recognition_basis
+
+
+def _invoice_cogs_total(invoice):
+    """Frozen tracked-item cost basis (unit_cost_at_sale × base qty)."""
+    total = 0.0
+    for it in invoice.items:
+        ucs = float(getattr(it, "unit_cost_at_sale", 0) or 0)
+        if ucs <= 0:
+            continue
+        base_qty = it.base_quantity if it.base_quantity is not None \
+            else it.quantity
+        total += ucs * float(base_qty or 0)
+    return round(total, 2)
+
+
+def _net_recognizable_total(invoice):
+    """Total minus pre-recognition credit notes."""
+    return round(float(invoice.total or 0)
+                 - float(invoice.pending_credit_amount or 0), 2)
+
+
+def _revenue_lines_by_cost_center(invoice, revenue_account_id,
+                                  revenue_credit_override=None):
     """MARSOUD-COST-CENTERS-03-REVENUE-SPLIT (2026-09-03) — split the
     single aggregate revenue credit into one line per distinct
     InvoiceItem.cost_center_id bucket. Weight by item.line_total
@@ -34,9 +84,11 @@ def _revenue_lines_by_cost_center(invoice, revenue_account_id):
     never emitted — items sharing a CC accumulate into one bucket by
     the dict.
     """
-    revenue_credit = float(invoice.taxable_base
+    revenue_credit = (float(revenue_credit_override)
+                      if revenue_credit_override is not None else
+                      float(invoice.taxable_base
                             if invoice.taxable_base
-                            else invoice.subtotal)
+                            else invoice.subtotal))
     # cost_center_id (int or None) -> Σ line_total. Iteration order
     # is invoice.items order, i.e. deterministic.
     groups = {}
@@ -74,6 +126,98 @@ def _revenue_lines_by_cost_center(invoice, revenue_account_id):
     return lines
 
 
+def _first_payment_recognition_journal(
+        invoice, *, amount, receiving_account, method_label,
+        payment_date, created_by, ar):
+    """MARSOUD-INVOICE-RECOGNITION-01 — the ONE compound entry at
+    first money: Dr cash/bank (collected) + Dr AR (remainder, if
+    any) + Dr COGS / Cr revenue (per cost center) + Cr VAT +
+    Cr inventory. Posted with commit=False so it lands in the same
+    transaction as the Payment row and the invoice state — all or
+    nothing. Pre-recognition credit notes shrink revenue/VAT
+    proportionally; rounding residue lands on revenue so the entry
+    balances to the cent. Caller must have row-locked the invoice
+    and checked recognized_at is None (no double recognition)."""
+    total = float(invoice.total or 0)
+    net_total = _net_recognizable_total(invoice)
+    if net_total <= 0.005:
+        raise LedgerError(
+            "الفاتورة مغطاة بالكامل بإشعارات دائنة — لا مبلغ للتحصيل")
+    amount = round(float(amount), 2)
+    remainder = round(net_total - amount, 2)
+    if remainder < -0.005:
+        raise LedgerError("المبلغ أكبر من المستحق بعد الإشعارات الدائنة")
+    ratio = net_total / total if total > 0 else 1.0
+    net_tax = round(float(invoice.tax_amount or 0) * ratio, 2)
+    net_taxable = round(net_total - net_tax, 2)
+    cogs_total = _invoice_cogs_total(invoice)
+
+    revenue = get_account_by_code(invoice.company_id, "4100")
+    vat_payable = get_account_by_code(invoice.company_id, "2120")
+    if not revenue:
+        raise LedgerError("حساب الإيرادات (4100) غير موجود")
+    if net_tax > 0.005 and not vat_payable:
+        raise LedgerError("حساب ضريبة المخرجات (2120) غير موجود")
+    cogs_acc = stock_acc = None
+    if cogs_total > 0.005:
+        cogs_acc = get_account_by_code(invoice.company_id, "5100")
+        stock_acc = get_account_by_code(invoice.company_id, "1300")
+        if not cogs_acc or not stock_acc:
+            raise LedgerError("حسابات COGS/المخزون (5100/1300) غير موجودة")
+
+    lines = [{
+        "account_id": receiving_account.id, "debit": amount,
+        "credit": 0, "memo": f"تحصيل أول دفعة ({method_label})",
+    }]
+    if remainder > 0.005:
+        lines.append({
+            "account_id": ar.id, "debit": remainder, "credit": 0,
+            "memo": f"باقي فاتورة {invoice.number} — عملاء مديونون",
+        })
+    if cogs_total > 0.005:
+        lines.append({
+            "account_id": cogs_acc.id, "debit": cogs_total,
+            "credit": 0, "memo": "تكلفة البضاعة المباعة",
+        })
+    if net_taxable > 0.005:
+        lines.extend(_revenue_lines_by_cost_center(
+            invoice, revenue.id, revenue_credit_override=net_taxable))
+    if net_tax > 0.005:
+        lines.append({
+            "account_id": vat_payable.id, "debit": 0,
+            "credit": net_tax, "memo": "ضريبة قيمة مضافة",
+        })
+    if cogs_total > 0.005:
+        lines.append({
+            "account_id": stock_acc.id, "debit": 0,
+            "credit": cogs_total, "memo": "خصم من المخزون",
+        })
+    # Drop zero lines; a full first payment has no AR line at all.
+    lines = [l for l in lines
+             if float(l.get("debit") or 0) > 0.005
+             or float(l.get("credit") or 0) > 0.005]
+    customer_label = invoice.customer.name if invoice.customer else "زبون نقدي"
+    entry = post_journal(
+        company_id=invoice.company_id,
+        description=(f"اعتراف عند أول دفعة — فاتورة #{invoice.number} "
+                     f"— {customer_label} ({method_label})"),
+        lines=lines,
+        entry_date=payment_date,
+        reference=f"PMT-{invoice.number}",
+        currency=invoice.currency,
+        created_by=created_by,
+        source_type="payment",
+        source_id=invoice.id,
+        commit=False,
+    )
+    invoice.recognized_amount = net_total
+    invoice.recognized_revenue_amount = net_taxable
+    invoice.recognized_tax_amount = net_tax
+    invoice.recognized_cogs_amount = cogs_total
+    invoice.recognized_at = datetime.utcnow()
+    return entry
+
+
 def post_invoice_to_ledger(invoice, created_by=None):
     """Dr Accounts Receivable / Cr Revenue (split per cost center)
     + Cr VAT Payable. See _revenue_lines_by_cost_center for the
@@ -97,8 +241,29 @@ def post_invoice_to_ledger(invoice, created_by=None):
     base_ccy = ((company.base_currency if company else None) or "EGP").upper()
     inv_ccy = (invoice.currency or "").upper()
     is_foreign = inv_ccy != base_ccy
-    if is_foreign:
+    # MARSOUD-INVOICE-RECOGNITION-01 — basis captured once at send;
+    # a second call is a no-op (stock already moved, journal already
+    # posted or deliberately deferred) so retries can never
+    # double-move stock or double-recognise.
+    # Legacy invoice already posted before this ticket (NULL basis
+    # but a sale journal exists / money collected): never touch it.
+    if not invoice.recognition_basis and invoice.id:
+        from app.models import JournalEntry
+        existing = JournalEntry.query.filter(
+            JournalEntry.company_id == invoice.company_id,
+            JournalEntry.source_type.in_(("invoice", "payment")),
+            JournalEntry.source_id == invoice.id).first()
+        if existing or float(invoice.paid_amount or 0) > 0.005:
+            return None
+    already_captured = bool(invoice.recognition_basis)
+    basis = _capture_recognition_basis(invoice, is_foreign)
+    if already_captured:
+        return None
+    if is_foreign or basis == "first_payment":
+        # No journal at send. Physical stock still leaves now and
+        # unit cost freezes; COGS waits for first money.
         _move_stock_only_for_invoice(invoice, created_by=created_by)
+        db.session.flush()
         _log_invoice_activity(invoice)
         return None
 
@@ -141,12 +306,23 @@ def post_invoice_to_ledger(invoice, created_by=None):
         created_by=created_by,
         source_type="invoice",
         source_id=invoice.id,
+        commit=False,
     )
 
     # ERP-01 — drop stock + post the COGS journal for every tracked item.
     # Runs inside the same transaction as the revenue journal so a stock
     # error (e.g. overdraw) rolls both back together.
-    _apply_inventory_side_for_invoice(invoice, entry, created_by)
+    cogs_total = _apply_inventory_side_for_invoice(
+        invoice, entry, created_by)
+    # MARSOUD-INVOICE-RECOGNITION-01 — accrual snapshot of what was
+    # recognised, so refunds cap reversals at recognised amounts.
+    invoice.recognized_amount = float(invoice.total or 0)
+    invoice.recognized_revenue_amount = float(
+        invoice.taxable_base or invoice.subtotal or 0)
+    invoice.recognized_tax_amount = float(invoice.tax_amount or 0)
+    invoice.recognized_cogs_amount = float(cogs_total or 0)
+    invoice.recognized_at = datetime.utcnow()
+    db.session.commit()
 
     # MARSOUD-COMM-CASH-BASIS-01 (2026-09-20) — the accrual-at-post
     # branch used to sit here (record_commission_accrual_for_invoice).
@@ -180,16 +356,34 @@ def _fx_collection_journal(*, invoice, ar, receiving_account,
     ledger has no idea a foreign invoice ever existed here, which
     is exactly what "ma tlmesh el compute_balance" needed.
     """
-    total_foreign = float(invoice.total or 0)
+    # Pre-recognition credit notes shrink the collectible total and
+    # the recognisable revenue/VAT proportionally.
+    gross_foreign = float(invoice.total or 0)
+    total_foreign = _net_recognizable_total(invoice)
     if total_foreign <= 0:
         raise LedgerError("إجمالي الفاتورة صفر — لا يمكن تحصيلها")
+    net_ratio = total_foreign / gross_foreign if gross_foreign > 0 else 1.0
     share = amount_foreign / total_foreign
-
-    taxable_egp = (float(invoice.taxable_base or 0)
-                   * share * exchange_rate)
-    vat_egp = (float(invoice.tax_amount or 0)
-                * share * exchange_rate)
-    paid_egp = amount_foreign * exchange_rate
+    # MARSOUD-INVOICE-RECOGNITION-01 — final collection settles
+    # rounding: revenue absorbs the residue so cash == revenue+VAT
+    # to the cent, and COGS recognises exactly the unrecognised
+    # remainder instead of another rounded share.
+    is_final = (float(invoice.paid_amount or 0) + amount_foreign
+                >= total_foreign - 0.01)
+    paid_egp = round(amount_foreign * exchange_rate, 2)
+    vat_egp = round(float(invoice.tax_amount or 0) * net_ratio
+                    * share * exchange_rate, 2)
+    if is_final:
+        taxable_egp = round(paid_egp - vat_egp, 2)
+    else:
+        taxable_egp = round(float(invoice.taxable_base or 0)
+                            * net_ratio * share * exchange_rate, 2)
+        # Keep the entry balanced to the cent on partials too.
+        vat_egp = round(paid_egp - taxable_egp, 2) \
+            if float(invoice.tax_amount or 0) > 0.005 else 0.0
+        if vat_egp < 0:
+            taxable_egp = paid_egp
+            vat_egp = 0.0
 
     # Cost basis for the tracked items on this invoice — in EGP
     # already (unit_cost_at_sale was frozen at issue via
@@ -202,7 +396,13 @@ def _fx_collection_journal(*, invoice, ar, receiving_account,
         base_qty = it.base_quantity if it.base_quantity is not None \
             else it.quantity
         total_cogs_egp += ucs * float(base_qty or 0)
-    cogs_share_egp = round(total_cogs_egp * share, 2)
+    if is_final:
+        cogs_share_egp = round(
+            total_cogs_egp
+            - float(invoice.recognized_cogs_amount or 0), 2)
+        cogs_share_egp = max(0.0, cogs_share_egp)
+    else:
+        cogs_share_egp = round(total_cogs_egp * share, 2)
 
     revenue = get_account_by_code(invoice.company_id, "4100")
     vat_payable = get_account_by_code(invoice.company_id, "2120")
@@ -221,13 +421,13 @@ def _fx_collection_journal(*, invoice, ar, receiving_account,
     # invoices don't set item.cost_center_id in v1).
     lines.append({
         "account_id": revenue.id, "debit": 0,
-        "credit": round(taxable_egp, 2),
+        "credit": taxable_egp,
         "memo": "إيراد (صافي بعد الخصم) — تحصيل بعملة أجنبية",
     })
     if vat_egp > 0.001 and vat_payable:
         lines.append({
             "account_id": vat_payable.id, "debit": 0,
-            "credit": round(vat_egp, 2),
+            "credit": vat_egp,
             "memo": "ضريبة قيمة مضافة",
         })
 
@@ -236,7 +436,9 @@ def _fx_collection_journal(*, invoice, ar, receiving_account,
     # skip both lines cleanly).
     if cogs_share_egp > 0.001:
         cogs_acc = get_account_by_code(invoice.company_id, "5100")
-        stock_acc = get_account_by_code(invoice.company_id, "1140")
+        # MARSOUD-INVOICE-RECOGNITION-01 — was 1140 (notes receivable);
+        # inventory is 1300, matching the base-currency COGS journal.
+        stock_acc = get_account_by_code(invoice.company_id, "1300")
         if cogs_acc and stock_acc:
             lines.append({
                 "account_id": cogs_acc.id,
@@ -267,7 +469,20 @@ def _fx_collection_journal(*, invoice, ar, receiving_account,
         created_by=created_by,
         source_type="payment",
         source_id=invoice.id,
+        commit=False,
     )
+    # Cumulative recognised state (foreign gross + base revenue/VAT/
+    # COGS) — caps any later refund reversal at what was recognised.
+    invoice.recognized_amount = round(
+        float(invoice.recognized_amount or 0) + amount_foreign, 4)
+    invoice.recognized_revenue_amount = round(
+        float(invoice.recognized_revenue_amount or 0) + taxable_egp, 2)
+    invoice.recognized_tax_amount = round(
+        float(invoice.recognized_tax_amount or 0) + vat_egp, 2)
+    invoice.recognized_cogs_amount = round(
+        float(invoice.recognized_cogs_amount or 0) + cogs_share_egp, 2)
+    if not invoice.recognized_at:
+        invoice.recognized_at = datetime.utcnow()
     return entry
 
 
@@ -442,11 +657,44 @@ def record_payment(invoice, amount, payment_date=None, method=None,
     the AR/Revenue/VAT + COGS side was deferred at issue time. EGP
     invoices are byte-identical to the pre-ticket flow.
     """
-    amount = float(amount)
+    amount = round(float(amount), 2)
     if amount <= 0:
         raise LedgerError("المبلغ يجب أن يكون أكبر من صفر")
-    if amount > invoice.balance + 0.01:
-        raise LedgerError(f"المبلغ ({amount:.2f}) أكبر من الرصيد المتبقي ({invoice.balance:.2f})")
+    # MARSOUD-INVOICE-RECOGNITION-01 — row-lock + refresh so two
+    # concurrent first payments cannot both recognise; the second
+    # sees recognized_at set and posts a plain cash/AR entry.
+    try:
+        # Flush first so caller-set attributes (e.g.
+        # down_payment_amount) survive the refresh.
+        db.session.flush()
+        db.session.execute(
+            Invoice.__table__.select()
+            .where(Invoice.__table__.c.id == invoice.id)
+            .with_for_update())
+        db.session.refresh(invoice)
+    except Exception:
+        pass
+    if invoice.status in (InvoiceStatus.VOIDED,
+                          InvoiceStatus.CANCELLED,
+                          InvoiceStatus.REFUNDED,
+                          InvoiceStatus.WRITTEN_OFF) or (
+            invoice.status == InvoiceStatus.DRAFT
+            and not invoice.recognition_basis):
+        # A DRAFT whose basis was captured was already sent through
+        # post_invoice_to_ledger (POS/webhook orderings) — payable.
+        # A never-sent draft is not.
+        raise LedgerError(
+            "لا يمكن تسجيل دفعة على فاتورة مسودة/ملغاة/مستردة")
+    # Effective collectible balance nets pre-recognition credit
+    # notes, so cash can never over-collect into negative AR.
+    effective_balance = round(
+        invoice.balance
+        - (float(invoice.pending_credit_amount or 0)
+           if not invoice.recognized_at else 0.0), 2)
+    if amount > effective_balance + 0.01:
+        raise LedgerError(
+            f"المبلغ ({amount:.2f}) أكبر من الرصيد المتبقي "
+            f"({effective_balance:.2f})")
 
     # ─── MARSOUD-INVOICE-FX-01 — foreign vs base branch ─────────────
     company = invoice.company
@@ -508,6 +756,18 @@ def record_payment(invoice, amount, payment_date=None, method=None,
             payment_date=payment_date or date.today(),
             created_by=created_by,
         )
+    elif (invoice.recognition_basis == "first_payment"
+            and not invoice.recognized_at):
+        # MARSOUD-INVOICE-RECOGNITION-01 — first money recognises
+        # everything in one compound entry (cash + AR remainder /
+        # revenue + VAT + COGS). Later payments fall through to the
+        # plain cash/AR entry below.
+        entry = _first_payment_recognition_journal(
+            invoice, amount=amount,
+            receiving_account=receiving_account,
+            method_label=method_label,
+            payment_date=payment_date or date.today(),
+            created_by=created_by, ar=ar)
     else:
         entry = post_journal(
             company_id=invoice.company_id,
@@ -522,6 +782,7 @@ def record_payment(invoice, amount, payment_date=None, method=None,
             created_by=created_by,
             source_type="payment",
             source_id=invoice.id,
+            commit=False,
         )
 
     payment = Payment(
@@ -538,8 +799,12 @@ def record_payment(invoice, amount, payment_date=None, method=None,
     )
     db.session.add(payment)
 
-    invoice.paid_amount = float(invoice.paid_amount or 0) + amount
-    is_full = invoice.paid_amount >= float(invoice.total) - 0.01
+    invoice.paid_amount = round(
+        float(invoice.paid_amount or 0) + amount, 2)
+    # Full when collected + pre-recognition credit covers the total.
+    is_full = (invoice.paid_amount
+               + float(invoice.pending_credit_amount or 0)
+               >= float(invoice.total or 0) - 0.01)
     # MARSOUD-INVOICE-FX-01 — stamp the last-collection rate on the
     # invoice too, so reports don't have to join through Payment.
     if is_foreign:
@@ -648,8 +913,14 @@ def record_payment(invoice, amount, payment_date=None, method=None,
     return payment
 
 
-def _apply_inventory_side_for_refund(invoice, refund, created_by):
-    """Restock the tracked lines + post a reversing COGS journal."""
+def _apply_inventory_side_for_refund(invoice, refund, created_by,
+                                     *, cogs_cap=None):
+    """Restock the tracked lines + post a reversing COGS journal.
+
+    cogs_cap (MARSOUD-INVOICE-RECOGNITION-01): reverse at most the
+    COGS actually recognised — 0 for a void before first payment
+    (physical restock only, no journal), the recognised share for
+    FX partial recognition, None = legacy full reversal."""
     from app.services.inventory import (
         record_return, default_warehouse, post_refund_cogs_reversal,
         InventoryError,
@@ -697,10 +968,13 @@ def _apply_inventory_side_for_refund(invoice, refund, created_by):
             raise LedgerError(str(e))
         total_restock_cost += cost * base_qty
 
-    if total_restock_cost > 0.001:
+    reversal_cost = total_restock_cost
+    if cogs_cap is not None:
+        reversal_cost = min(total_restock_cost, float(cogs_cap or 0))
+    if reversal_cost > 0.001:
         cogs_reversal = post_refund_cogs_reversal(
             company_id=invoice.company_id,
-            total_cost=total_restock_cost, refund=refund,
+            total_cost=reversal_cost, refund=refund,
             created_by=created_by,
         )
         if cogs_reversal:
@@ -711,226 +985,324 @@ def _apply_inventory_side_for_refund(invoice, refund, created_by):
 
 
 def issue_refund(invoice, refund_type, amount=None, reason=None, created_by=None, notify=False):
-    """3 scenarios: FULL, PARTIAL, CREDIT_NOTE."""
+    """3 scenarios: FULL, PARTIAL, CREDIT_NOTE.
+
+    MARSOUD-INVOICE-RECOGNITION-01 — reversals are capped at what was
+    actually recognised:
+    * first_payment + no money yet: FULL voids with NO journal
+      (physical restock only); CREDIT_NOTE becomes a pending credit
+      that shrinks the future recognition; PARTIAL is impossible
+      (nothing was paid).
+    * fx_proportional: FULL reverses only the recognised share;
+      PARTIAL converts at the last collection rate; CREDIT_NOTE
+      before full collection is a pending credit like above.
+    * recognised (accrual / first_payment after money / legacy):
+      today's logic, with credit notes capped at the AR remainder
+      so AR can never go negative.
+    """
+    # Row-lock + refresh: refund vs payment races must not both win.
+    try:
+        # Flush first so caller-set attributes (e.g.
+        # down_payment_amount) survive the refresh.
+        db.session.flush()
+        db.session.execute(
+            Invoice.__table__.select()
+            .where(Invoice.__table__.c.id == invoice.id)
+            .with_for_update())
+        db.session.refresh(invoice)
+    except Exception:
+        pass
+    if invoice.status in (InvoiceStatus.VOIDED, InvoiceStatus.REFUNDED,
+                          InvoiceStatus.CANCELLED):
+        raise LedgerError("الفاتورة ملغاة/مستردة بالفعل")
+
+    company = invoice.company
+    base_ccy = ((company.base_currency if company else None) or "EGP").upper()
+    is_foreign = (invoice.currency or "").upper() != base_ccy
+    basis = invoice.recognition_basis
+    pending_recognition = (
+        (basis == "first_payment" and not invoice.recognized_at)
+        or (basis == "fx_proportional"
+            and float(invoice.recognized_amount or 0) <= 0.005))
+    paid = round(float(invoice.paid_amount or 0), 2)
+    net_total = _net_recognizable_total(invoice)
+
     if refund_type == RefundType.FULL:
-        amount = float(invoice.total)
+        amount = float(invoice.total or 0)
     elif refund_type == RefundType.PARTIAL:
         if not amount or float(amount) <= 0:
             raise LedgerError("حدد مبلغ الاسترداد الجزئي")
-        if float(amount) > float(invoice.paid_amount or 0) + 0.01:
+        if float(amount) > paid + 0.01:
             raise LedgerError("لا يمكن استرداد أكبر من المبلغ المدفوع فعلياً")
-        amount = float(amount)
+        amount = round(float(amount), 2)
     elif refund_type == RefundType.CREDIT_NOTE:
         if not amount or float(amount) <= 0:
             raise LedgerError("حدد قيمة الـ Credit Note")
-        amount = float(amount)
-
-    # MARSOUD-COA-REBUILD — refunds debit "Sales Returns & Allowances"
-    # (4300, contra-revenue) instead of debiting the revenue account
-    # directly. Same net effect on the P&L (revenue still goes down)
-    # but the return is visible as a separate line for the accountant.
-    sales_returns = get_account_by_code(invoice.company_id, "4300")
-    if not sales_returns:
-        raise LedgerError(
-            "حساب مردودات المبيعات (4300) غير موجود — راجع شجرة الحسابات"
-        )
-    vat_payable = get_account_by_code(invoice.company_id, "2120")
-    # MARSOUD-COA-REBUILD — AR side of the refund reversal lands on
-    # the customer's own sub-account (matches the original sale).
-    from app.services.subsidiary import party_ar_account
-    ar = party_ar_account(invoice)
-    cash = get_account_by_code(invoice.company_id, "1110")
-
-    # Split the refund amount across Sales-Returns (net) and Output VAT
-    # (tax) using the same ratio as the original invoice — mirrors the
-    # original posting (Cr Revenue=subtotal + Cr VAT=tax) so VAT is
-    # reclaimed correctly.
-    invoice_total = float(invoice.total or 0)
-    invoice_tax = float(invoice.tax_amount or 0)
-    if invoice_total > 0 and invoice_tax > 0 and vat_payable:
-        tax_ratio = invoice_tax / invoice_total
-        refund_tax = round(amount * tax_ratio, 2)
-        refund_net = round(amount - refund_tax, 2)
+        amount = round(float(amount), 2)
     else:
-        refund_tax = 0.0
-        refund_net = amount
+        raise LedgerError("نوع استرداد غير معروف")
 
-    debit_lines = [{
-        "account_id": sales_returns.id, "debit": refund_net,
-        "credit": 0, "memo": "مردودات مبيعات",
-    }]
-    if refund_tax > 0:
-        debit_lines.append({
-            "account_id": vat_payable.id,
-            "debit": refund_tax,
-            "credit": 0,
-            "memo": "عكس ضريبة المخرجات",
-        })
-
-    # MARSOUD-REFUNDS-01 — dedicated SRET-nnnn sequence per company for
-    # sales refunds. Falls back to REF-<invoice-number> if the sequence
-    # is unavailable for any reason (defensive; company_id must exist so
-    # the sequence has a shard key).
     from app.services.numbering import next_number
     try:
         ref_no = next_number(invoice.company_id, "SALES_REFUND")
     except Exception:
         ref_no = f"REF-{invoice.number}"
 
+    # ── Before any recognition: no journal exists to reverse ──────
+    if pending_recognition and refund_type in (
+            RefundType.FULL, RefundType.CREDIT_NOTE):
+        if refund_type == RefundType.CREDIT_NOTE:
+            if amount > net_total - paid + 0.01:
+                raise LedgerError(
+                    "الإشعار الدائن أكبر من المستحق المتبقي")
+            invoice.pending_credit_amount = round(
+                float(invoice.pending_credit_amount or 0) + amount, 2)
+            cn = CreditNote(
+                company_id=invoice.company_id,
+                customer_id=invoice.customer_id,
+                invoice_id=invoice.id, amount=amount, reason=reason)
+            db.session.add(cn)
+        refund = Refund(
+            company_id=invoice.company_id, number=ref_no,
+            invoice_id=invoice.id, type=refund_type, amount=amount,
+            reason=reason, journal_entry_id=None)
+        db.session.add(refund)
+        db.session.flush()
+        if refund_type == RefundType.FULL:
+            # Physical restock only — COGS was never recognised.
+            _apply_inventory_side_for_refund(
+                invoice, refund, created_by, cogs_cap=0)
+            invoice.paid_amount_before_void = paid
+            invoice.paid_amount = 0.0
+            invoice.status = InvoiceStatus.REFUNDED
+        db.session.commit()
+        if notify:
+            try:
+                from app.services.email import (
+                    send_refund_email, send_credit_note_email)
+                if refund_type == RefundType.CREDIT_NOTE:
+                    cn = CreditNote.query.filter_by(
+                        invoice_id=invoice.id).order_by(
+                        CreditNote.id.desc()).first()
+                    if cn:
+                        send_credit_note_email(invoice, cn)
+                else:
+                    send_refund_email(invoice, refund)
+            except Exception:
+                import logging
+                logging.getLogger("ledgeros.invoicing").exception(
+                    "refund email failed")
+        return refund
+
+    sales_returns = get_account_by_code(invoice.company_id, "4300")
+    if not sales_returns:
+        raise LedgerError(
+            "حساب مردودات المبيعات (4300) غير موجود — راجع شجرة الحسابات")
+    vat_payable = get_account_by_code(invoice.company_id, "2120")
+    from app.services.subsidiary import party_ar_account
+    ar = party_ar_account(invoice)
+    cash = get_account_by_code(invoice.company_id, "1110")
+    if not ar or not cash:
+        raise LedgerError("حسابات النقدية / العملاء غير موجودة")
+
+    # Recognised revenue/VAT caps (base currency). Legacy invoices
+    # (basis NULL) were recognised in full at send.
+    if basis:
+        rec_revenue = round(float(invoice.recognized_revenue_amount or 0), 2)
+        rec_tax = round(float(invoice.recognized_tax_amount or 0), 2)
+        rec_cogs = round(float(invoice.recognized_cogs_amount or 0), 2)
+    else:
+        rec_revenue = round(float(invoice.taxable_base
+                                  or invoice.subtotal or 0), 2)
+        rec_tax = round(float(invoice.tax_amount or 0), 2)
+        rec_cogs = _invoice_cogs_total(invoice)
+    rec_gross_base = round(rec_revenue + rec_tax, 2)
+
+    # Split a gross refund amount into returns/VAT at the invoice ratio.
+    invoice_total = float(invoice.total or 0)
+    invoice_tax = float(invoice.tax_amount or 0)
+    if invoice_total > 0 and invoice_tax > 0:
+        refund_tax = round(amount * invoice_tax / invoice_total, 2)
+        refund_net = round(amount - refund_tax, 2)
+    else:
+        refund_tax, refund_net = 0.0, amount
+
+    clawback_base = amount
+    entry = None
     if refund_type == RefundType.CREDIT_NOTE:
+        # Cap at the AR remainder — crediting more would drive the
+        # customer sub-account negative. Cash-paid slices go through
+        # PARTIAL refund instead.
+        ar_remainder = round(net_total - paid, 2) if not is_foreign else 0.0
+        if is_foreign:
+            # No AR exists on FX invoices; pending-credit path above
+            # handles pre-collection, after that use PARTIAL/FULL.
+            raise LedgerError(
+                "إشعار دائن على فاتورة عملة أجنبية بعد التحصيل غير "
+                "متاح — استخدم استردادًا جزئيًا")
+        if amount > ar_remainder + 0.01:
+            raise LedgerError(
+                f"الإشعار الدائن ({amount:.2f}) أكبر من رصيد الذمم "
+                f"المتبقي ({ar_remainder:.2f}) — الجزء المحصّل يُسترد "
+                "نقديًا باسترداد جزئي")
+        refund_net = min(refund_net, rec_revenue)
+        refund_tax = round(amount - refund_net, 2)
         cn = CreditNote(
             company_id=invoice.company_id,
             customer_id=invoice.customer_id,
-            invoice_id=invoice.id,
-            amount=amount,
-            reason=reason,
-        )
+            invoice_id=invoice.id, amount=amount, reason=reason)
         db.session.add(cn)
+        debit_lines = [{
+            "account_id": sales_returns.id, "debit": refund_net,
+            "credit": 0, "memo": "مردودات مبيعات",
+        }]
+        if refund_tax > 0.005 and vat_payable:
+            debit_lines.append({
+                "account_id": vat_payable.id, "debit": refund_tax,
+                "credit": 0, "memo": "عكس ضريبة المخرجات"})
         entry = post_journal(
             company_id=invoice.company_id,
-            description=f"Credit Note للعميل {invoice.customer.name} — فاتورة #{invoice.number}",
-            lines=debit_lines + [
-                {"account_id": ar.id, "debit": 0, "credit": amount, "memo": "رصيد دائن للعميل"},
-            ],
-            entry_date=date.today(),
-            reference=ref_no,
-            currency=invoice.currency,
-            created_by=created_by,
-            source_type="credit_note",
-            source_id=invoice.id,
-        )
-    else:
-        # MARSOUD-VOID-PAID-SLICE-01 (2026-09-20) — before this fix the
-        # FULL branch credited Cash for the WHOLE `amount` (=invoice.total)
-        # even when the customer had only paid a fraction of the invoice.
-        # For a partially-paid invoice that leaked the unpaid portion out
-        # of the cash account (dashboard "متاح" dropped by ghost cash)
-        # AND drove `invoice.paid_amount` negative on line
-        # `paid_amount = paid_amount - amount`.
-        #
-        # The fix: split the credit side.  Cash gets what the customer
-        # actually paid; AR gets the outstanding balance so the customer
-        # sub-account closes to zero.  Both are conditional so a
-        # fully-unpaid or fully-paid invoice degenerates to the old
-        # one-line shape.  Debit total (subtotal + tax = invoice.total)
-        # is unchanged so revenue/VAT reversal still matches the
-        # original posting exactly.
-        paid = float(invoice.paid_amount or 0)
-        if refund_type == RefundType.FULL:
+            description=(f"Credit Note للعميل "
+                         f"{invoice.customer.name if invoice.customer else ''}"
+                         f" — فاتورة #{invoice.number}"),
+            lines=debit_lines + [{
+                "account_id": ar.id, "debit": 0, "credit": amount,
+                "memo": "رصيد دائن للعميل"}],
+            entry_date=date.today(), reference=ref_no,
+            currency=invoice.currency, created_by=created_by,
+            source_type="credit_note", source_id=invoice.id,
+            commit=False)
+        invoice.recognized_revenue_amount = round(
+            rec_revenue - refund_net, 2)
+        invoice.recognized_tax_amount = round(rec_tax - refund_tax, 2)
+        invoice.recognized_amount = round(
+            float(invoice.recognized_amount or 0) - amount, 2) \
+            if basis else invoice.recognized_amount
+        clawback_base = 0.0
+    elif refund_type == RefundType.FULL:
+        if is_foreign:
+            # Reverse only what was recognised; cash returns exactly
+            # the recognised gross (rounding-settled at collection).
+            debit_net, debit_tax = rec_revenue, rec_tax
+            cash_credit, ar_credit = rec_gross_base, 0.0
+            clawback_base = rec_gross_base
+        else:
+            debit_net, debit_tax = rec_revenue, rec_tax
             cash_credit = paid
-            ar_credit = float(amount) - paid
-        else:  # PARTIAL
-            # A partial refund only ever returns money the customer
-            # already paid — see the > paid_amount guard higher up in
-            # this function.  So the whole amount is a cash movement;
-            # AR isn't touched.
-            cash_credit = float(amount)
-            ar_credit = 0.0
-
+            ar_credit = round(rec_gross_base - paid, 2)
+            if ar_credit < -0.01:
+                raise LedgerError("رصيد الذمم لا يطابق الاعتراف")
+            ar_credit = max(0.0, ar_credit)
+            clawback_base = paid
+        debit_lines = []
+        if debit_net > 0.005:
+            debit_lines.append({
+                "account_id": sales_returns.id, "debit": debit_net,
+                "credit": 0, "memo": "مردودات مبيعات"})
+        if debit_tax > 0.005 and vat_payable:
+            debit_lines.append({
+                "account_id": vat_payable.id, "debit": debit_tax,
+                "credit": 0, "memo": "عكس ضريبة المخرجات"})
         credit_lines = []
-        if cash_credit > 0.01:
+        if cash_credit > 0.005:
             credit_lines.append({
-                "account_id": cash.id, "debit": 0, "credit": cash_credit,
-                "memo": "صرف نقدي للعميل",
-            })
-        if ar_credit > 0.01:
+                "account_id": cash.id, "debit": 0,
+                "credit": cash_credit, "memo": "صرف نقدي للعميل"})
+        if ar_credit > 0.005:
             credit_lines.append({
                 "account_id": ar.id, "debit": 0, "credit": ar_credit,
-                "memo": "إلغاء الذمم",
-            })
-        # An unpaid FULL void with `paid == 0` produces zero cash_credit
-        # and ar_credit = amount → the JE shape becomes the pre-fix
-        # "no payment yet — just reverse the receivable" case.  Same
-        # net effect, one code path.
-        desc = (f"استرداد للعميل {invoice.customer.name} — "
-                f"فاتورة #{invoice.number}") if cash_credit > 0.01 else \
-               f"إلغاء فاتورة #{invoice.number}"
+                "memo": "إلغاء الذمم"})
+        if debit_lines and credit_lines:
+            desc = (f"استرداد للعميل "
+                    f"{invoice.customer.name if invoice.customer else ''}"
+                    f" — فاتورة #{invoice.number}") \
+                if cash_credit > 0.005 else f"إلغاء فاتورة #{invoice.number}"
+            entry = post_journal(
+                company_id=invoice.company_id, description=desc,
+                lines=debit_lines + credit_lines,
+                entry_date=date.today(), reference=ref_no,
+                currency=base_ccy if is_foreign else invoice.currency,
+                created_by=created_by, source_type="refund",
+                source_id=invoice.id, commit=False)
+        invoice.paid_amount_before_void = paid
+        invoice.paid_amount = 0.0
+    else:  # PARTIAL — cash back, capped at recognised share
+        if is_foreign:
+            rate = float(invoice.fx_rate_at_receipt or 0)
+            if rate <= 0:
+                raise LedgerError("سعر صرف التحصيل غير مسجل")
+            cash_credit = round(amount * rate, 2)
+            if rec_gross_base > 0.005:
+                refund_tax = round(
+                    cash_credit * rec_tax / rec_gross_base, 2)
+            else:
+                refund_tax = 0.0
+            refund_net = round(cash_credit - refund_tax, 2)
+            clawback_base = cash_credit
+        else:
+            cash_credit = amount
+        refund_net = min(refund_net, rec_revenue)
+        refund_tax = round(cash_credit - refund_net, 2) \
+            if is_foreign else min(refund_tax, rec_tax)
+        if not is_foreign:
+            refund_net = round(cash_credit - refund_tax, 2)
+        debit_lines = [{
+            "account_id": sales_returns.id, "debit": refund_net,
+            "credit": 0, "memo": "مردودات مبيعات"}]
+        if refund_tax > 0.005 and vat_payable:
+            debit_lines.append({
+                "account_id": vat_payable.id, "debit": refund_tax,
+                "credit": 0, "memo": "عكس ضريبة المخرجات"})
         entry = post_journal(
             company_id=invoice.company_id,
-            description=desc,
-            lines=debit_lines + credit_lines,
-            entry_date=date.today(),
-            reference=ref_no,
-            currency=invoice.currency,
-            created_by=created_by,
-            source_type="refund",
-            source_id=invoice.id,
-        )
-        if refund_type == RefundType.FULL:
-            # MARSOUD-VOID-PAID-SLICE-01 (2026-09-20) — snapshot the
-            # pre-void paid slice on the ORM object so the commission
-            # clawback further down knows how much the customer had
-            # actually paid.  Attribute is transient (not persisted),
-            # lives on the in-memory Invoice for the rest of this
-            # transaction only.
-            invoice.paid_amount_before_void = float(invoice.paid_amount or 0)
-            # The invoice is dead — zero the paid counter.  Historical
-            # proof of what was received stays on the Payment rows and
-            # on this refund's JournalEntry.  Never negative.
-            invoice.paid_amount = 0.0
-        else:
-            # PARTIAL: `amount` is bounded by `paid_amount` above, so
-            # the subtraction is guaranteed >= 0.  max() belt-and-braces
-            # against a future edge case (e.g. rounding at the boundary).
-            invoice.paid_amount = max(
-                0.0, float(invoice.paid_amount or 0) - float(amount)
-            )
+            description=(f"استرداد جزئي للعميل "
+                         f"{invoice.customer.name if invoice.customer else ''}"
+                         f" — فاتورة #{invoice.number}"),
+            lines=debit_lines + [{
+                "account_id": cash.id, "debit": 0,
+                "credit": cash_credit, "memo": "صرف نقدي للعميل"}],
+            entry_date=date.today(), reference=ref_no,
+            currency=base_ccy if is_foreign else invoice.currency,
+            created_by=created_by, source_type="refund",
+            source_id=invoice.id, commit=False)
+        invoice.paid_amount = max(0.0, round(paid - amount, 2))
+        invoice.recognized_revenue_amount = round(
+            rec_revenue - refund_net, 2)
+        invoice.recognized_tax_amount = round(rec_tax - refund_tax, 2)
+        if basis and not is_foreign:
+            invoice.recognized_amount = round(
+                float(invoice.recognized_amount or 0) - amount, 2)
+        elif is_foreign:
+            invoice.recognized_amount = round(
+                float(invoice.recognized_amount or 0) - amount, 4)
 
     refund = Refund(
-        company_id=invoice.company_id,
-        number=ref_no,
-        invoice_id=invoice.id,
-        type=refund_type,
-        amount=amount,
+        company_id=invoice.company_id, number=ref_no,
+        invoice_id=invoice.id, type=refund_type, amount=amount,
         reason=reason,
-        journal_entry_id=entry.id,
-    )
+        journal_entry_id=entry.id if entry else None)
     db.session.add(refund)
     db.session.flush()
 
-    # ERP-01 — for a FULL refund of a tracked-item invoice, restock at
-    # the frozen unit_cost_at_sale and reverse the COGS. PARTIAL/CREDIT
-    # don't restock automatically — we just flash a hint in the route.
     if refund_type == RefundType.FULL:
-        _apply_inventory_side_for_refund(invoice, refund, created_by)
+        _apply_inventory_side_for_refund(
+            invoice, refund, created_by, cogs_cap=rec_cogs)
+        # Recognition fully reversed; recognized_at stays as history.
+        invoice.recognized_amount = 0
+        invoice.recognized_revenue_amount = 0
+        invoice.recognized_tax_amount = 0
+        invoice.recognized_cogs_amount = 0
 
-    # MARSOUD-COMM-01 Phase B — claw back any commission earned on the
-    # refunded portion. Reverses from the rep's unpaid bucket if any
-    # exists, else creates a carry-forward charge against next month.
-    # Wrapped so a commission posting failure never blocks the refund.
-    #
-    # MARSOUD-VOID-PAID-SLICE-01 (2026-09-20) — for a FULL void of a
-    # partially-paid invoice, only claw back the commission earned on
-    # the slice the customer actually paid.  The rep never received
-    # commission on the unpaid portion under cash-basis (post-ticket-3),
-    # and even under the current accrual model the void of an unpaid
-    # slice zeroes revenue that was already reversed on the AR side
-    # above — clawing it back a SECOND time via commission would
-    # double-count.
     try:
         from app.services.sales_commissions import record_commission_refund
-        clawback_base = (
-            float(invoice.paid_amount_before_void)   # snapshot
-            if refund_type == RefundType.FULL and
-               hasattr(invoice, "paid_amount_before_void")
-            else amount
-        )
-        # `paid_amount` was just reset to 0 above for the FULL branch,
-        # so the snapshot is captured earlier in this function.  If it
-        # wasn't (defensive), fall back to `amount` — matches the
-        # pre-fix behaviour so nothing regresses on the fully-paid
-        # code path where amount == paid == total anyway.
         record_commission_refund(
             invoice, refund, clawback_base,
-            refund_date=date.today(),
-            created_by=created_by,
-        )
+            refund_date=date.today(), created_by=created_by)
     except Exception:
         import logging
         logging.getLogger("ledgeros.invoicing").exception(
             "Failed to record commission clawback for refund on invoice %s",
-            invoice.number,
-        )
+            invoice.number)
 
     if refund_type == RefundType.FULL:
         invoice.status = InvoiceStatus.REFUNDED
@@ -943,7 +1315,6 @@ def issue_refund(invoice, refund_type, amount=None, reason=None, created_by=None
         try:
             from app.services.email import send_refund_email, send_credit_note_email
             if refund_type == RefundType.CREDIT_NOTE:
-                # cn was created above; fetch latest matching credit note
                 cn = CreditNote.query.filter_by(invoice_id=invoice.id).order_by(CreditNote.id.desc()).first()
                 if cn:
                     send_credit_note_email(invoice, cn)
@@ -952,7 +1323,6 @@ def issue_refund(invoice, refund_type, amount=None, reason=None, created_by=None
         except Exception:
             import logging
             logging.getLogger("ledgeros.invoicing").exception("refund email failed")
-    # MARSOUD-ACTLOG-01 — log the refund as a CREATE action.
     try:
         from app.services.activity import log_action
         log_action(
@@ -1054,3 +1424,85 @@ def update_overdue_statuses(company_id):
         inv.status = InvoiceStatus.OVERDUE
     db.session.commit()
     return len(invoices)
+
+
+def restore_invoice(invoice, actor_id=None):
+    """MARSOUD-INVOICE-RECOGNITION-01 — restore a VOIDED invoice.
+
+    * Voided before recognition (no refund journal): re-deduct the
+      physical stock, clear void state, back to SENT/OVERDUE. No
+      journal — recognition still waits for first payment.
+    * Voided after recognition: post the exact compensating entry
+      of the full-refund journal, re-deduct stock + re-post COGS,
+      reinstate paid_amount from the void snapshot and the
+      recognised state, so AR/revenue/VAT/COGS/cash all reconcile.
+    """
+    if invoice.status != InvoiceStatus.VOIDED:
+        raise LedgerError("الفاتورة ليست ملغاة")
+    refund = (Refund.query.filter_by(
+        invoice_id=invoice.id, type=RefundType.FULL)
+        .order_by(Refund.id.desc()).first())
+    refund_entry = None
+    if refund and refund.journal_entry_id:
+        from app.models import JournalEntry
+        refund_entry = db.session.get(JournalEntry, refund.journal_entry_id)
+
+    if refund_entry is not None:
+        lines = [{
+            "account_id": ln.account_id,
+            "debit": round(float(ln.credit or 0), 2),
+            "credit": round(float(ln.debit or 0), 2),
+            "memo": "استرجاع فاتورة ملغاة",
+            "cost_center_id": ln.cost_center_id,
+        } for ln in refund_entry.lines
+            if float(ln.debit or 0) > 0.005 or float(ln.credit or 0) > 0.005]
+        if lines:
+            post_journal(
+                company_id=invoice.company_id,
+                description=f"استرجاع فاتورة #{invoice.number} بعد الإلغاء",
+                lines=lines, entry_date=date.today(),
+                reference=f"RST-{invoice.number}",
+                currency=refund_entry.currency, created_by=actor_id,
+                source_type="invoice_restore", source_id=invoice.id,
+                commit=False)
+
+    # Re-deduct stock (void restocked it). COGS journal only when the
+    # sale had been recognised — a pending-recognition invoice goes
+    # back to waiting for first payment with stock out, no COGS.
+    was_recognized = refund_entry is not None
+    cogs_total = _apply_inventory_side_for_invoice(
+        invoice, None, actor_id, skip_cogs_journal=not was_recognized)
+    db.session.flush()
+
+    paid_before = invoice.paid_amount_before_void
+    invoice.paid_amount = round(float(paid_before or 0), 2) \
+        if was_recognized else 0.0
+    if was_recognized:
+        net_total = _net_recognizable_total(invoice)
+        total = float(invoice.total or 0)
+        tax = float(invoice.tax_amount or 0)
+        net_tax = round(net_total * tax / total, 2) if total > 0 else 0.0
+        invoice.recognized_amount = net_total
+        invoice.recognized_tax_amount = net_tax
+        invoice.recognized_revenue_amount = round(net_total - net_tax, 2)
+        invoice.recognized_cogs_amount = round(float(cogs_total or 0), 2)
+        if not invoice.recognized_at:
+            invoice.recognized_at = datetime.utcnow()
+    invoice.paid_amount_before_void = None
+    invoice.voided_at = None
+    invoice.voided_by_id = None
+    invoice.void_reason = None
+    invoice.cancel_email_sent_at = None
+    if (invoice.paid_amount
+            + float(invoice.pending_credit_amount or 0)
+            >= float(invoice.total or 0) - 0.01
+            and float(invoice.total or 0) > 0):
+        invoice.status = InvoiceStatus.PAID
+    elif invoice.paid_amount > 0.005:
+        invoice.status = InvoiceStatus.PARTIALLY_PAID
+    elif invoice.due_date and invoice.due_date < date.today():
+        invoice.status = InvoiceStatus.OVERDUE
+    else:
+        invoice.status = InvoiceStatus.SENT
+    db.session.commit()
+    return invoice

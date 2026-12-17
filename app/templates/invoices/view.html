@@ -24,6 +24,12 @@
   {{ ui.stat_tile("⏳ المتبقي", (invoice.balance|money) ~ " " ~ (invoice.currency|currency_ar), hint=("مسددة بالكامل" if invoice.balance <= 0.01 else "مستحق التحصيل"), tone=("warning" if invoice.balance > 0.01 else "brand")) }}
 </div>
 
+<div class="card p-4 mb-4 {% if invoice.recognition_pending %}border-amber-300 bg-amber-50{% else %}border-emerald-200 bg-emerald-50{% endif %}">
+  <strong>الاعتراف المحاسبي:</strong> {{ invoice.recognition_label_ar }}
+  {% if invoice.recognition_pending %}<span class="text-sm">— المستحق ظاهر تشغيليًا ولا توجد ذمم دفترية حتى أول دفعة.</span>{% endif %}
+  {% if (invoice.pending_credit_amount or 0) > 0 %}<div class="text-sm mt-1">إشعارات دائنة قبل الاعتراف: {{ invoice.pending_credit_amount|money }} {{ invoice.currency|currency_ar }} — ستُخصم من الاعتراف عند أول دفعة.</div>{% endif %}
+</div>
+
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
   <div class="card p-6 lg:col-span-2">
     {# MARSOUD-23 — company branding header (logo + name + VAT) #}
