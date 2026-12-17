@@ -344,7 +344,7 @@ TEMPLATE_STATUS_LABELS_AR = {
     "REJECTED": "رفضته Meta — عدّله وحاول مجددًا",
     "PAUSED": "موقوف مؤقتًا من Meta",
     "DISABLED": "معطّل من Meta",
-    "DRAFT": "مسودة عندنا، لم تُرسل للاعتماد بعد",
+    "DRAFT": "مسودة محلية — لم تُقدَّم لاعتماد Meta بعد",
 }
 TEMPLATE_CATEGORY_LABELS_AR = {
     "UTILITY": "خدمة (متابعة طلب/فاتورة/موعد)",
@@ -382,7 +382,11 @@ class WhatsAppTemplate(db.Model):
     variables_json = db.Column(db.Text, nullable=True)
     rejected_reason = db.Column(db.String(500), nullable=True)
     source = db.Column(db.String(20), default="marsoud",
-                       nullable=False)  # marsoud / meta / pack
+                       nullable=False)  # marsoud / meta / pack / starter
+    # MARSOUD-WHATSAPP-STARTER-01: human title + «متى تستخدمه»
+    # shown instead of the raw Meta name in the templates screen.
+    title_ar = db.Column(db.String(120), nullable=True)
+    usage_ar = db.Column(db.Text, nullable=True)
     last_synced_at = db.Column(db.DateTime, nullable=True)
     created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
                               nullable=True)
@@ -486,6 +490,9 @@ class WhatsAppQuickReply(db.Model):
     title = db.Column(db.String(120), nullable=False)
     body = db.Column(db.Text, nullable=False)
     department = db.Column(db.String(80), nullable=True)
+    # MARSOUD-WHATSAPP-STARTER-01: marsoud / starter
+    source = db.Column(db.String(20), default="marsoud",
+                       nullable=False)
     created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
                               nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow,
@@ -676,6 +683,10 @@ class WhatsAppAutomationRule(db.Model):
                                    nullable=False)
     is_enabled = db.Column(db.Boolean, default=True, nullable=False,
                            index=True)
+    # MARSOUD-WHATSAPP-STARTER-01: marsoud / starter (examples,
+    # seeded disabled)
+    source = db.Column(db.String(20), default="marsoud",
+                       nullable=False)
     created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
                               nullable=True)
     last_triggered_at = db.Column(db.DateTime, nullable=True)
@@ -855,6 +866,10 @@ class WhatsAppAiKnowledge(db.Model):
     body = db.Column(db.Text, nullable=False)
     is_enabled = db.Column(db.Boolean, default=True, nullable=False,
                            index=True)
+    # MARSOUD-WHATSAPP-STARTER-01: marsoud / starter (seeded
+    # disabled until edited)
+    source = db.Column(db.String(20), default="marsoud",
+                       nullable=False)
     created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
                               nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow,

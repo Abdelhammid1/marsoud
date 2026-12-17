@@ -13,35 +13,44 @@
     <a href="{{ url_for('whatsapp_inbox.index') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">← المحادثات</a>
   </div>
 
-  <div class="card p-4 space-y-3">
-    <p class="text-sm"><b>ابدأ بسرعة:</b> قدّم حزمة عربية جاهزة (ترحيب، متابعة، فاتورة، موعد، شكر) بأزرار رد سريع لاعتماد Meta بضغطة واحدة، أو زامِن قوالبك الموجودة عند Meta.</p>
-    <div class="flex flex-wrap gap-2">
-      <form method="POST" action="{{ url_for('whatsapp_inbox.template_pack') }}">
-        <button class="btn btn-primary min-h-[52px] px-6">تقديم الحزمة العربية الجاهزة للاعتماد</button>
-      </form>
-      <form method="POST" action="{{ url_for('whatsapp_inbox.template_sync') }}">
-        <button class="btn btn-secondary min-h-[52px] px-6">مزامنة القوالب من Meta</button>
-      </form>
+  {% include "whatsapp/_starter.html" %}
+
+  <details class="card p-4">
+    <summary class="font-semibold cursor-pointer py-2">متقدم: مزامنة قوالبك من Meta أو تقديم الحزمة القديمة مباشرة للاعتماد</summary>
+    <div class="space-y-3 pt-3">
+      <p class="text-sm text-slate-600">المزامنة تجلب قوالبك الموجودة عند Meta بحالات اعتمادها. أما «تقديم الحزمة القديمة» فيقدّم 5 قوالب لاعتماد Meta فورًا دون مراجعة — الأساسيات الجاهزة فوق أأمن لأنها مسودات تراجعها أولًا.</p>
+      <div class="flex flex-wrap gap-2">
+        <form method="POST" action="{{ url_for('whatsapp_inbox.template_sync') }}">
+          <button class="btn btn-secondary min-h-[52px] px-6">مزامنة القوالب من Meta</button>
+        </form>
+        <form method="POST" action="{{ url_for('whatsapp_inbox.template_pack') }}"
+              onsubmit="return confirm('ده هيقدّم 5 قوالب عربية لاعتماد Meta فورًا من غير مراجعة. الأساسيات الجاهزة فوق بتضيفهم كمسودات الأول. متأكد؟')">
+          <button class="btn btn-secondary min-h-[52px] px-6">تقديم الحزمة القديمة للاعتماد مباشرة</button>
+        </form>
+      </div>
     </div>
-  </div>
+  </details>
 
   {% if not templates %}
-    {{ ui.empty_state("لا قوالب بعد", sub="قدّم الحزمة العربية الجاهزة فوق، أو أنشئ قالبك الخاص من النموذج اللي تحت — الاعتماد عند Meta بياخد عادة من دقائق لساعات.", icon="🧩") }}
+    {{ ui.empty_state("لا قوالب بعد — ابدأ بالأساسيات الجاهزة", sub="اضغط زر «إضافة الأساسيات الجاهزة» فوق وهنضيف 8 قوالب عربية كمسودات تراجعها براحتك، من غير ما يُرسل أو يُقدَّم أي شيء. أو أنشئ قالبك الخاص من النموذج اللي تحت.", icon="🌱") }}
   {% else %}
   <div class="card divide-y">
     {% for t in templates %}
     <div class="p-4 space-y-1">
-      <div class="font-bold">{{ t.name }} <span class="text-xs text-slate-500">({{ t.language }} · {{ t.category_label_ar }})</span>
+      <div class="font-bold">{{ t.title_ar or t.name }} <span class="text-xs text-slate-500">({{ t.category_label_ar }})</span>
         <span class="badge {% if t.status=='APPROVED' %}badge-green{% elif t.status=='REJECTED' %}badge-red{% else %}badge-amber{% endif %}">{{ t.status_label_ar }}</span>
       </div>
-      <p class="text-sm whitespace-pre-wrap">{{ t.body_text() }}</p>
+      {% if t.usage_ar %}<p class="text-sm text-slate-600"><b>متى تستخدمه:</b> {{ t.usage_ar }}</p>{% endif %}
+      <p class="text-sm whitespace-pre-wrap bg-slate-50 rounded p-3">{{ t.body_text() }}</p>
+      <p class="text-[11px] text-slate-400">الاسم عند Meta: <span dir="ltr">{{ t.name }}</span> · اللغة: {{ 'العربية' if t.language=='ar' else t.language }}{% if t.source=='starter' %} · من الأساسيات الجاهزة{% endif %}</p>
       {% if t.buttons() %}<p class="text-xs text-slate-500">أزرار: {% for b in t.buttons() %}<span class="badge badge-gray">{{ b.text }}</span> {% endfor %}</p>{% endif %}
-      {% if t.variables() %}<p class="text-xs text-slate-500">قيم تُملأ عند الإرسال: {% for v in t.variables() %}{{ v.label_ar }}{% if not loop.last %}، {% endif %}{% endfor %}</p>{% endif %}
+      {% if t.variables() %}<p class="text-xs text-slate-500">خانات تملأها عند الإرسال: {% for v in t.variables() %}<b>{{ v.label_ar }}</b>{% if v.example_ar %} (مثال: {{ v.example_ar }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
       {% if t.rejected_reason %}<p class="text-xs text-rose-700">سبب الرفض من Meta: {{ t.rejected_reason }}</p>{% endif %}
       {% if t.last_synced_at %}<p class="text-[11px] text-slate-400">آخر مزامنة {{ t.last_synced_at | company_dt('%Y-%m-%d %H:%M') }}</p>{% endif %}
       {% if t.status in ('DRAFT','REJECTED') %}
       <form method="POST" action="{{ url_for('whatsapp_inbox.template_submit', template_id=t.id) }}">
-        <button class="btn btn-secondary min-h-[48px] px-5">تقديم للاعتماد مجددًا</button>
+        <button class="btn btn-secondary min-h-[52px] px-5">{{ 'تقديم لاعتماد Meta' if t.status=='DRAFT' else 'تقديم للاعتماد مجددًا بعد التعديل' }}</button>
+        <span class="text-xs text-slate-500">التقديم يرسل القالب لمراجعة Meta فقط — لا يصل لأي عميل.</span>
       </form>
       {% endif %}
     </div>
