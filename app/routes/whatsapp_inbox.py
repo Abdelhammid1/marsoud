@@ -238,6 +238,7 @@ def detail(conv_id):
         window=inbox.window_state(conv),
         typing_holder=typing_holder,
         media_token=inbox.make_media_token,
+        suggested_tags=g.active_company.whatsapp_suggested_tags(),
         can_reply=has_permission("whatsapp.reply"),
         can_manage=has_permission("whatsapp.manage"))
 
@@ -495,10 +496,12 @@ def start_customer(customer_id):
 def templates():
     rows = (WhatsAppTemplate.query.filter_by(company_id=_cid())
             .order_by(WhatsAppTemplate.name).all())
+    from app.services.whatsapp_starter import starter_status
     return render_template(
         "whatsapp/templates.html", templates=rows,
         integrations=WhatsAppIntegration.for_company(_cid()),
-        pack=inbox.ARABIC_TEMPLATE_PACK)
+        pack=inbox.ARABIC_TEMPLATE_PACK,
+        starter=starter_status(_cid()))
 
 
 def _buttons_from_form(form):
@@ -562,6 +565,42 @@ def template_sync():
         return redirect(url_for("whatsapp_inbox.templates"))
     flash(f"تمت مزامنة {count} قالبًا من Meta بحالات اعتمادها.",
           "success")
+    return redirect(url_for("whatsapp_inbox.templates"))
+
+
+# MARSOUD-WHATSAPP-STARTER-01 — «إضافة الأساسيات الجاهزة»: seeds
+# draft templates + quick replies + disabled example rules +
+# welcome routing + starter knowledge + tags. Sends nothing and
+# submits nothing to Meta; idempotent on re-click.
+@bp.route("/starter-pack", methods=["POST"])
+@login_required
+@require_permission("whatsapp.manage")
+def starter_pack():
+    from app.services.whatsapp_starter import install_starter_pack
+    try:
+        summary = install_starter_pack(
+            _cid(), integration=_integration_for(),
+            actor_id=current_user.id)
+    except WhatsAppError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("whatsapp_inbox.templates"))
+    added = (len(summary["templates_created"])
+             + summary["quick_replies_created"]
+             + summary["rules_created"]
+             + summary["knowledge_created"]
+             + len(summary["tags_added"]))
+    if added:
+        flash("تمت إضافة الأساسيات الجاهزة ✅ قوالب مسودة "
+              f"{len(summary['templates_created'])}، ردود جاهزة "
+              f"{summary['quick_replies_created']}، قواعد أمثلة "
+              f"معطلة {summary['rules_created']}، أسئلة معرفة "
+              f"{summary['knowledge_created']}. لم يُرسل أي شيء "
+              "ولم يُقدَّم أي قالب لاعتماد Meta — راجع كل قالب "
+              "وقدّمه بنفسك عندما تجهز.", "success")
+    else:
+        flash("الأساسيات الجاهزة موجودة عندك أصلًا — لم نضف "
+              "أي شيء مكرر، ولم يُرسل أو يُقدَّم أي شيء.",
+              "success")
     return redirect(url_for("whatsapp_inbox.templates"))
 
 
@@ -646,8 +685,10 @@ def settings():
         db.session.commit()
         flash("تم حفظ إعدادات الصندوق.", "success")
         return redirect(url_for("whatsapp_inbox.settings"))
+    from app.services.whatsapp_starter import starter_status
     return render_template(
         "whatsapp/settings.html", integration=integration,
+        starter=starter_status(_cid()),
         departments=inbox.departments_of(integration),
         quick_replies=(WhatsAppQuickReply.query.filter_by(
             company_id=_cid())

@@ -82,8 +82,8 @@
     </form>
     {% else %}
     <p class="text-sm text-slate-600">لا توجد قوالب معتمدة بعد، والقواعد ترسل قوالب معتمدة فقط.
-      <a class="font-bold underline" href="{{ url_for('whatsapp_inbox.templates') }}">قدّم حزمة القوالب العربية الجاهزة لاعتماد Meta من هنا</a>
-      ثم ارجع لإنشاء أول قاعدة.</p>
+      ابدأ من <a class="font-bold underline" href="{{ url_for('whatsapp_inbox.templates') }}">زر «إضافة الأساسيات الجاهزة» في شاشة القوالب</a>:
+      هيضيف قوالب مسودة وقواعد أمثلة معطلة، راجع القالب وقدّمه لاعتماد Meta، وبعد اعتماده فعّل القاعدة من تحت.</p>
     {% endif %}
   </section>
 
@@ -95,7 +95,7 @@
         <div class="font-semibold">{{ r.name }}
           {% if r.is_enabled %}<span class="badge badge-green">تعمل</span>{% else %}<span class="badge badge-gray">موقوفة</span>{% endif %}
         </div>
-        <div class="text-xs text-slate-500">{{ r.event_label_ar }} ← قالب {{ r.template.name if r.template else '—' }}
+        <div class="text-xs text-slate-500">{{ r.event_label_ar }} ← قالب {{ (r.template.title_ar or r.template.name) if r.template else '—' }}{% if r.template and r.template.status != 'APPROVED' %} (القالب لسه مش معتمد — {{ r.template.status_label_ar }}، فعّل القاعدة بعد الاعتماد){% endif %}{% if r.source=='starter' %} · مثال من الأساسيات الجاهزة{% endif %}
           {% if r.delay_minutes %}· بعد {{ r.delay_minutes }} دقيقة{% endif %}
           {% if r.last_triggered_at %}· آخر تشغيل {{ r.last_triggered_at | company_dt('%Y-%m-%d %H:%M') }}{% endif %}
         </div>
@@ -109,7 +109,7 @@
       </form>
     </div>
     {% else %}
-    <p class="text-sm text-slate-600">لا قواعد بعد. ابدأ بقاعدة واحدة بسيطة من فوق — مثال: «عميل محتمل جديد ← قالب ترحيب».</p>
+    <p class="text-sm text-slate-600">لا قواعد بعد. الأسهل: اضغط <a class="font-bold underline" href="{{ url_for('whatsapp_inbox.templates') }}">«إضافة الأساسيات الجاهزة»</a> وهنضيف قواعد أمثلة معطلة تراجعها وتفعّل ما يعجبك بعد اعتماد قالبها. أو أنشئ قاعدة واحدة بسيطة من فوق — مثال: «عميل محتمل جديد ← قالب ترحيب».</p>
     {% endfor %}
   </section>
 

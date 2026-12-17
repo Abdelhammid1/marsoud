@@ -12,6 +12,8 @@
     <a href="{{ url_for('whatsapp_inbox.index') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">← المحادثات</a>
   </div>
 
+  {% include "whatsapp/_starter.html" %}
+
   {% if integration.test_mode %}
   <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
     🧪 وضع التجربة مفعّل: الإرسال مسموح لرقم اختبار الشركة فقط ({{ integration.test_phone or 'غير مضبوط' }})، وليس لعملاء حقيقيين.
@@ -93,6 +95,13 @@
       <textarea name="body" rows="2" class="input w-full" placeholder="نص الرد الجاهز…" required></textarea>
       <button class="btn btn-primary min-h-[52px] px-6">إضافة رد جاهز</button>
     </form>
+  </div>
+
+  <div class="card p-5 space-y-3">
+    <h3 class="font-bold">وسوم المحادثات</h3>
+    <p class="text-sm text-slate-600">الوسوم كلمات قصيرة تلصقها على المحادثة عشان تلاقيها بسرعة بعدين (مثال: شكوى، فاتورة). دي الوسوم المقترحة لشركتك، وتظهر للموظفين عند وسم أي محادثة:</p>
+    {% if starter.tags %}<p>{% for t in starter.tags %}<span class="badge badge-gray">{{ t }}</span> {% endfor %}</p>
+    {% else %}<p class="text-sm text-slate-500">لا وسوم مقترحة بعد — اضغط «إضافة الأساسيات الجاهزة» فوق وهنضيف وسومًا أساسية.</p>{% endif %}
   </div>
 </div>
 {% endblock %}

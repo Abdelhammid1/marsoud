@@ -96,6 +96,13 @@ class User(UserMixin, db.Model):
     terms_accepted_at = db.Column(db.DateTime, nullable=True)
     terms_version = db.Column(db.String(20), nullable=True)
 
+    # MARSOUD-AI-FAB-HIDE-01 (Abdelhamid 2026-12-17) — per-user
+    # preference: hide the floating AI assistant («ابن الشركة»)
+    # button. Server-side so it sticks across refresh, navigation
+    # and devices; restored from the account menu / Alt+A.
+    ai_guide_fab_hidden = db.Column(
+        db.Boolean, default=False, nullable=False)
+
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     companies = db.relationship(

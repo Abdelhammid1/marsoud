@@ -144,7 +144,7 @@
     </form>
     {% else %}
     <p class="text-sm text-slate-600 pt-2">لا توجد قوالب معتمدة بعد.
-      {% if can_manage %}<a class="font-bold underline" href="{{ url_for('whatsapp_inbox.templates') }}">قدّم حزمة القوالب العربية الجاهزة لاعتماد Meta من هنا</a> أو زامِن قوالبك الحالية.{% else %}اطلب من مديرك تقديم قوالب للاعتماد.{% endif %}
+      {% if can_manage %}<a class="font-bold underline" href="{{ url_for('whatsapp_inbox.templates') }}">ابدأ من زر «إضافة الأساسيات الجاهزة» في شاشة القوالب من هنا</a> أو زامِن قوالبك الحالية.{% else %}اطلب من مديرك تقديم قوالب للاعتماد.{% endif %}
     </p>
     {% endif %}
   </details>
@@ -183,6 +183,7 @@
       <form method="POST" action="{{ url_for('whatsapp_inbox.set_tags', conv_id=conv.id) }}" class="space-y-2">
         <label class="text-sm font-semibold">وسوم (افصل بفاصلة)</label>
         <input type="text" name="tags" value="{{ conv.tags | join(', ') }}" class="input w-full min-h-[48px]" placeholder="مثال: مهم, متابعة سعر">
+        {% if suggested_tags %}<p class="text-xs text-slate-500">وسوم مقترحة لشركتك: {% for t in suggested_tags %}<span class="badge badge-gray">{{ t }}</span> {% endfor %}</p>{% endif %}
         <button class="btn btn-secondary min-h-[48px] px-6">حفظ الوسوم</button>
       </form>
       <form method="POST" action="{{ url_for('whatsapp_inbox.link', conv_id=conv.id) }}" class="space-y-2">
@@ -229,7 +230,7 @@
         <p class="text-xs text-slate-500 md:col-span-3">تُرسل في ساعات عمل الشركة فقط، وتحترم طلب العميل إيقاف الرسائل، والقالب التسويقي يحتاج موافقته المسجلة.</p>
       </form>
       {% else %}
-      <p class="text-sm text-slate-600">لا قوالب معتمدة بعد — {% if can_manage %}<a class="font-bold underline" href="{{ url_for('whatsapp_inbox.templates') }}">قدّم حزمة القوالب العربية للاعتماد</a>{% else %}اطلب من مديرك تقديم قوالب للاعتماد{% endif %}.</p>
+      <p class="text-sm text-slate-600">لا قوالب معتمدة بعد — {% if can_manage %}<a class="font-bold underline" href="{{ url_for('whatsapp_inbox.templates') }}">اضغط «إضافة الأساسيات الجاهزة» في شاشة القوالب</a>{% else %}اطلب من مديرك تقديم قوالب للاعتماد{% endif %}.</p>
       {% endif %}
     </div>
   </details>

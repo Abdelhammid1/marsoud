@@ -185,6 +185,20 @@
 }
 </style>
 
+{# MARSOUD-AI-FAB-HIDE-01 — restore the floating assistant button
+   from the assistant's own page (Abdelhamid 2026-12-17). #}
+{% if current_user.ai_guide_fab_hidden %}
+<div class="card" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:14px 18px;margin-bottom:16px;border:2px solid #99f6e4;background:#f0fdfa">
+  <div style="flex:1;min-width:220px">
+    <b>🧭 زر «ابن الشركة» العائم مخفي حاليًا</b>
+    <div style="font-size:13px;color:#475569;margin-top:2px">أخفيته من علامة × فوق الزر، فمش بيظهر وانت بتتنقل في مرصود. تقدر ترجّعه من هنا في أي وقت، أو باختصار Alt+A من أي صفحة.</div>
+  </div>
+  <form method="POST" action="{{ url_for('agent.guide_fab_preference') }}">
+    <input type="hidden" name="hidden" value="0">
+    <button type="submit" class="btn btn-primary" style="min-height:52px;padding:0 24px;font-size:15px">إظهار زر «ابن الشركة» العائم</button>
+  </form>
+</div>
+{% endif %}
 <div id="ig-root">
   <div id="ig-main" class="card">
     <div class="ig-head">

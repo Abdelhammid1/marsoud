@@ -187,6 +187,23 @@ class Company(db.Model):
         db.Boolean, default=True, nullable=False)
     whatsapp_broadcast_superadmin_disabled = db.Column(
         db.Boolean, default=False, nullable=False)
+    # MARSOUD-WHATSAPP-STARTER-01 — starter pack («الأساسيات
+    # الجاهزة»): when the company seeded it, platform kill switch
+    # for seeding, and suggested conversation tags (JSON list).
+    whatsapp_starter_seeded_at = db.Column(
+        db.DateTime, nullable=True)
+    whatsapp_starter_superadmin_disabled = db.Column(
+        db.Boolean, default=False, nullable=False)
+    whatsapp_suggested_tags_json = db.Column(db.Text, nullable=True)
+    def whatsapp_suggested_tags(self):
+        import json as _json
+        try:
+            tags = _json.loads(
+                self.whatsapp_suggested_tags_json or "[]") or []
+        except (ValueError, TypeError):
+            return []
+        return [str(t) for t in tags if str(t).strip()][:30]
+
     client_portal_sections = db.Column(
         db.String(200),
         default="projects,contracts,invoices,quotes,files,support",

@@ -770,6 +770,28 @@ def guide_conversations_delete(conv_id):
 
 
 # ─── MARSOUD-P111 — Marsoud System Guide & Setup Coach ─────────
+# MARSOUD-AI-FAB-HIDE-01 (Abdelhamid 2026-12-17) — per-user
+# preference for the floating AI assistant button («ابن الشركة»):
+# the × on the button hides it, the account menu / Alt+A brings it
+# back. Stored on the user row, so it sticks across refresh,
+# navigation and devices. Accepts JSON (fetch) or a plain form
+# (account-menu fallback without JS).
+@bp.route("/guide/fab-preference", methods=["POST"])
+@login_required
+def guide_fab_preference():
+    from flask import redirect as _redirect
+    data = request.get_json(silent=True) or {}
+    raw = data.get("hidden", request.form.get("hidden"))
+    hidden = raw is True or str(raw).lower() in ("1", "true", "yes")
+    current_user.ai_guide_fab_hidden = hidden
+    db.session.commit()
+    if request.is_json or \
+            "application/json" in (request.headers.get("Accept")
+                                   or ""):
+        return jsonify({"ok": True, "hidden": hidden})
+    return _redirect(request.referrer or "/")
+
+
 @bp.route("/guide/history", methods=["GET"])
 @login_required
 def guide_history():
