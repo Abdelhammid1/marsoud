@@ -5,15 +5,15 @@
 > يُفحص بهدوء ملفًا ملفًا، تُحدَّث الخريطة، ويُعلَّم هنا بتاريخه.
 > لا جلب محتوى بالجملة — حد معدل GitHub يوقف العمل (حدث 2026-12-17).
 
-## أولوية 1 — قبل بناء أي وحدة جديدة
+## أولوية 1 — قبل بناء أي وحدة جديدة ✅ أُنجزت 2026-12-17
 
-- [ ] `app/__init__.py`: تسجيل blueprints والextensions وترتيب التهيئة
-- [ ] `app/services/permissions.py` + `access.py` + `roles_seed.py`: كيف تُسجَّل صلاحية وحدة جديدة ومن يملكها افتراضيًا
-- [ ] `app/services/feature_registry.py` + `feature_flags.py` + category visibility + `nav_search.py` + sidebar في `templates/base.html`: كل سجلات إظهار وحدة جديدة
-- [ ] `app/routes/cron.py` + `services/cron_tracking.py` + `reminders.py`: قائمة الـ jobs الدورية الحالية وكيف يُسجَّل job جديد ويُتتبع
-- [ ] `app/services/email.py`: قيمة إرجاع `send_email` ومعالجة الأخطاء (هل تصلح أساسًا لسجل إخطارات قانوني؟)
-- [ ] حقل weekend_days في `app/models/company.py`: نوعه وقيمه الافتراضية ومن يستهلكه
-- [ ] قوالب المهام (task templates): بنيتها وكيف تُنشأ منها مهام، و`templates/tasks/` و`templates/projects/`
+- [x] `app/__init__.py`: تسجيل blueprints والextensions وترتيب التهيئة
+- [x] `app/services/permissions.py` + `access.py` + `roles_seed.py`: كيف تُسجَّل صلاحية وحدة جديدة ومن يملكها افتراضيًا
+- [x] `app/services/feature_registry.py` + `feature_flags.py` + category visibility + `nav_search.py` + sidebar في `templates/base.html`: كل سجلات إظهار وحدة جديدة
+- [x] `app/routes/cron.py` + `services/cron_tracking.py` + `reminders.py`: قائمة الـ jobs الدورية الحالية وكيف يُسجَّل job جديد ويُتتبع
+- [x] `app/services/email.py`: قيمة إرجاع `send_email` ومعالجة الأخطاء (هل تصلح أساسًا لسجل إخطارات قانوني؟)
+- [x] حقل weekend_days في `app/models/company.py`: نوعه وقيمه الافتراضية ومن يستهلكه
+- [x] قوالب المهام (task templates): بنيتها وكيف تُنشأ منها مهام، و`templates/tasks/` و`templates/projects/`
 
 ## أولوية 2 — توثيق المجالات من المحتوى (تحويل ◐ إلى ✅)
 
@@ -42,3 +42,4 @@
 ## سجل الإنجاز
 
 - 2026-12-17: إنشاء الـ backlog مع أول خريطة نظام.
+- 2026-12-17: أولوية 1 كاملة مفحوصة من الكود بطلبات متسلسلة هادئة (18 ملفًا: app/__init__، permissions/access/roles_seed، feature_registry/feature_flags/nav_search/category_visibility/base.html، cron/cron_tracking/reminders، email، company، migration قوالب المهام + tasks_extras/task_schedule/routes/tasks) وحُدّثت خريطة النظام بقسم «كيف تُضاف وحدة جديدة». قوالب templates/tasks وtemplates/projects أسماؤها معروفة من فحص سابق (tasks: index/form/detail/archive/archive_mine/stats؛ projects: index/form/edit/detail/archive) ومحتواها لم يُفحص — يبقى ضمن بند القوالب في أولوية 2.
