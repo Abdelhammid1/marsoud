@@ -5,7 +5,6 @@
 {% set _actions %}
   <a href="{{ url_for('contracts.templates') }}" class="btn-secondary text-sm">قوالب العقود ({{ templates_count }})</a>
   <a href="{{ url_for('contracts.delay_analysis') }}" class="btn-secondary text-sm">تحليل التأخير</a>
-  {% if has_permission('agent_api.manage') %}<a href="{{ url_for('agent_keys.keys_page') }}" class="btn-secondary text-sm">ربط الوكلاء</a>{% endif %}
   {% if has_permission('contracts.create') %}<a href="{{ url_for('contracts.new') }}" class="btn-primary text-sm">+ عقد جديد</a>{% endif %}
 {% endset %}
 {{ ui.page_header("لوحة العقود وتشغيل المشاريع", subtitle="كل العقود في مكان واحد: بانتظار مين، ما المتأخر، والدفعات القادمة خلال 30 يومًا.", actions=_actions) }}

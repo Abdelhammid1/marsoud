@@ -597,7 +597,6 @@ tailwind.config = {
           ('contracts.index', 'العقود', '📄'),
           ('contracts.templates', 'قوالب العقود', '🧩'),
           ('contracts.delay_analysis', 'تحليل التأخير', '⏱️'),
-          ('agent_keys.keys_page', 'ربط الوكلاء', '🤖'),
           ('projects.archive_index', 'أرشيف المشاريع', '🗂'),
           ('tasks.index', 'المهام', '✅'),
           ('tasks.archive_mine', 'أرشيفي', '🗂'),
@@ -620,7 +619,6 @@ tailwind.config = {
           ('contracts.index', 'العقود', '📄'),
           ('contracts.templates', 'قوالب العقود', '🧩'),
           ('contracts.delay_analysis', 'تحليل التأخير', '⏱️'),
-          ('agent_keys.keys_page', 'ربط الوكلاء', '🤖'),
           ('projects.archive_index', 'أرشيف المشاريع', '🗂'),
           ('tasks.index', 'المهام', '✅'),
           ('tasks.archive_mine', 'أرشيفي', '🗂'),
@@ -727,12 +725,13 @@ tailwind.config = {
             ('tasks.index', 'المهام', '✅'),
             ('tasks.archive_mine', 'أرشيفي', '🗂'),
             ('projects.index', 'المشاريع', '📂'),
-            ('contracts.index', 'العقود', '📄'),
-          ('contracts.templates', 'قوالب العقود', '🧩'),
-          ('contracts.delay_analysis', 'تحليل التأخير', '⏱️'),
-          ('agent_keys.keys_page', 'ربط الوكلاء', '🤖'),
             ('projects.archive_index', 'أرشيف المشاريع', '🗂'),
             ('calendar.index', 'التقويم', '📅'),
+          ]),
+          ('العقود وتشغيل المشاريع', '📄', [
+            ('contracts.index', 'لوحة العقود', '📄'),
+            ('contracts.templates', 'قوالب العقود', '🧩'),
+            ('contracts.delay_analysis', 'تحليل التأخير', '⏱️'),
           ]),
           ('الموارد البشرية', '👥', [
             ('hr.index', 'مركز الموارد البشرية', '👥'),
@@ -748,6 +747,7 @@ tailwind.config = {
             ('settings_roles.index', 'المستخدمين والأدوار', '🔐'),
             ('companies.edit', 'إعدادات الشركة', '🏢',
              {'company_id': active_company.id} if active_company else {}),
+            ('agent_keys.keys_page', 'ربط الوكلاء', '🤖'),
           ]),
         ] %}
       {% endif %}
