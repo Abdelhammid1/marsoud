@@ -109,6 +109,10 @@ class NotificationKind(str, enum.Enum):
     # MARSOUD-CLIENT-PORTAL-UNIFIED-01 — client support ticket activity
     # (bell only; staff on new/reply, client account on staff reply).
     CLIENT_SUPPORT = "CLIENT_SUPPORT"
+    # MARSOUD-WHATSAPP-FOUNDATION-01 — inbound WhatsApp message /
+    # number-quality alert (internal bell; NEW_LEAD covers new leads).
+    WHATSAPP_MESSAGE = "WHATSAPP_MESSAGE"
+    WHATSAPP_QUALITY = "WHATSAPP_QUALITY"
 
 
 class Notification(db.Model):

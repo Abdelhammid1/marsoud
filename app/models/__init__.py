@@ -51,6 +51,11 @@ from app.models.calendar_event import CalendarEvent
 from app.models.calendar_integration import CalendarIntegration
 from app.models.lead_integration import LeadIntegration
 from app.models.whatsapp_integration import WhatsAppIntegration
+# MARSOUD-WHATSAPP-FOUNDATION-01 — conversations/messages/events/opt/block/audit
+from app.models.whatsapp import (
+    WhatsAppConversation, WhatsAppMessage, WhatsAppWebhookEvent,
+    WhatsAppOptLog, WhatsAppBlockedNumber, WhatsAppAuditEvent,
+)
 from app.models.invoice_integration import InvoiceIntegration
 # MARSOUD-RECURRING-INVOICE-01 (Abdelhamid 2026-07-24).
 from app.models.recurring_invoice import (

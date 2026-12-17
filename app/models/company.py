@@ -136,6 +136,10 @@ class Company(db.Model):
         db.Boolean, default=True, nullable=False)
     client_portal_superadmin_disabled = db.Column(
         db.Boolean, default=False, nullable=False)
+    # MARSOUD-WHATSAPP-FOUNDATION-01 — platform kill switch for the
+    # WhatsApp module (company cannot override it).
+    whatsapp_superadmin_disabled = db.Column(
+        db.Boolean, default=False, nullable=False)
     client_portal_sections = db.Column(
         db.String(200),
         default="projects,contracts,invoices,quotes,files,support",

@@ -1,88 +1,284 @@
 {% extends "base.html" %}
-{% block page_title %}تكامل واتساب الآمن{% endblock %}
+{% import '_macros.html' as ui %}
+{% block page_title %}واتساب الأعمال{% endblock %}
 {% block content %}
+{# MARSOUD-WHATSAPP-FOUNDATION-01 — setup wizard: plain Arabic, one
+   primary action per card, advanced settings folded, guided empty
+   state, masked secrets, mobile responsive. #}
 <div class="max-w-3xl mx-auto space-y-5">
   <div class="flex items-center justify-between flex-wrap gap-2">
     <div>
-      <h2 class="text-xl font-bold text-navy-900">💬 تكامل واتساب للأعمال (Zero-Ban)</h2>
-      <p class="text-xs text-slate-500 mt-1">أرسل الفواتير وتأكيد المواعيد للعملاء بضغطة واحدة بدون أي مخاطرة حظر على أرقام الشركة.</p>
+      <h2 class="text-xl font-bold">💬 واتساب الأعمال</h2>
+      <p class="text-xs text-slate-500 mt-1">اربط رقم شركتك مرة واحدة، وبعدها رسائل العملاء توصلك هنا وتتابعها من مكان واحد.</p>
     </div>
     <a href="{{ url_for('leads.settings_hub') }}" class="btn btn-secondary text-sm">← مركز علاقات العملاء</a>
   </div>
 
+  {% if superadmin_disabled %}
+  <div class="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
+    واتساب موقوف لشركتك من إدارة المنصة حاليًا؛ الاستقبال والإرسال متوقفان حتى يُعاد السماح.
+  </div>
+  {% endif %}
+
   <div class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 space-y-1">
-    <div>🛡️ <b>حماية كاملة من الحظر:</b></div>
-    <div>1) أزرار <b>«إرسال عبر واتساب»</b> في الفواتير والعملاء المحتملين تعمل فورًا بدون أي إعدادات عبر روابط <code>wa.me</code> الرسمية (أنت من يضغط إرسال من تطبيقك).</div>
-    <div>2) الربط التلقائي أدناه يستخدم <b>Official Meta WhatsApp Cloud API</b> فقط مع قوالب <code>Utility</code> المعتمدة وحد أمان (10 رسائل/دقيقة) ومنع التكرار.</div>
+    <div><b>إزاي الربط بيتم؟</b> ٣ خطوات بس:</div>
+    <div>١) املأ بيانات الرقم من حساب Meta للأعمال تحت. ٢) انسخ «رابط الاستقبال» و«رمز التحقق» وحطّهم في إعدادات Meta. ٣) ابعت رسالة تجريبية لرقمك وتأكد إنها وصلت.</div>
+    <div>بيانات Meta السرية تُدخل هنا فقط، تُحفظ مشفرة، ولا تظهر بعد حفظها. روابط واتساب العادية في الفواتير والعملاء شغالة من غير أي ربط.</div>
   </div>
 
-  <form method="POST" class="card p-6 space-y-4">
-    <div class="font-bold text-navy-900 text-sm border-b border-slate-100 pb-2">1) الإعدادات العامة (تعمل فوراً بدون API)</div>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs font-semibold text-slate-700 mb-1">كود الدولة الافتراضي لتنسيق الأرقام</label>
-        <input type="text" name="default_country_code" value="{{ cfg.default_country_code or '966' }}" dir="ltr" class="input w-full text-left font-mono text-sm" placeholder="966">
-        <p class="text-[11px] text-slate-500 mt-1">مثال: <code>966</code> للسعودية، <code>20</code> لمصر، <code>971</code> للإمارات.</p>
-      </div>
-      <div>
-        <label class="block text-xs font-semibold text-slate-700 mb-1">تذييل رسالة الفاتورة على واتساب (اختياري)</label>
-        <input type="text" name="invoice_footer_note" value="{{ cfg.invoice_footer_note or '' }}" class="input w-full text-sm" placeholder="مثال: شكراً لتعاملكم معنا — فريق المبيعات">
-      </div>
+  {% if not integrations %}
+    {{ ui.empty_state("لسه مفيش رقم مربوط", sub="ابدأ بإضافة أول رقم لشركتك من النموذج اللي تحت — هتحتاج بيانات الرقم من حساب Meta للأعمال.", icon="💬") }}
+  {% endif %}
+
+  {% for cfg in integrations %}
+  <section id="number-{{ cfg.id }}" class="card p-5 space-y-4">
+    <div class="flex items-center justify-between flex-wrap gap-2">
+      <h3 class="font-bold">{{ cfg.display_label }}
+        {% if cfg.is_default %}<span class="badge badge-green">الرقم الأساسي</span>{% endif %}
+        {% if cfg.is_ready %}<span class="badge badge-green">متصل وجاهز</span>
+        {% elif cfg.is_cloud_enabled %}<span class="badge badge-amber">إعداد ناقص</span>
+        {% else %}<span class="badge badge-gray">غير مفعّل</span>{% endif %}
+      </h3>
+      <span class="text-xs text-slate-500">
+        جودة الرقم: <span class="badge {{ cfg.quality_badge_class }}">{{ cfg.quality_label_ar }}</span>
+        · حد الإرسال: {{ cfg.limit_label_ar }}
+        {% if cfg.last_webhook_at %}· آخر رسالة مستقبَلة: {{ cfg.last_webhook_at | company_dt('%Y-%m-%d %H:%M') }}{% endif %}
+      </span>
     </div>
 
-    <div class="flex items-center justify-between border-t border-b border-slate-100 py-3 mt-2">
-      <div>
-        <div class="font-bold text-navy-900 text-sm">2) إرسال تأكيد الحجز تلقائياً عبر Official Meta Cloud API (اختياري)</div>
-        <div class="text-xs text-slate-500">فعّله فقط إذا كان لديك حساب WhatsApp Business API رسمي من Meta وقالب معتمد.</div>
+    <form method="POST" action="{{ url_for('settings_whatsapp.save', integration_id=cfg.id) }}" class="space-y-4">
+      <div class="font-bold text-sm">الخطوة ١ — بيانات الرقم من Meta</div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-semibold mb-1">اسم الرقم عندك (مثال: مبيعات)</label>
+          <input type="text" name="label" value="{{ cfg.label or '' }}" class="input w-full text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold mb-1">الرقم الظاهر للعملاء</label>
+          <input type="text" name="display_phone_number" value="{{ cfg.display_phone_number or '' }}" dir="ltr" class="input w-full text-left font-mono text-sm" placeholder="+9665xxxxxxxx">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold mb-1">معرّف الرقم في Meta</label>
+          <input type="text" name="phone_number_id" value="{{ cfg.phone_number_id or '' }}" dir="ltr" class="input w-full text-left font-mono text-xs">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold mb-1">معرّف حساب واتساب للأعمال (WABA)</label>
+          <input type="text" name="waba_id" value="{{ cfg.waba_id or '' }}" dir="ltr" class="input w-full text-left font-mono text-xs">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold mb-1">توكن الوصول {% if cfg.has_access_token %}<span class="text-emerald-700">(محفوظ ومشفر — اتركه فارغًا للإبقاء عليه)</span>{% endif %}</label>
+          <input type="password" name="access_token" value="" dir="ltr" autocomplete="off" class="input w-full text-left font-mono text-xs" placeholder="{{ '••••••••' if cfg.has_access_token else 'الصق التوكن هنا' }}">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold mb-1">سر تطبيق Meta {% if cfg.has_app_secret %}<span class="text-emerald-700">(محفوظ ومشفر — اتركه فارغًا للإبقاء عليه)</span>{% endif %}</label>
+          <input type="password" name="app_secret" value="" dir="ltr" autocomplete="off" class="input w-full text-left font-mono text-xs" placeholder="{{ '••••••••' if cfg.has_app_secret else 'الصق سر التطبيق هنا' }}">
+          <p class="text-[11px] text-slate-500 mt-1">بدونه لن نقبل أي رسالة واردة، حمايةً لشركتك من رسائل مزيفة.</p>
+        </div>
       </div>
       <label class="inline-flex items-center gap-2 cursor-pointer">
         <input type="checkbox" name="is_cloud_enabled" value="1" {% if cfg.is_cloud_enabled %}checked{% endif %} class="w-4 h-4 accent-emerald-600">
-        <span class="text-sm font-semibold text-emerald-700">تفعيل Cloud API</span>
+        <span class="text-sm font-semibold">تفعيل هذا الرقم</span>
       </label>
+      <label class="inline-flex items-center gap-2 cursor-pointer ms-4">
+        <input type="checkbox" name="is_default" value="1" {% if cfg.is_default %}checked{% endif %} class="w-4 h-4 accent-emerald-600">
+        <span class="text-sm">جعله الرقم الأساسي</span>
+      </label>
+
+      <div class="font-bold text-sm pt-2">الخطوة ٢ — الاستقبال</div>
+      <label class="flex items-start gap-2 cursor-pointer">
+        <input type="checkbox" name="auto_create_lead" value="1" {% if cfg.auto_create_lead %}checked{% endif %} class="w-4 h-4 mt-0.5 accent-emerald-600">
+        <span class="text-sm">رقم جديد يكلّمنا أول مرة يتحول تلقائيًا لعميل محتمل ويوصل تنبيه للمسؤول
+          <span class="block text-[11px] text-slate-500">لو أوقفتها، المحادثة تتسجل فقط وتقدر تربطها يدويًا بعدين.</span></span>
+      </label>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-semibold mb-1">المسؤول الافتراضي عن العملاء الجدد</label>
+          <select name="default_assignee_id" class="input w-full text-sm">
+            <option value="">تلقائي (المالك أو مدير المبيعات)</option>
+            {% for m in members %}
+            <option value="{{ m.id }}" {% if cfg.default_assignee_id == m.id %}selected{% endif %}>{{ m.full_name or m.email }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold mb-1">الاحتفاظ بالمحادثات (شهر)</label>
+          <input type="number" name="retention_months" value="{{ cfg.retention_months }}" min="1" max="120" class="input w-full text-sm">
+          <p class="text-[11px] text-slate-500 mt-1">الأقدم من كده يتمسح تلقائيًا. الافتراضي ٢٤ شهرًا.</p>
+        </div>
+      </div>
+
+      <details class="rounded-lg border border-slate-200 p-3">
+        <summary class="text-sm font-semibold cursor-pointer">إعدادات متقدمة</summary>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-3">
+          <div>
+            <label class="block text-xs font-semibold mb-1">كود الدولة الافتراضي</label>
+            <input type="text" name="default_country_code" value="{{ cfg.default_country_code or '966' }}" dir="ltr" class="input w-full text-left font-mono text-sm">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">تذييل رسالة الفاتورة (اختياري)</label>
+            <input type="text" name="invoice_footer_note" value="{{ cfg.invoice_footer_note or '' }}" class="input w-full text-sm">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">قالب تأكيد الحجز المعتمد</label>
+            <input type="text" name="booking_template_name" value="{{ cfg.booking_template_name }}" dir="ltr" class="input w-full text-left font-mono text-xs">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">لغة القالب</label>
+            <input type="text" name="booking_template_lang" value="{{ cfg.booking_template_lang }}" dir="ltr" class="input w-full text-left font-mono text-xs">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">أقصى إرسال في الدقيقة (حماية من الحظر)</label>
+            <input type="number" name="max_per_minute" value="{{ cfg.max_per_minute }}" min="1" max="600" class="input w-full text-sm">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">حد إرسال يومي (اتركه فارغًا لبلا حد)</label>
+            <input type="number" name="daily_limit" value="{{ cfg.daily_limit or '' }}" min="1" class="input w-full text-sm">
+          </div>
+          <input type="hidden" name="source_system" value="{{ cfg.source_system }}">
+        </div>
+      </details>
+
+      {% if cfg.messages_sent or cfg.last_error %}
+      <div class="rounded-lg border p-3 text-xs {% if cfg.last_error %}border-rose-200 bg-rose-50 text-rose-800{% else %}border-emerald-200 bg-emerald-50 text-emerald-800{% endif %}">
+        رسائل مرسلة: {{ cfg.messages_sent }}
+        {% if cfg.last_error %}<div class="mt-1">آخر مشكلة: {{ cfg.last_error }}</div>{% endif %}
+      </div>
+      {% endif %}
+
+      <div class="flex justify-end">
+        <button type="submit" class="btn btn-primary">حفظ إعدادات الرقم</button>
+      </div>
+    </form>
+
+    <div class="rounded-lg border border-slate-200 p-3 space-y-2">
+      <div class="font-bold text-sm">انسخ دول في إعدادات Meta (Webhook)</div>
+      <label class="block text-xs font-semibold">رابط الاستقبال</label>
+      <div class="flex gap-2">
+        <input type="text" readonly dir="ltr" value="{{ request.url_root.rstrip('/') }}{{ url_for('whatsapp_webhook.webhook', secret=cfg.webhook_secret) }}" class="input flex-1 text-left font-mono text-[11px]" id="wa-url-{{ cfg.id }}">
+        <button type="button" class="btn btn-secondary text-xs" onclick="navigator.clipboard.writeText(document.getElementById('wa-url-{{ cfg.id }}').value);this.textContent='اتنسخ ✓'">نسخ</button>
+      </div>
+      <label class="block text-xs font-semibold">رمز التحقق</label>
+      <div class="flex gap-2">
+        <input type="text" readonly dir="ltr" value="{{ cfg.webhook_verify_token }}" class="input flex-1 text-left font-mono text-[11px]" id="wa-verify-{{ cfg.id }}">
+        <button type="button" class="btn btn-secondary text-xs" onclick="navigator.clipboard.writeText(document.getElementById('wa-verify-{{ cfg.id }}').value);this.textContent='اتنسخ ✓'">نسخ</button>
+      </div>
+      <p class="text-[11px] text-slate-500">في Meta فعّل اشتراك حقل <span dir="ltr" class="font-mono">messages</span> عشان توصلك الرسائل وحالات التسليم.</p>
     </div>
 
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs font-semibold text-slate-700 mb-1">Phone Number ID (من Meta Developer)</label>
-        <input type="text" name="phone_number_id" value="{{ cfg.phone_number_id or '' }}" dir="ltr" class="input w-full text-left font-mono text-xs">
-      </div>
-      <div>
-        <label class="block text-xs font-semibold text-slate-700 mb-1">Permanent Access Token</label>
-        <input type="password" name="access_token" value="{{ '********' if cfg.access_token else '' }}" dir="ltr" class="input w-full text-left font-mono text-xs" placeholder="EAAG...">
-      </div>
+    <div class="flex flex-wrap gap-3 items-end">
+      <form method="POST" action="{{ url_for('settings_whatsapp.test_send', integration_id=cfg.id) }}" class="flex flex-wrap items-end gap-2">
+        <div>
+          <label class="block text-xs font-semibold mb-1">الخطوة ٣ — جرّب: ابعت قالب الحجز لرقمك</label>
+          <input type="text" name="test_phone" dir="ltr" class="input text-left font-mono text-sm" placeholder="9665xxxxxxxx">
+        </div>
+        <button type="submit" class="btn btn-secondary text-sm">إرسال رسالة تجريبية</button>
+      </form>
+      <form method="POST" action="{{ url_for('settings_whatsapp.refresh_quality', integration_id=cfg.id) }}">
+        <button type="submit" class="btn btn-secondary text-sm">تحديث جودة الرقم من Meta</button>
+      </form>
     </div>
 
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs font-semibold text-slate-700 mb-1">اسم القالب المعتمد لتأكيد الحجز (Template Name)</label>
-        <input type="text" name="booking_template_name" value="{{ cfg.booking_template_name or 'booking_confirmation' }}" dir="ltr" class="input w-full text-left font-mono text-xs">
-      </div>
-      <div>
-        <label class="block text-xs font-semibold text-slate-700 mb-1">لغة القالب</label>
-        <input type="text" name="booking_template_lang" value="{{ cfg.booking_template_lang or 'ar' }}" dir="ltr" class="input w-full text-left font-mono text-xs">
-      </div>
-    </div>
+    <details class="rounded-lg border border-rose-100 p-3">
+      <summary class="text-sm font-semibold cursor-pointer text-rose-700">تغيير أو حذف البيانات السرية / حذف الرقم</summary>
+      <form method="POST" action="{{ url_for('settings_whatsapp.rotate', integration_id=cfg.id) }}" class="flex flex-wrap items-center gap-2 mt-3">
+        <select name="what" class="input text-sm">
+          <option value="webhook_secret">تغيير رابط الاستقبال</option>
+          <option value="verify_token">تغيير رمز التحقق</option>
+          <option value="access_token">حذف التوكن المحفوظ</option>
+          <option value="app_secret">حذف سر التطبيق المحفوظ</option>
+        </select>
+        <label class="inline-flex items-center gap-1 text-xs">
+          <input type="checkbox" name="confirm" value="1" class="w-4 h-4 accent-rose-600"> فاهم إن الاستقبال أو الإرسال ممكن يقف لحد ما أحدّث Meta
+        </label>
+        <button type="submit" class="btn btn-secondary text-xs">تنفيذ</button>
+      </form>
+      <form method="POST" action="{{ url_for('settings_whatsapp.delete', integration_id=cfg.id) }}" class="flex flex-wrap items-center gap-2 mt-3">
+        <label class="inline-flex items-center gap-1 text-xs">
+          <input type="checkbox" name="confirm" value="1" class="w-4 h-4 accent-rose-600"> حذف هذا الرقم نهائيًا (المحادثات المحفوظة تمنع الحذف)
+        </label>
+        <button type="submit" class="btn btn-secondary text-xs text-rose-700">حذف الرقم</button>
+      </form>
+    </details>
+  </section>
+  {% endfor %}
 
-    {% if cfg.messages_sent or cfg.last_error %}
-    <div class="rounded-lg border p-3 text-xs {% if cfg.last_error %}border-rose-200 bg-rose-50 text-rose-800{% else %}border-emerald-200 bg-emerald-50 text-emerald-800{% endif %}">
-      <div><b>الرسائل المرسلة عبر Cloud API:</b> {{ cfg.messages_sent }} {% if cfg.last_sent_at %}· <b>آخر إرسال:</b> {{ cfg.last_sent_at | company_dt('%Y-%m-%d %H:%M') }}{% endif %}</div>
-      {% if cfg.last_error %}<div class="mt-1"><b>آخر تنبيه:</b> {{ cfg.last_error }}</div>{% endif %}
-    </div>
+  <section class="card p-5 space-y-4">
+    <h3 class="font-bold">{{ 'إضافة رقم آخر' if integrations else 'إضافة أول رقم' }}</h3>
+    <p class="text-xs text-slate-500">تقدر تربط أكثر من رقم أو حساب واتساب للأعمال، وكل رقم له إعداداته واستقباله المستقل.</p>
+    <form method="POST" action="{{ url_for('settings_whatsapp.index') }}" class="space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-semibold mb-1">اسم الرقم عندك (مثال: مبيعات)</label>
+          <input type="text" name="label" class="input w-full text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold mb-1">الرقم الظاهر للعملاء</label>
+          <input type="text" name="display_phone_number" dir="ltr" class="input w-full text-left font-mono text-sm" placeholder="+9665xxxxxxxx">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold mb-1">معرّف الرقم في Meta</label>
+          <input type="text" name="phone_number_id" dir="ltr" class="input w-full text-left font-mono text-xs">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold mb-1">معرّف حساب واتساب للأعمال (WABA)</label>
+          <input type="text" name="waba_id" dir="ltr" class="input w-full text-left font-mono text-xs">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold mb-1">توكن الوصول</label>
+          <input type="password" name="access_token" dir="ltr" autocomplete="off" class="input w-full text-left font-mono text-xs" placeholder="الصق التوكن هنا">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold mb-1">سر تطبيق Meta</label>
+          <input type="password" name="app_secret" dir="ltr" autocomplete="off" class="input w-full text-left font-mono text-xs" placeholder="الصق سر التطبيق هنا">
+        </div>
+      </div>
+      <label class="inline-flex items-center gap-2 cursor-pointer">
+        <input type="checkbox" name="is_cloud_enabled" value="1" checked class="w-4 h-4 accent-emerald-600">
+        <span class="text-sm font-semibold">تفعيل هذا الرقم</span>
+      </label>
+      <label class="flex items-start gap-2 cursor-pointer">
+        <input type="checkbox" name="auto_create_lead" value="1" checked class="w-4 h-4 mt-0.5 accent-emerald-600">
+        <span class="text-sm">رقم جديد يكلّمنا أول مرة يتحول تلقائيًا لعميل محتمل</span>
+      </label>
+      <input type="hidden" name="retention_months" value="24">
+      <input type="hidden" name="max_per_minute" value="10">
+      <input type="hidden" name="default_country_code" value="966">
+      <div class="flex justify-end">
+        <button type="submit" class="btn btn-primary">إضافة الرقم</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="blocked" class="card p-5 space-y-3">
+    <h3 class="font-bold">أرقام محظورة</h3>
+    <p class="text-xs text-slate-500">الرقم المحظور رسائله تتسجل بس، من غير عميل محتمل ولا تنبيهات، ولا يمكن الإرسال له. الأرقام اللي تبعت رسائل كثيفة جدًا في وقت قصير تتحظر تلقائيًا حمايةً من السبام.</p>
+    {% if blocked %}
+    <ul class="space-y-2">
+      {% for b in blocked %}
+      <li class="flex flex-wrap items-center gap-2 text-sm">
+        <span dir="ltr" class="font-mono">{{ b.wa_id }}</span>
+        <span class="text-xs text-slate-500">{{ 'حظر تلقائي (سبام)' if b.source == 'spam_flood' else 'حظر يدوي' }}{% if b.reason %} — {{ b.reason }}{% endif %}</span>
+        <form method="POST" action="{{ url_for('settings_whatsapp.blocked_remove') }}" class="ms-auto">
+          <input type="hidden" name="wa_id" value="{{ b.wa_id }}">
+          <button type="submit" class="btn btn-secondary text-xs">فك الحظر</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-sm text-slate-500">مفيش أرقام محظورة. لو رقم بيضايقك، احظره من هنا.</p>
     {% endif %}
-
-    <div class="flex justify-end pt-2">
-      <button type="submit" class="btn btn-primary">💾 حفظ الإعدادات</button>
-    </div>
-  </form>
-
-  {% if cfg.is_cloud_enabled %}
-  <form method="POST" action="{{ url_for('settings_whatsapp.test_send') }}" class="card p-5 flex flex-wrap items-end gap-3">
-    <div class="flex-1 min-w-[200px]">
-      <label class="block text-xs font-semibold text-slate-700 mb-1">اختبار إرسال قالب Cloud API</label>
-      <input type="text" name="test_phone" dir="ltr" class="input w-full text-left font-mono text-sm" placeholder="9665XXXXXXXX">
-    </div>
-    <button type="submit" class="btn btn-secondary text-sm">📤 إرسال رسالة تجريبية</button>
-  </form>
-  {% endif %}
+    <form method="POST" action="{{ url_for('settings_whatsapp.blocked_add') }}" class="flex flex-wrap items-end gap-2">
+      <div>
+        <label class="block text-xs font-semibold mb-1">رقم بمفتاح الدولة</label>
+        <input type="text" name="wa_id" dir="ltr" class="input text-left font-mono text-sm" placeholder="9665xxxxxxxx">
+      </div>
+      <div class="flex-1 min-w-[160px]">
+        <label class="block text-xs font-semibold mb-1">السبب (اختياري)</label>
+        <input type="text" name="reason" class="input w-full text-sm">
+      </div>
+      <button type="submit" class="btn btn-secondary text-sm">حظر الرقم</button>
+    </form>
+  </section>
 </div>
 {% endblock %}

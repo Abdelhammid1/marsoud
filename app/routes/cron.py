@@ -326,6 +326,16 @@ def tick():
         summary["budget_alerts"] = _run(
             "budget_alerts", _budget_alerts)
 
+        # MARSOUD-WHATSAPP-FOUNDATION-01 — retention cleanup:
+        # conversations/messages older than each number's retention
+        # (default 24 months) + webhook events older than 30 days.
+        def _whatsapp_retention():
+            from app.services.whatsapp_foundation import (
+                cleanup_retention)
+            return cleanup_retention()
+        summary["whatsapp_retention"] = _run(
+            "whatsapp_retention", _whatsapp_retention)
+
         # Attach the full summary to the __tick__ tracker row so a
         # human reading /admin/ops-health can see the whole payload
         # at a glance.

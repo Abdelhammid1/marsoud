@@ -179,6 +179,15 @@ P = {
     "leads.manage":    {"owner", "admin", "sales_manager", "sales_rep"},
     "leads.convert":   {"owner", "admin", "sales_manager", "sales_rep"},
     "leads.delete":    {"owner", "admin"},  # MARSOUD-47 — gated higher than .manage
+    # MARSOUD-WHATSAPP-FOUNDATION-01 — WhatsApp inbox permissions,
+    # mirroring leads: view = own/assigned conversations, view_all =
+    # every conversation, reply = answer customers, manage = number
+    # connections/settings/templates (old settings role list kept:
+    # owner/admin/ceo/sales_manager).
+    "whatsapp.view":     {"owner", "admin", "ceo", "sales_manager", "sales_rep"},
+    "whatsapp.view_all": {"owner", "admin", "ceo", "sales_manager"},
+    "whatsapp.reply":    {"owner", "admin", "sales_manager", "sales_rep"},
+    "whatsapp.manage":   {"owner", "admin", "ceo", "sales_manager"},
 
     # ─── Projects ──────────────────────────────────────────────────────
     "projects.view":   {"owner", "admin", "ceo", "sales_manager", "sales_rep",
@@ -423,6 +432,8 @@ def get_user_role_id(user_id, company_id):
 # routes layer on top of this to widen the result set.
 _IMPLIES = {
     "leads.view": "leads.view_all",
+    # MARSOUD-WHATSAPP-FOUNDATION-01 — view_all/manage imply view.
+    "whatsapp.view": "whatsapp.view_all",
     "tasks.view": "tasks.view_all",
     # MARSOUD — anyone who can create a journal entry can read the ledger.
     # Lets us add the journals.view gate without locking accountants out.

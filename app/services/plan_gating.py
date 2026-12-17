@@ -287,6 +287,8 @@ SUB_ITEM_CATALOG = {
         ("leads.no_response_index", "العملاء بدون رد", "🕐"),
         # MARSOUD-LEADS-AUTOMATION-01
         ("leads.automation_settings", "أتمتة متابعة الليدز", "⏰"),
+        # MARSOUD-WHATSAPP-FOUNDATION-01 (Growth+Pro module)
+        ("settings_whatsapp.index", "واتساب الأعمال", "💬"),
     ],
     "workflow": [
         ("tasks.index", "المهام", "✅"),

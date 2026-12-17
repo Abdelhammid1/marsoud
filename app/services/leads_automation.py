@@ -73,6 +73,7 @@ CHANNEL_LABELS_AR = {
     "website": "نموذج موقع الشركة",
     "booking": "حجز Google",
     "reassign": "إعادة إسناد",
+    "whatsapp": "واتساب",
 }
 
 

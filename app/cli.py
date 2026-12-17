@@ -47,7 +47,7 @@ PLAN_SEED = [
         "price_yearly": 14990,
         "modules": [
             "accounting", "sales", "purchases", "reports", "agent",
-            "inventory", "pos", "crm", "contracts",
+            "inventory", "pos", "crm", "contracts", "whatsapp",
         ],
         "quotas": {
             "users": (7, 150),
@@ -65,7 +65,7 @@ PLAN_SEED = [
         "price_yearly": 27990,
         "modules": [
             "accounting", "sales", "purchases", "reports", "agent",
-            "inventory", "pos", "crm", "contracts",
+            "inventory", "pos", "crm", "contracts", "whatsapp",
             "hr", "employee_reports", "manufacturing",
             # MARSOUD-EVALUATIONS-PRO-GATING (Batch 5 Ticket 6, 2026-07-29).
             "evaluations",

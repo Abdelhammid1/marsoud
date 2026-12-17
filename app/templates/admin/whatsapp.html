@@ -1,0 +1,57 @@
+{% extends "admin/base.html" %}
+{% block page_title %}واتساب الأعمال — إدارة المنصة{% endblock %}
+{% block content %}
+{# MARSOUD-WHATSAPP-FOUNDATION-01 (Abdelhamid 2026-12-17) #}
+<h2>💬 واتساب الأعمال</h2>
+<p>كل شركة تربط أرقامها بنفسها من إعدادات واتساب (بيانات Meta لا تظهر هنا
+  أبدًا)؛ هنا رؤية عبر الشركات: الأرقام المتصلة وجودتها وحد إرسالها،
+  حجم المحادثات والرسائل والفشل، ومفتاح إيقاف منصّي لكل شركة لا تستطيع
+  الشركة تجاوزه (يوقف الاستقبال والإرسال معًا).</p>
+<div class="card p-6 mb-4">
+  <p>شركات: {{ stats.companies }} · لديها رقم متصل: {{ stats.connected }}
+     · محادثات: {{ stats.conversations }} · رسائل واردة: {{ stats.inbound }}
+     · إرسال فاشل: {{ stats.failed }} · موقوفة من المنصة: {{ stats.disabled }}</p>
+</div>
+<div class="card p-6">
+  <table class="data-table">
+    <thead><tr>
+      <th>الشركة</th><th>الأرقام</th><th>محادثات</th>
+      <th>وارد / صادر / فاشل</th><th>مفتاح المنصة</th>
+    </tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td>{{ r.company.name }} (#{{ r.company.id }})</td>
+        <td>
+          {% for i in r.integrations %}
+            <div>
+              {{ i.display_label }}
+              {% if i.is_ready %}<span class="badge badge-green">متصل</span>
+              {% elif i.is_cloud_enabled %}<span class="badge badge-amber">إعداد ناقص</span>
+              {% else %}<span class="badge badge-gray">غير مفعّل</span>{% endif %}
+              <span class="badge {{ i.quality_badge_class }}">الجودة: {{ i.quality_label_ar }}</span>
+              <span class="text-xs">{{ i.limit_label_ar }}</span>
+            </div>
+          {% else %}
+            <span class="text-xs">لا أرقام بعد</span>
+          {% endfor %}
+        </td>
+        <td>{{ r.conversations }}</td>
+        <td>{{ r.inbound }} / {{ r.outbound }} / {{ r.failed }}</td>
+        <td>
+          {% if r.superadmin_disabled %}<strong class="text-rose-600">موقوفة من المنصة</strong>{% endif %}
+          <form method="POST" action="{{ url_for('superadmin.whatsapp_toggle', company_id=r.company.id) }}"
+                onsubmit="return confirm('{{ 'إعادة السماح بواتساب' if r.superadmin_disabled else 'إيقاف واتساب' }} شركة {{ r.company.name }} من المنصة؟')">
+            <button class="btn-secondary text-xs">
+              {{ '▶️ إعادة سماح' if r.superadmin_disabled else '⏸️ إيقاف منصّي' }}
+            </button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5">لا شركات.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
