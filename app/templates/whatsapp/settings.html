@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block page_title %}إعدادات صندوق واتساب{% endblock %}
+{% block content %}
+{# MARSOUD-WHATSAPP-INBOX-01 — welcome/departments, out-of-hours,
+   SLA, test mode, quick replies. Advanced folded. #}
+<div class="max-w-3xl mx-auto space-y-4">
+  <div class="flex items-center justify-between flex-wrap gap-2">
+    <div>
+      <h2 class="text-xl font-bold">⚙️ إعدادات صندوق واتساب</h2>
+      <p class="text-xs text-slate-500 mt-1">رقمك: {{ integration.display_label }} — الترحيب والتوجيه وساعات العمل ووضع التجربة.</p>
+    </div>
+    <a href="{{ url_for('whatsapp_inbox.index') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">← المحادثات</a>
+  </div>
+
+  {% if integration.test_mode %}
+  <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+    🧪 وضع التجربة مفعّل: الإرسال مسموح لرقم اختبار الشركة فقط ({{ integration.test_phone or 'غير مضبوط' }})، وليس لعملاء حقيقيين.
+  </div>
+  {% endif %}
+
+  <form method="POST" class="card p-5 space-y-5">
+    <section class="space-y-3">
+      <h3 class="font-bold">قائمة الترحيب وتوجيه الأقسام</h3>
+      <label class="inline-flex items-center gap-2 cursor-pointer min-h-[48px]">
+        <input type="checkbox" name="welcome_enabled" value="1" {% if integration.welcome_enabled %}checked{% endif %} class="w-5 h-5 accent-emerald-600">
+        <span class="text-sm font-semibold">رحّب بالعميل أول مرة واعرض عليه الأقسام</span>
+      </label>
+      <textarea name="welcome_text" rows="2" class="input w-full" placeholder="أهلًا بيك 👋 اختر القسم اللي يقدر يساعدك:">{{ integration.welcome_text or '' }}</textarea>
+      <label class="block text-sm font-semibold">الأقسام (قسم في كل سطر)</label>
+      <textarea name="departments" rows="3" class="input w-full" placeholder="المبيعات&#10;الدعم الفني&#10;الحسابات">{% for d in departments %}{{ d.title }}
+{% endfor %}</textarea>
+      <p class="text-[11px] text-slate-500">اختيار العميل لقسم يوجّه المحادثة إليه تلقائيًا.</p>
+    </section>
+
+    <section class="space-y-3">
+      <h3 class="font-bold">رسالة خارج ساعات العمل</h3>
+      <label class="inline-flex items-center gap-2 cursor-pointer min-h-[48px]">
+        <input type="checkbox" name="ooo_enabled" value="1" {% if integration.ooo_enabled %}checked{% endif %} class="w-5 h-5 accent-emerald-600">
+        <span class="text-sm font-semibold">رد تلقائيًا خارج ساعات العمل (مرة يوميًا لكل عميل)</span>
+      </label>
+      <textarea name="ooo_text" rows="2" class="input w-full" placeholder="شكرًا لرسالتك 🌙 إحنا خارج ساعات العمل دلوقتي وهنرد عليك أول ما نبدأ.">{{ integration.ooo_text or '' }}</textarea>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="block text-sm font-semibold mb-1">بداية العمل</label>
+          <input type="time" name="work_start" value="{{ integration.work_start }}" class="input w-full min-h-[48px]"></div>
+        <div><label class="block text-sm font-semibold mb-1">نهاية العمل</label>
+          <input type="time" name="work_end" value="{{ integration.work_end }}" class="input w-full min-h-[48px]"></div>
+      </div>
+      <p class="text-[11px] text-slate-500">بتوقيت شركتك وعطلتها الأسبوعية المضبوطة في إعدادات الشركة.</p>
+    </section>
+
+    <details>
+      <summary class="font-bold cursor-pointer py-2">متقدم: مهلة أول رد ووضع التجربة</summary>
+      <div class="space-y-3 pt-3">
+        <div>
+          <label class="block text-sm font-semibold mb-1">مهلة أول رد (بالدقائق) — بعدها يُصعَّد للمديرين</label>
+          <input type="number" name="sla_minutes" min="5" value="{{ integration.sla_first_response_minutes }}" class="input w-full min-h-[48px]">
+        </div>
+        <label class="inline-flex items-center gap-2 cursor-pointer min-h-[48px]">
+          <input type="checkbox" name="test_mode" value="1" {% if integration.test_mode %}checked{% endif %} class="w-5 h-5 accent-emerald-600">
+          <span class="text-sm font-semibold">وضع التجربة (إرسال لرقم اختبار الشركة فقط)</span>
+        </label>
+        <div>
+          <label class="block text-sm font-semibold mb-1">رقم اختبار الشركة (رقمك أنت)</label>
+          <input type="text" name="test_phone" dir="ltr" value="{{ integration.test_phone or '' }}" class="input w-full min-h-[48px] text-left" placeholder="+9665xxxxxxxx">
+        </div>
+      </div>
+    </details>
+    <button class="btn btn-primary min-h-[52px] px-8">حفظ الإعدادات</button>
+  </form>
+
+  <div class="card p-5 space-y-3">
+    <h3 class="font-bold">إرسال تجريبي</h3>
+    <p class="text-sm text-slate-600">يُرسل لرقم اختبار الشركة المضبوط فوق فقط — لا يوجد مكان لكتابة رقم عميل هنا، عشان التجربة ما توصلش لعميل حقيقي بالغلط.</p>
+    <form method="POST" action="{{ url_for('whatsapp_inbox.test_send') }}">
+      <button class="btn btn-secondary min-h-[52px] px-6">أرسل رسالة تجريبية لرقمي</button>
+    </form>
+  </div>
+
+  <div class="card p-5 space-y-3">
+    <h3 class="font-bold">الردود الجاهزة</h3>
+    {% for r in quick_replies %}
+    <div class="flex items-start justify-between gap-2 border rounded p-3">
+      <div><b class="text-sm">{{ r.title }}</b>
+        <p class="text-sm whitespace-pre-wrap">{{ r.body }}</p></div>
+      <form method="POST" action="{{ url_for('whatsapp_inbox.quick_reply_delete', reply_id=r.id) }}"
+            onsubmit="return confirm('حذف الرد الجاهز «{{ r.title }}»؟')">
+        <button class="btn btn-secondary min-h-[48px] px-4">حذف</button>
+      </form>
+    </div>
+    {% else %}<p class="text-sm text-slate-500">لا ردود جاهزة بعد — أضف أول رد تحت وسيظهر للموظفين داخل المحادثة.</p>{% endfor %}
+    <form method="POST" action="{{ url_for('whatsapp_inbox.quick_reply_create') }}" class="space-y-2">
+      <input type="text" name="title" class="input w-full min-h-[48px]" placeholder="عنوان الرد (مثال: أسعارنا)" required>
+      <textarea name="body" rows="2" class="input w-full" placeholder="نص الرد الجاهز…" required></textarea>
+      <button class="btn btn-primary min-h-[52px] px-6">إضافة رد جاهز</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

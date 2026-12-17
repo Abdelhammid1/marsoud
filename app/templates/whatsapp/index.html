@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}محادثات واتساب{% endblock %}
+{% block content %}
+{# MARSOUD-WHATSAPP-INBOX-01 — inbox list: search + clear filters,
+   guided empty state, big touch targets, mobile responsive. #}
+<div class="max-w-5xl mx-auto space-y-4">
+  <div class="flex items-center justify-between flex-wrap gap-2">
+    <div>
+      <h2 class="text-xl font-bold">💬 محادثات واتساب</h2>
+      <p class="text-xs text-slate-500 mt-1">كل محادثات عملائك في مكان واحد — افتح محادثة ورد عليها من هنا.</p>
+    </div>
+    <div class="flex gap-2 flex-wrap">
+      {% if can_manage %}
+      <a href="{{ url_for('whatsapp_inbox.templates') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">قوالب الرسائل</a>
+      <a href="{{ url_for('whatsapp_inbox.settings') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">إعدادات الصندوق</a>
+      <a href="{{ url_for('whatsapp_inbox.queue') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">طابور الإرسال</a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not integrations %}
+  <div class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+    لسه مفيش رقم واتساب مربوط بشركتك.
+    <a class="font-bold underline" href="{{ url_for('settings_whatsapp.index') }}">اربط الرقم من هنا</a>
+    وبعدها رسائل العملاء هتظهر في الصندوق ده.
+  </div>
+  {% endif %}
+
+  <form method="GET" class="card p-4 space-y-3">
+    <div class="flex flex-col md:flex-row gap-2">
+      <input type="search" name="q" value="{{ filters.q }}" placeholder="ابحث باسم العميل أو رقمه أو كلمة في الرسائل…" class="input flex-1 min-h-[48px]">
+      <button class="btn btn-primary min-h-[48px] px-6">بحث</button>
+    </div>
+    <details {% if filters.status or filters.assignee or filters.unread or filters.tag or filters.source %}open{% endif %}>
+      <summary class="text-sm font-semibold cursor-pointer py-2">فلاتر إضافية</summary>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 pt-2">
+        <select name="status" class="input min-h-[48px]">
+          <option value="">كل الحالات</option>
+          <option value="open" {% if filters.status=='open' %}selected{% endif %}>مفتوحة</option>
+          <option value="pending" {% if filters.status=='pending' %}selected{% endif %}>بانتظار العميل</option>
+          <option value="resolved" {% if filters.status=='resolved' %}selected{% endif %}>مغلقة</option>
+        </select>
+        <select name="assignee" class="input min-h-[48px]">
+          <option value="">كل المسؤولين</option>
+          <option value="none" {% if filters.assignee=='none' %}selected{% endif %}>بدون مسؤول</option>
+          {% for m in members %}<option value="{{ m.id }}" {% if filters.assignee==m.id|string %}selected{% endif %}>{{ m.full_name }}</option>{% endfor %}
+        </select>
+        <select name="tag" class="input min-h-[48px]">
+          <option value="">كل الوسوم</option>
+          {% for t in all_tags %}<option value="{{ t }}" {% if filters.tag==t %}selected{% endif %}>{{ t }}</option>{% endfor %}
+        </select>
+        <select name="source" class="input min-h-[48px]">
+          <option value="">كل المصادر</option>
+          {% for s in sources %}<option value="{{ s }}" {% if filters.source==s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+        <label class="inline-flex items-center gap-2 min-h-[48px] cursor-pointer">
+          <input type="checkbox" name="unread" value="1" {% if filters.unread %}checked{% endif %} class="w-5 h-5 accent-emerald-600">
+          <span class="text-sm font-semibold">غير مقروء فقط</span>
+        </label>
+      </div>
+    </details>
+  </form>
+
+  {% if not conversations %}
+    {{ ui.empty_state("لا توجد محادثات مطابقة", sub="جرّب تخفيف الفلاتر، أو ابدأ محادثة من صفحة عميل أو عميل محتمل. رسائل العملاء الواردة لرقمك المربوط هتظهر هنا تلقائيًا.", icon="💬") }}
+  {% else %}
+  <div class="card divide-y">
+    {% for c in conversations %}
+    {% set w = window_state(c) %}
+    <a href="{{ url_for('whatsapp_inbox.detail', conv_id=c.id) }}" class="flex items-center gap-3 p-4 min-h-[64px] hover:bg-slate-50">
+      <div class="flex-1 min-w-0">
+        <div class="font-bold truncate">{{ c.display_name }}
+          {% if c.unread_count %}<span class="badge badge-green">{{ c.unread_count }} جديد</span>{% endif %}
+          <span class="badge {{ c.status_badge_class }}">{{ c.status_label_ar }}</span>
+          {% if w.open %}<span class="badge badge-green">الرد الحر مفتوح</span>{% else %}<span class="badge badge-amber">قالب فقط</span>{% endif %}
+        </div>
+        <div class="text-xs text-slate-500 truncate" dir="ltr">{{ c.wa_id }}</div>
+        <div class="text-xs text-slate-500 truncate">
+          {% if c.department %}قسم {{ c.department }} · {% endif %}
+          {% if c.source_label %}{{ c.source_label }} · {% endif %}
+          {% for t in c.tags %}<span class="badge badge-gray">{{ t }}</span> {% endfor %}
+          {% if c.last_message_at %}آخر رسالة {{ c.last_message_at | company_dt('%Y-%m-%d %H:%M') }}{% endif %}
+        </div>
+      </div>
+      <span class="text-slate-400 text-xl">‹</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

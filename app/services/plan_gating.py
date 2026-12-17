@@ -289,6 +289,8 @@ SUB_ITEM_CATALOG = {
         ("leads.automation_settings", "أتمتة متابعة الليدز", "⏰"),
         # MARSOUD-WHATSAPP-FOUNDATION-01 (Growth+Pro module)
         ("settings_whatsapp.index", "واتساب الأعمال", "💬"),
+        # MARSOUD-WHATSAPP-INBOX-01 (batch 2)
+        ("whatsapp_inbox.index", "محادثات واتساب", "💬"),
     ],
     "workflow": [
         ("tasks.index", "المهام", "✅"),

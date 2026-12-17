@@ -336,6 +336,17 @@ def tick():
         summary["whatsapp_retention"] = _run(
             "whatsapp_retention", _whatsapp_retention)
 
+        # MARSOUD-WHATSAPP-INBOX-01 (batch 2) — outbound send
+        # queue retries (dead-letter after max attempts) and
+        # first-response SLA escalation bells.
+        def _whatsapp_queue():
+            from app.services.whatsapp_inbox import (
+                check_sla_escalations, process_send_queue)
+            return {"queue": process_send_queue(),
+                    "sla": check_sla_escalations()}
+        summary["whatsapp_queue"] = _run(
+            "whatsapp_queue", _whatsapp_queue)
+
         # Attach the full summary to the __tick__ tracker row so a
         # human reading /admin/ops-health can see the whole payload
         # at a glance.

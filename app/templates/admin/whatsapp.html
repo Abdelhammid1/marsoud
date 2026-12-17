@@ -12,6 +12,26 @@
      · محادثات: {{ stats.conversations }} · رسائل واردة: {{ stats.inbound }}
      · إرسال فاشل: {{ stats.failed }} · موقوفة من المنصة: {{ stats.disabled }}</p>
 </div>
+{# MARSOUD-WHATSAPP-INBOX-01 (batch 2): templates + queue failures #}
+<div class="card p-6 mb-4">
+  <h3>القوالب وطابور الإرسال (كل الشركات)</h3>
+  <p>قوالب: {{ inbox_stats.templates_total }}
+     {% for status, count in inbox_stats.templates_by_status.items() %}
+       · {{ status }}: {{ count }}{% endfor %}
+     · في طابور الإرسال: {{ inbox_stats.queue_queued }}
+     · فشل نهائي (dead-letter): {{ inbox_stats.queue_dead }}</p>
+  {% if inbox_stats.recent_failures %}
+  <table class="data-table">
+    <thead><tr><th>شركة</th><th>محاولات</th><th>آخر خطأ</th></tr></thead>
+    <tbody>
+    {% for q in inbox_stats.recent_failures %}
+      <tr><td>#{{ q.company_id }}</td><td>{{ q.attempts }}/{{ q.max_attempts }}</td>
+          <td>{{ q.last_error or '—' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
 <div class="card p-6">
   <table class="data-table">
     <thead><tr>

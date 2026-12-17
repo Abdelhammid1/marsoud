@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% import '_macros.html' as ui %}
+{% block page_title %}قوالب واتساب{% endblock %}
+{% block content %}
+{# MARSOUD-WHATSAPP-INBOX-01 — templates: sync from Meta, create
+   with buttons/variables, Arabic starter pack in one click. #}
+<div class="max-w-4xl mx-auto space-y-4">
+  <div class="flex items-center justify-between flex-wrap gap-2">
+    <div>
+      <h2 class="text-xl font-bold">🧩 قوالب رسائل واتساب</h2>
+      <p class="text-xs text-slate-500 mt-1">القالب المعتمد هو الطريقة الوحيدة لبدء محادثة أو الرد بعد انتهاء مهلة الـ24 ساعة.</p>
+    </div>
+    <a href="{{ url_for('whatsapp_inbox.index') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">← المحادثات</a>
+  </div>
+
+  <div class="card p-4 space-y-3">
+    <p class="text-sm"><b>ابدأ بسرعة:</b> قدّم حزمة عربية جاهزة (ترحيب، متابعة، فاتورة، موعد، شكر) بأزرار رد سريع لاعتماد Meta بضغطة واحدة، أو زامِن قوالبك الموجودة عند Meta.</p>
+    <div class="flex flex-wrap gap-2">
+      <form method="POST" action="{{ url_for('whatsapp_inbox.template_pack') }}">
+        <button class="btn btn-primary min-h-[52px] px-6">تقديم الحزمة العربية الجاهزة للاعتماد</button>
+      </form>
+      <form method="POST" action="{{ url_for('whatsapp_inbox.template_sync') }}">
+        <button class="btn btn-secondary min-h-[52px] px-6">مزامنة القوالب من Meta</button>
+      </form>
+    </div>
+  </div>
+
+  {% if not templates %}
+    {{ ui.empty_state("لا قوالب بعد", sub="قدّم الحزمة العربية الجاهزة فوق، أو أنشئ قالبك الخاص من النموذج اللي تحت — الاعتماد عند Meta بياخد عادة من دقائق لساعات.", icon="🧩") }}
+  {% else %}
+  <div class="card divide-y">
+    {% for t in templates %}
+    <div class="p-4 space-y-1">
+      <div class="font-bold">{{ t.name }} <span class="text-xs text-slate-500">({{ t.language }} · {{ t.category_label_ar }})</span>
+        <span class="badge {% if t.status=='APPROVED' %}badge-green{% elif t.status=='REJECTED' %}badge-red{% else %}badge-amber{% endif %}">{{ t.status_label_ar }}</span>
+      </div>
+      <p class="text-sm whitespace-pre-wrap">{{ t.body_text() }}</p>
+      {% if t.buttons() %}<p class="text-xs text-slate-500">أزرار: {% for b in t.buttons() %}<span class="badge badge-gray">{{ b.text }}</span> {% endfor %}</p>{% endif %}
+      {% if t.variables() %}<p class="text-xs text-slate-500">قيم تُملأ عند الإرسال: {% for v in t.variables() %}{{ v.label_ar }}{% if not loop.last %}، {% endif %}{% endfor %}</p>{% endif %}
+      {% if t.rejected_reason %}<p class="text-xs text-rose-700">سبب الرفض من Meta: {{ t.rejected_reason }}</p>{% endif %}
+      {% if t.last_synced_at %}<p class="text-[11px] text-slate-400">آخر مزامنة {{ t.last_synced_at | company_dt('%Y-%m-%d %H:%M') }}</p>{% endif %}
+      {% if t.status in ('DRAFT','REJECTED') %}
+      <form method="POST" action="{{ url_for('whatsapp_inbox.template_submit', template_id=t.id) }}">
+        <button class="btn btn-secondary min-h-[48px] px-5">تقديم للاعتماد مجددًا</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">إنشاء قالب جديد من مرصود</summary>
+    <form method="POST" action="{{ url_for('whatsapp_inbox.template_create') }}" class="space-y-3 pt-3">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div>
+          <label class="block text-sm font-semibold mb-1">اسم القالب عند Meta</label>
+          <input type="text" name="name" dir="ltr" class="input w-full min-h-[48px] text-left" placeholder="welcome_message" required>
+          <p class="text-[11px] text-slate-500 mt-1">حروف إنجليزية صغيرة وشرطة سفلية فقط.</p>
+        </div>
+        <div>
+          <label class="block text-sm font-semibold mb-1">اللغة</label>
+          <select name="language" class="input w-full min-h-[48px]">
+            <option value="ar">العربية</option><option value="en">English</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-sm font-semibold mb-1">النوع</label>
+          <select name="category" class="input w-full min-h-[48px]">
+            <option value="UTILITY">خدمة (متابعة/فاتورة/موعد)</option>
+            <option value="MARKETING">تسويق</option>
+            <option value="AUTHENTICATION">رمز تحقق</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label class="block text-sm font-semibold mb-1">نص الرسالة — استخدم {{ '{{1}}' }} و{{ '{{2}}' }} للقيم المتغيرة</label>
+        <textarea name="body" rows="3" class="input w-full" placeholder="أهلًا {{ '{{1}}' }}، فاتورتك رقم {{ '{{2}}' }} جاهزة." required></textarea>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div><label class="block text-sm font-semibold mb-1">عنوان أعلى الرسالة (اختياري)</label>
+          <input type="text" name="header" maxlength="60" class="input w-full min-h-[48px]"></div>
+        <div><label class="block text-sm font-semibold mb-1">سطر ختامي صغير (اختياري)</label>
+          <input type="text" name="footer" maxlength="60" class="input w-full min-h-[48px]"></div>
+      </div>
+      <details>
+        <summary class="text-sm font-semibold cursor-pointer py-2">أسماء القيم المتغيرة (تظهر للموظف عند الإرسال)</summary>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
+          {% for i in range(1,7) %}
+          <input type="text" name="variable_label_{{ i }}" class="input min-h-[48px]" placeholder="القيمة {{ i }}: مثال اسم العميل">
+          {% endfor %}
+        </div>
+      </details>
+      <details>
+        <summary class="text-sm font-semibold cursor-pointer py-2">أزرار تحت الرسالة (رد سريع / رابط / اتصال)</summary>
+        <div class="space-y-2 pt-2">
+          {% for i in range(1,5) %}
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select name="button_type_{{ i }}" class="input min-h-[48px]">
+              <option value="quick_reply">رد سريع</option>
+              <option value="url">فتح رابط</option>
+              <option value="phone">اتصال برقم</option>
+            </select>
+            <input type="text" name="button_text_{{ i }}" maxlength="25" class="input min-h-[48px]" placeholder="نص الزر {{ i }}">
+            <input type="text" name="button_url_{{ i }}" dir="ltr" class="input min-h-[48px] text-left" placeholder="https://… أو +9665… (للاتصال املأ الخانة التالية)">
+          </div>
+          <input type="text" name="button_phone_{{ i }}" dir="ltr" class="input w-full min-h-[48px] text-left" placeholder="رقم الاتصال للزر {{ i }} (إن كان زر اتصال)">
+          {% endfor %}
+        </div>
+      </details>
+      <label class="inline-flex items-center gap-2 cursor-pointer min-h-[48px]">
+        <input type="checkbox" name="submit" value="1" checked class="w-5 h-5 accent-emerald-600">
+        <span class="text-sm font-semibold">تقديمه لاعتماد Meta فورًا</span>
+      </label>
+      <button class="btn btn-primary min-h-[52px] px-8 block">إنشاء القالب</button>
+    </form>
+  </details>
+</div>
+{% endblock %}

@@ -274,7 +274,7 @@ def _notify_inbound(integration, conversation, body, new_lead=None):
                    title=f"رسالة واتساب جديدة: "
                          f"{conversation.display_name}",
                    body=(body or "")[:160],
-                   link_url="/settings/whatsapp/")
+                   link_url=f"/whatsapp/{conversation.id}")
     except Exception:
         log.exception("whatsapp inbound notify failed")
 
@@ -503,6 +503,25 @@ def _handle_inbound_message(integration, value, msg, contacts):
 
     _notify_inbound(integration, conv, extracted["body"],
                     new_lead=new_lead)
+    # MARSOUD-WHATSAPP-INBOX-01 (batch 2): SLA clock, source label,
+    # welcome/department routing + out-of-hours reply. Automation
+    # failures never break webhook receiving.
+    try:
+        from app.models import Company
+        from app.services.whatsapp_inbox import (
+            handle_inbound_automation, note_inbound_for_sla)
+        note_inbound_for_sla(conv, integration, when=wa_ts or now)
+        if not conv.source_label:
+            conv.source_label = ("إعلان واتساب" if referral else
+                                 "رسالة واردة")
+        db.session.commit()
+        handle_inbound_automation(
+            conv, integration,
+            db.session.get(Company, company_id),
+            button_id=extracted["button_id"])
+    except Exception:
+        db.session.rollback()
+        log.exception("whatsapp inbound automation failed")
     return stats
 
 
@@ -559,8 +578,16 @@ def process_payload(integration, payload):
                 stats["skipped_other_number"] = \
                     stats.get("skipped_other_number", 0) + 1
                 continue
+            if field == "message_template_status_update":
+                # MARSOUD-WHATSAPP-INBOX-01: approval status sync.
+                from app.services.whatsapp_inbox import (
+                    handle_template_status_webhook)
+                handle_template_status_webhook(integration, value)
+                stats["quality_events"] = \
+                    stats.get("quality_events", 0) + 1
+                continue
             if field in ("phone_number_quality_update",
-                         "account_update", "message_template_status_update"):
+                         "account_update"):
                 _handle_quality_change(integration, field, value)
                 stats["quality_events"] = \
                     stats.get("quality_events", 0) + 1

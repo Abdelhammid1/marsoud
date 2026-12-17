@@ -437,6 +437,13 @@ _FEATURES: tuple = (
     Feature("whatsapp_settings", "whatsapp", "واتساب الأعمال",
              endpoints=("settings_whatsapp.index",),
              permissions=("whatsapp.manage",), icon="💬"),
+    # MARSOUD-WHATSAPP-INBOX-01 (batch 2) — inbox + templates.
+    Feature("whatsapp_inbox", "whatsapp", "محادثات واتساب",
+             endpoints=("whatsapp_inbox.index",
+                        "whatsapp_inbox.templates",
+                        "whatsapp_inbox.settings",
+                        "whatsapp_inbox.queue"),
+             permissions=("whatsapp.view",), icon="💬"),
 
     # ─── Workflow (tasks + projects + calendar — under crm module) ─
     Feature("tasks_index", "crm", "المهام",

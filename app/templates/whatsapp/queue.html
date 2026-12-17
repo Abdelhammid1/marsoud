@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block page_title %}طابور إرسال واتساب{% endblock %}
+{% block content %}
+{# MARSOUD-WHATSAPP-INBOX-01 — send queue, dead-letter retry,
+   webhook event replay. Human labels, no raw codes up front. #}
+<div class="max-w-4xl mx-auto space-y-4">
+  <div class="flex items-center justify-between flex-wrap gap-2">
+    <div>
+      <h2 class="text-xl font-bold">📤 طابور الإرسال</h2>
+      <p class="text-xs text-slate-500 mt-1">الرسائل تُحاول تلقائيًا عند أي عطل مؤقت، والفاشلة نهائيًا تظهر هنا لإعادة محاولتها يدويًا.</p>
+    </div>
+    <a href="{{ url_for('whatsapp_inbox.index') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">← المحادثات</a>
+  </div>
+
+  <div class="card divide-y">
+    {% for q in rows %}
+    <div class="p-4 flex flex-wrap items-center gap-3">
+      <div class="flex-1 min-w-[220px]">
+        <b>{% if q.status=='sent' %}✅ أُرسلت{% elif q.status=='dead' %}⛔ فشلت نهائيًا{% elif q.status=='sending' %}⏳ تُرسل الآن{% else %}🕐 في الانتظار{% endif %}</b>
+        <span class="text-xs text-slate-500">محاولات: {{ q.attempts }} من {{ q.max_attempts }}
+          {% if q.next_attempt_at and q.status=='queued' %}· المحاولة التالية {{ q.next_attempt_at | company_dt('%H:%M') }}{% endif %}</span>
+        {% if q.last_error %}<p class="text-xs text-rose-700">{{ q.last_error }}</p>{% endif %}
+      </div>
+      {% if q.conversation_id %}
+      <a href="{{ url_for('whatsapp_inbox.detail', conv_id=q.conversation_id) }}" class="btn btn-secondary min-h-[48px] inline-flex items-center px-4">فتح المحادثة</a>
+      {% endif %}
+      {% if q.status in ('dead','queued') %}
+      <form method="POST" action="{{ url_for('whatsapp_inbox.queue_retry', queue_id=q.id) }}">
+        <button class="btn btn-primary min-h-[48px] px-5">إعادة المحاولة الآن</button>
+      </form>
+      {% endif %}
+    </div>
+    {% else %}
+    <p class="p-6 text-sm text-slate-500 text-center">الطابور فارغ — لا رسائل منتظرة ولا فاشلة. 🎉</p>
+    {% endfor %}
+  </div>
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">أحداث الاستقبال الأخيرة وإعادة تشغيلها</summary>
+    <p class="text-xs text-slate-500 pt-2">لو رسالة وصلت Meta ولم تظهر عندك، أعد تشغيل حدثها هنا — إعادة التشغيل آمنة ولا تكرر الرسائل.</p>
+    <div class="divide-y pt-2">
+      {% for e in events %}
+      <div class="py-3 flex flex-wrap items-center gap-3">
+        <div class="flex-1 min-w-[200px] text-sm">
+          {{ e.created_at | company_dt('%Y-%m-%d %H:%M') }} ·
+          {% if e.status=='processed' %}تمت معالجته{% elif e.status=='replayed' %}أُعيد تشغيله{% elif e.status=='rejected' %}مرفوض (توقيع غير صحيح){% else %}مستلم{% endif %}
+          {% if e.error %}<div class="text-xs text-rose-700">{{ e.error }}</div>{% endif %}
+        </div>
+        {% if e.payload %}
+        <form method="POST" action="{{ url_for('whatsapp_inbox.webhook_replay', event_id=e.id) }}">
+          <button class="btn btn-secondary min-h-[48px] px-4">إعادة التشغيل</button>
+        </form>
+        {% endif %}
+      </div>
+      {% else %}<p class="py-4 text-sm text-slate-500">لا أحداث بعد.</p>{% endfor %}
+    </div>
+  </details>
+</div>
+{% endblock %}

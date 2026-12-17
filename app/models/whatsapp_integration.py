@@ -87,6 +87,22 @@ class WhatsAppIntegration(db.Model):
     booking_template_lang = db.Column(db.String(16), default="ar",
                                       nullable=False)
     invoice_footer_note = db.Column(db.String(300), nullable=True)
+    # MARSOUD-WHATSAPP-INBOX-01 (batch 2): welcome/department routing,
+    # out-of-hours auto reply, first-response SLA, test mode (sends
+    # only to the company's own test number).
+    welcome_enabled = db.Column(db.Boolean, default=False,
+                                nullable=False)
+    welcome_text = db.Column(db.Text, nullable=True)
+    departments_json = db.Column(db.Text, nullable=True)
+    ooo_enabled = db.Column(db.Boolean, default=False, nullable=False)
+    ooo_text = db.Column(db.Text, nullable=True)
+    work_start = db.Column(db.String(5), default="09:00",
+                           nullable=False)
+    work_end = db.Column(db.String(5), default="18:00", nullable=False)
+    sla_first_response_minutes = db.Column(db.Integer, default=60,
+                                           nullable=False)
+    test_mode = db.Column(db.Boolean, default=False, nullable=False)
+    test_phone = db.Column(db.String(32), nullable=True)
     messages_sent = db.Column(db.Integer, default=0, nullable=False)
     last_sent_at = db.Column(db.DateTime, nullable=True)
     last_error = db.Column(db.Text, nullable=True)
