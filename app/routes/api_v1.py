@@ -450,6 +450,15 @@ def me():
         "reason": None if any(v["allowed"] for v in _appr.values())
         else "permission",
     }
+    # MARSOUD-MOBILE-AGENTS-01 — visible when ANY of the three
+    # distinct agents is allowed (each re-checks server-side).
+    _agents = _agents_access_map()
+    access["agents"] = {
+        "allowed": any(v["allowed"] for v in _agents.values()),
+        "reason": None if any(v["allowed"]
+                              for v in _agents.values())
+        else "permission",
+    }
     _rep = _reports_access()
     access["reports"] = {
         "allowed": any(v["allowed"] for v in _rep.values()),
@@ -3136,6 +3145,629 @@ def reports_items(section):
         "period": {"from": start.isoformat(), "to": end.isoformat()},
         "items": items,
     })
+
+
+# ─── Mobile agents: the three distinct Marsoud agents ──────────
+# MARSOUD-MOBILE-AGENTS-01 (Abdelhamid 2026-12-17) — batch 5.
+# Three DISTINCT agents, never conflated, exactly as on web:
+#   accountant = «فهيم أفندي» the accountant (agent.use; writes
+#                only as pending proposals confirmed with
+#                agent.write, daily write cap, 24h expiry);
+#   insights   = «عبدالغفور البرعي» the analyst (insights.use;
+#                read-only, no proposals at all);
+#   guide      = «ابن الشركة» the guide who knows Marsoud screens
+#                and company setup (agent.use via the registry
+#                feature agent_guide_index; task writes only as
+#                confirmed proposals; floating-button hide/restore
+#                preference shared with web).
+# Thin JSON surface over the SAME web machinery — routes/agent.py
+# logic mirrored call-for-call (conversation resolution, history,
+# company context, run_agent / run_agent_turn / run_guide_turn,
+# tool_trace persistence, agent_safety execute/cancel) with no
+# parallel agent logic. Every endpoint is company-isolated
+# (conversations/messages/proposals scoped to user+company+type)
+# and gated by can_access() on the agent's web endpoint, so role
+# permission + plan module + overrides apply exactly as web.
+# NOTE: web guide chat itself is login-only (the floating button
+# shows to every member); mobile deliberately applies the stricter
+# can_access(agent.guide_index) gate the ticket requires.
+# Token quota is the shared monthly company quota (plus the
+# per-employee cap) enforced inside run_agent_turn; mobile also
+# pre-checks with the same check_quota() so an exhausted quota is
+# a guided 429 before anything is persisted, never a bypass.
+_MOBILE_AGENTS = {
+    "accountant": {
+        "name_ar": "فهيم أفندي",
+        "role_ar": "محاسبك",
+        "description_ar": "اسأله عن القيود والأرصدة والفواتير، "
+                          "وأي عملية مالية يقترحها لا تُنفَّذ إلا "
+                          "بعد تأكيدك الصريح.",
+        "endpoint": "agent.index",
+        "permission": "agent.use",
+        "write_permission": "agent.write",
+        "read_only": False,
+        "suggestions": [
+            "إيه رصيد الخزينة دلوقتي؟",
+            "اعرض آخر القيود المسجلة",
+            "مين العملاء اللي عليهم مبالغ متأخرة؟",
+        ],
+    },
+    "insights": {
+        "name_ar": "عبدالغفور البرعي",
+        "role_ar": "محللك",
+        "description_ar": "تقارير ورؤى عن أداء الشركة بالأرقام — "
+                          "قراءة وتحليل فقط، لا ينفّذ أي عملية.",
+        "endpoint": "agent.insights_index",
+        "permission": "insights.use",
+        "write_permission": None,
+        "read_only": True,
+        "suggestions": [
+            "حلّل أداء المبيعات هذا الشهر",
+            "قارن مصروفات الشهر ده بالشهر اللي فات",
+            "إيه أكتر حاجة محتاجة انتباهي في الأرقام؟",
+        ],
+    },
+    "guide": {
+        "name_ar": "ابن الشركة",
+        "role_ar": "دليلك",
+        "description_ar": "يشرح شاشات مرصود ويساعدك في تأسيس "
+                          "الشركة خطوة بخطوة، ويقترح روابط "
+                          "الشاشات التي تفتح في التطبيق.",
+        "endpoint": "agent.guide_index",
+        "permission": "agent.use",
+        "write_permission": "agent.write",
+        "read_only": False,
+        "suggestions": [
+            "أبدأ منين في تأسيس شركتي على مرصود؟",
+            "فين شاشة الفواتير وإزاي أعمل فاتورة؟",
+            "إيه اللي ناقص في إعداد شركتي؟",
+        ],
+    },
+}
+
+# Web screen path prefix → real mobile route (only screens that
+# actually exist in the app; anything else stays a web_path the
+# UI shows as guidance, never a dead in-app link).
+_AGENT_SCREEN_ROUTES = (
+    ("/agent/insights", "/agents/insights"),
+    ("/agent/guide", "/agents/guide"),
+    ("/agent", "/agents/accountant"),
+    ("/whatsapp", "/whatsapp"),
+    ("/contracts", "/contracts"),
+    ("/invoices", "/invoices"),
+    ("/approvals", "/approvals"),
+    ("/reports", "/reports"),
+    ("/customers", "/customers"),
+    ("/leads", "/leads"),
+    ("/projects", "/projects"),
+    ("/tasks", "/tasks"),
+    ("/meetings", "/meetings"),
+    ("/notifications", "/notifications"),
+    ("/support", "/support"),
+)
+
+
+def _agent_meta_or_none(key):
+    return _MOBILE_AGENTS.get(key)
+
+
+def _agent_access(key):
+    """(allowed, reason) via can_access on the web endpoint."""
+    from app.services.access import can_access
+    meta = _MOBILE_AGENTS[key]
+    allowed, reason = can_access(meta["endpoint"], current_user,
+                                 g.active_company)
+    return bool(allowed), reason
+
+
+def _agents_access_map():
+    out = {}
+    for key, meta in _MOBILE_AGENTS.items():
+        allowed, reason = _agent_access(key)
+        out[key] = {"name_ar": meta["name_ar"],
+                    "allowed": allowed, "reason": reason}
+    return out
+
+
+def _agent_access_or_error(key):
+    if key not in _MOBILE_AGENTS:
+        return _err("agent not found", 404)
+    allowed, reason = _agent_access(key)
+    if not allowed:
+        return _err("agent access denied", 403, reason=reason,
+                    agent=key)
+    return None
+
+
+def _agent_quota_status():
+    """Shared monthly AI-token quota state for list/chat headers.
+    Read-only mirror of services/quotas (same rows run_agent_turn
+    enforces); exhausted only when BLOCK enforcement would refuse
+    the next call (company limit or this employee's cap)."""
+    from app.models import EmployeeAiCap
+    from app.services.quotas import (
+        QUOTA_AI_TOKENS_MONTH, count_ai_tokens_this_month,
+        count_current, get_quota, is_unlimited,
+    )
+    company = g.active_company
+    quota = get_quota(company, QUOTA_AI_TOKENS_MONTH)
+    used = count_current(company, QUOTA_AI_TOKENS_MONTH)
+    unlimited = is_unlimited(quota)
+    limit = None if unlimited else int(quota.included_amount or 0)
+    exhausted = bool(
+        not unlimited and quota.enforcement_mode == "BLOCK"
+        and limit is not None and used + 1 > limit)
+    cap_row = EmployeeAiCap.query.filter_by(
+        company_id=company.id, user_id=current_user.id).first()
+    employee_cap = (int(cap_row.monthly_cap)
+                    if cap_row and cap_row.monthly_cap else None)
+    employee_used = (count_ai_tokens_this_month(
+        company, user_id=current_user.id)
+        if employee_cap else None)
+    if (employee_cap and not unlimited
+            and employee_used + 1 > employee_cap):
+        exhausted = True
+    return {
+        "used_tokens": used,
+        "limit_tokens": limit,
+        "unlimited": unlimited,
+        "exhausted": exhausted,
+        "employee_cap_tokens": employee_cap,
+        "employee_used_tokens": employee_used,
+    }
+
+
+def _agent_daily_write_status():
+    from app.models import AgentDailyWriteCount
+    from app.services.agent_safety import daily_write_cap
+    from app.services.time import today_in_company_tz
+    cap = daily_write_cap()
+    day = today_in_company_tz(g.active_company)
+    row = AgentDailyWriteCount.query.filter_by(
+        user_id=current_user.id, day=day).first()
+    used = row.count if row else 0
+    return {"used": used, "limit": cap,
+            "unlimited": cap == 0,
+            "exhausted": bool(cap and used >= cap)}
+
+
+def _agent_pending_proposals():
+    """This user's PENDING proposals in the active company,
+    newest first — the confirm/cancel cards. Company+user scoped
+    exactly like the web chat cards."""
+    from app.models import AgentProposal, PROPOSAL_PENDING
+    return (AgentProposal.query.filter_by(
+        company_id=g.active_company.id, user_id=current_user.id,
+        status=PROPOSAL_PENDING)
+        .order_by(AgentProposal.created_at.desc()).all())
+
+
+def _proposal_brief(p):
+    from app.services.url_ids import encode_id
+    financial = p.tool_name in (
+        "create_journal_entry", "create_invoice",
+        "record_invoice_payment")
+    return {
+        "id": encode_id(p.id),
+        "tool": p.tool_name,
+        "summary_ar": p.summary_ar or "",
+        "amount_readable": p.amount_readable or "",
+        "status": p.status,
+        "is_financial": financial,
+        "is_external": p.tool_name == "submit_feature_request",
+        "requires_confirmation": True,
+        "created_at": _iso(p.created_at),
+        "expires_at": _iso(p.created_at + timedelta(hours=24))
+        if p.created_at else None,
+    }
+
+
+def _agent_brief(key, quota):
+    from app.models import AgentConversation
+    meta = _MOBILE_AGENTS[key]
+    allowed, reason = _agent_access(key)
+    convs = AgentConversation.query.filter_by(
+        user_id=current_user.id, company_id=g.active_company.id,
+        agent_type=key, is_archived=False)
+    last = convs.order_by(
+        AgentConversation.last_message_at.desc()).first()
+    pending = (0 if meta["read_only"]
+               else len(_agent_pending_proposals()))
+    return {
+        "key": key,
+        "name_ar": meta["name_ar"],
+        "role_ar": meta["role_ar"],
+        "description_ar": meta["description_ar"],
+        "read_only": meta["read_only"],
+        "allowed": allowed,
+        "reason": reason,
+        "can_write": bool(meta["write_permission"]
+                          and has_permission(
+                              meta["write_permission"])),
+        "suggestions": meta["suggestions"],
+        "conversations_count": convs.count(),
+        "last_message_at": _iso(last.last_message_at) if last
+        else None,
+        "pending_proposals": pending,
+        "quota": quota,
+        "daily_write": (None if meta["read_only"]
+                        else _agent_daily_write_status()),
+        "fab_hidden": (bool(getattr(current_user,
+                                    "ai_guide_fab_hidden", False))
+                       if key == "guide" else None),
+    }
+
+
+@bp.route("/agents", methods=["GET"])
+def agents_list():
+    quota = _agent_quota_status()
+    return jsonify({
+        "agents": [_agent_brief(key, quota)
+                   for key in _MOBILE_AGENTS],
+        "quota": quota,
+    })
+
+
+def _agent_conversation_brief(c):
+    from app.services.url_ids import encode_id
+    return {
+        "id": encode_id(c.id),
+        "title": c.title or "محادثة جديدة",
+        "last_message_at": _iso(c.last_message_at),
+        "created_at": _iso(c.created_at),
+    }
+
+
+def _own_agent_conversation(key, conv_ref):
+    """Conversation only if user+company+agent_type all match —
+    same isolation predicate as routes/agent.py."""
+    from app.models import AgentConversation
+    from app.services.url_ids import decode_any_id
+    try:
+        cid = decode_any_id(conv_ref)
+    except Exception:
+        return None
+    c = db.session.get(AgentConversation, cid) if cid else None
+    if (not c or c.user_id != current_user.id
+            or c.company_id != g.active_company.id
+            or c.agent_type != key or c.is_archived):
+        return None
+    return c
+
+
+@bp.route("/agents/<key>/conversations", methods=["GET"])
+def agent_conversations_list(key):
+    denied = _agent_access_or_error(key)
+    if denied:
+        return denied
+    from app.models import AgentMessage
+    from app.services.agent_conversations import (
+        list_conversations_for)
+    convs = list(list_conversations_for(
+        current_user.id, g.active_company.id, key))
+    ids = [c.id for c in convs]
+    has = set()
+    if ids:
+        has = {r[0] for r in db.session.query(
+            AgentMessage.conversation_id).filter(
+            AgentMessage.conversation_id.in_(ids)).distinct()}
+    return jsonify({
+        "agent": _agent_brief(key, _agent_quota_status()),
+        "conversations": [_agent_conversation_brief(c)
+                          for c in convs if c.id in has],
+        "pending_proposals": (
+            [] if _MOBILE_AGENTS[key]["read_only"] else
+            [_proposal_brief(p)
+             for p in _agent_pending_proposals()]),
+    })
+
+
+@bp.route("/agents/<key>/conversations", methods=["POST"])
+def agent_conversation_new(key):
+    denied = _agent_access_or_error(key)
+    if denied:
+        return denied
+    from app.services.agent_conversations import create_conversation
+    conv = create_conversation(
+        current_user.id, g.active_company.id, key)
+    return jsonify({"conversation":
+                    _agent_conversation_brief(conv)}), 201
+
+
+def _agent_screen_links(reply, tool_trace):
+    """Screen links the guide (or any agent) suggested: markdown
+    links in the reply + structured links in tool results, each
+    mapped to a real mobile route when one exists."""
+    import re as _re
+    found = []
+    seen = set()
+
+    def add(label, path):
+        if not path or not path.startswith("/"):
+            return
+        path = path.split("?")[0].rstrip("/") or "/"
+        if path in seen:
+            return
+        seen.add(path)
+        mobile = None
+        for prefix, route in _AGENT_SCREEN_ROUTES:
+            if path == prefix or path.startswith(prefix + "/"):
+                mobile = route
+                break
+        found.append({"label_ar": (label or path).strip(),
+                      "web_path": path, "mobile_route": mobile})
+
+    for label, path in _re.findall(
+            r"\[([^\]]+)\]\((/[^)\s]+)\)", reply or ""):
+        add(label, path)
+    for entry in tool_trace or []:
+        if not isinstance(entry, dict):
+            continue
+        result = entry.get("result")
+        if isinstance(result, dict):
+            for link in result.get("links") or []:
+                if isinstance(link, dict):
+                    add(link.get("title"), link.get("url"))
+    return found
+
+
+def _agent_message_brief(m):
+    trace = None
+    if m.tool_trace:
+        try:
+            trace = json.loads(m.tool_trace)
+        except Exception:
+            trace = None
+    return {
+        "id": m.id,
+        "role": m.role,
+        "content": m.content,
+        "created_at": _iso(m.created_at),
+        "screen_links": (_agent_screen_links(m.content, trace)
+                         if m.role == "assistant" else []),
+    }
+
+
+@bp.route("/agents/<key>/conversations/<conv_ref>", methods=["GET"])
+def agent_conversation_detail(key, conv_ref):
+    denied = _agent_access_or_error(key)
+    if denied:
+        return denied
+    conv = _own_agent_conversation(key, conv_ref)
+    if conv is None:
+        return _err("conversation not found", 404)
+    from app.routes.agent import _load_conversation_history
+    msgs = _load_conversation_history(conv.id, limit=200)
+    return jsonify({
+        "agent": _agent_brief(key, _agent_quota_status()),
+        "conversation": _agent_conversation_brief(conv),
+        "messages": [_agent_message_brief(m) for m in msgs],
+        "pending_proposals": (
+            [] if _MOBILE_AGENTS[key]["read_only"] else
+            [_proposal_brief(p)
+             for p in _agent_pending_proposals()]),
+    })
+
+
+@bp.route("/agents/<key>/chat", methods=["POST"])
+def agent_chat(key):
+    denied = _agent_access_or_error(key)
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    user_msg = (body.get("message") or "").strip()
+    if not user_msg:
+        return _err("رسالة فارغة", 400)
+    # Quota pre-check with the SAME check_quota run_agent_turn
+    # enforces per iteration — exhausted quota is a guided 429
+    # and nothing is persisted or sent to any provider.
+    from app.services.quotas import (
+        QUOTA_AI_TOKENS_MONTH, QuotaBlockedError, check_quota)
+    try:
+        check_quota(g.active_company, QUOTA_AI_TOKENS_MONTH,
+                    incoming=1, user_id=current_user.id)
+    except QuotaBlockedError as e:
+        return _err(str(e), 429, code="quota_exhausted",
+                    quota=_agent_quota_status())
+
+    from app.models import AgentMessage
+    from app.services.agent_conversations import (
+        create_conversation, touch_conversation)
+    conv = None
+    if body.get("conversation_id"):
+        conv = _own_agent_conversation(
+            key, body.get("conversation_id"))
+        if conv is None:
+            return _err("المحادثة غير موجودة", 404)
+    if conv is None:
+        conv = create_conversation(
+            current_user.id, g.active_company.id, key)
+    db.session.add(AgentMessage(
+        company_id=g.active_company.id, user_id=current_user.id,
+        role="user", content=user_msg, agent_type=key,
+        conversation_id=conv.id))
+    db.session.commit()
+    touch_conversation(conv, first_user_text=user_msg)
+
+    from app.routes.agent import _load_conversation_history
+    history = _load_conversation_history(
+        conv.id, limit=30 if key == "guide" else 40)
+    messages = [{"role": m.role, "content": m.content}
+                for m in history
+                if m.role in ("user", "assistant")]
+    # Task proposals collect on g during the turn (work_tools).
+    g._t024_props = []
+    try:
+        if key == "accountant":
+            from app.agent.accountant import run_agent
+            from app.agent.company_context import (
+                build_company_context)
+            reply, _, tool_trace = run_agent(
+                messages, g.active_company.id, current_user.id,
+                company_context=build_company_context(
+                    g.active_company))
+        elif key == "insights":
+            from app.agent.base import (
+                insights_persona, run_agent_turn)
+            from app.agent.insights_tools import (
+                INSIGHTS_TOOL_SCHEMAS, execute_insights_tool)
+            from app.services.ai_providers import DeepseekProvider
+            company_context = (
+                f"اسم الشركة: {g.active_company.name}\n"
+                f"العملة الأساسية: "
+                f"{g.active_company.base_currency}\n"
+                f"معرّف الشركة (للفلترة الداخلية فقط): "
+                f"{g.active_company.id}\n")
+            reply, _, tool_trace = run_agent_turn(
+                messages=messages,
+                company_id=g.active_company.id,
+                user_id=current_user.id,
+                persona=insights_persona(),
+                provider=DeepseekProvider(),
+                tools=INSIGHTS_TOOL_SCHEMAS,
+                execute_tool_fn=execute_insights_tool,
+                company_context=company_context,
+                max_iters=8)
+        else:  # guide — ابن الشركة
+            from app.agent.guide import run_guide_turn
+            from app.agent.guide_context import build_guide_context
+            current_path = (body.get("current_path")
+                            or "").strip()[:200]
+            ctx = build_guide_context(
+                g.active_company, current_path=current_path)
+            reply, _, tool_trace = run_guide_turn(
+                messages=messages,
+                company_id=g.active_company.id,
+                user_id=current_user.id,
+                company_context=ctx)
+    except QuotaBlockedError as e:
+        return _err(str(e), 429, code="quota_exhausted",
+                    quota=_agent_quota_status(),
+                    conversation_id=_agent_conversation_brief(
+                        conv)["id"])
+    except Exception as e:  # provider/kill-switch failure
+        try:
+            current_app.logger.exception(
+                "mobile agent turn failed agent=%s co=%s user=%s",
+                key, g.active_company.id, current_user.id)
+        except Exception:
+            pass
+        return _err(
+            "تعذّر الوصول لمزوّد الذكاء الاصطناعي حاليًا — "
+            f"حاول تاني بعد شوية. ({str(e)[:180]})",
+            502, code="provider_error",
+            conversation_id=_agent_conversation_brief(conv)["id"])
+
+    assistant = AgentMessage(
+        company_id=g.active_company.id, user_id=current_user.id,
+        role="assistant", content=reply, agent_type=key,
+        conversation_id=conv.id,
+        tool_trace=json.dumps(tool_trace or [],
+                              ensure_ascii=False, default=str))
+    db.session.add(assistant)
+    db.session.commit()
+    touch_conversation(conv)
+    return jsonify({
+        "agent": key,
+        "conversation": _agent_conversation_brief(conv),
+        "message": _agent_message_brief(assistant),
+        "reply": reply,
+        "screen_links": _agent_screen_links(reply, tool_trace),
+        # Proposed actions are NEVER executed by the chat itself:
+        # financial/external writes wait here for the user's
+        # explicit confirmation (agent.write + confirm:true).
+        "pending_proposals": (
+            [] if _MOBILE_AGENTS[key]["read_only"] else
+            [_proposal_brief(p)
+             for p in _agent_pending_proposals()]),
+        "quota": _agent_quota_status(),
+    })
+
+
+@bp.route("/agents/<key>/proposals/<pid>/execute",
+          methods=["POST"])
+def agent_proposal_execute(key, pid):
+    denied = _agent_access_or_error(key)
+    if denied:
+        return denied
+    meta = _MOBILE_AGENTS[key]
+    if meta["read_only"]:
+        return _err("عبدالغفور البرعي للقراءة والتحليل فقط — "
+                    "لا ينفّذ عمليات", 422, code="read_only_agent")
+    # Same write gate as web POST /agent/proposal/<id>/execute.
+    if not has_permission(meta["write_permission"]):
+        return _err("agent.write permission required", 403)
+    from app.models import AgentProposal
+    from app.services.url_ids import decode_any_id
+    try:
+        proposal_id = decode_any_id(pid)
+    except Exception:
+        proposal_id = None
+    p = (db.session.get(AgentProposal, proposal_id)
+         if proposal_id else None)
+    if p is None or p.company_id != g.active_company.id:
+        return _err("الاقتراح غير موجود", 404)
+    body = request.get_json(silent=True) or {}
+    if body.get("confirm") is not True:
+        # Explicit-confirmation guard: nothing executes without
+        # it, financial or external — same contract as batches
+        # 1–4 and stricter than a bare web button POST.
+        return _err("confirmation required", 400,
+                    code="confirmation_required",
+                    summary_ar=p.summary_ar or "",
+                    proposal=_proposal_brief(p))
+    from app.services.agent_safety import execute_proposal
+    result, status = execute_proposal(
+        p.id, actor_user_id=current_user.id,
+        active_company_id=g.active_company.id)
+    payload = {"agent": key, "proposal": _proposal_brief(p)}
+    payload.update(result if isinstance(result, dict) else {})
+    resp = jsonify(payload)
+    resp.status_code = status
+    return resp
+
+
+@bp.route("/agents/<key>/proposals/<pid>/cancel",
+          methods=["POST"])
+def agent_proposal_cancel(key, pid):
+    denied = _agent_access_or_error(key)
+    if denied:
+        return denied
+    if _MOBILE_AGENTS[key]["read_only"]:
+        return _err("عبدالغفور البرعي للقراءة والتحليل فقط",
+                    422, code="read_only_agent")
+    from app.services.agent_safety import cancel_proposal
+    from app.services.url_ids import decode_any_id
+    try:
+        proposal_id = decode_any_id(pid)
+    except Exception:
+        proposal_id = None
+    if not proposal_id:
+        return _err("الاقتراح غير موجود", 404)
+    result, status = cancel_proposal(
+        proposal_id, actor_user_id=current_user.id,
+        active_company_id=g.active_company.id)
+    resp = jsonify({"agent": key, **(result or {})})
+    resp.status_code = status
+    return resp
+
+
+@bp.route("/agents/guide/fab-preference", methods=["POST"])
+def agent_guide_fab_preference():
+    """Hide/restore the floating «ابن الشركة» button — the same
+    per-user server preference the web × writes
+    (users.ai_guide_fab_hidden), so hiding in the app hides it on
+    web too and restoring from the guide screen brings it back."""
+    denied = _agent_access_or_error("guide")
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    raw = body.get("hidden")
+    hidden = raw is True or str(raw).lower() in (
+        "1", "true", "yes")
+    current_user.ai_guide_fab_hidden = hidden
+    db.session.commit()
+    return jsonify({"ok": True, "hidden": hidden})
 
 
 @bp.route("/projects", methods=["GET"])

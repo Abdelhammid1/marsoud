@@ -1,0 +1,954 @@
+// MARSOUD-MOBILE-AGENTS-01 — the three distinct Marsoud agents
+// (batch 5), never conflated: فهيم أفندي the accountant,
+// عبدالغفور البرعي the analyst (read-only), ابن الشركة the
+// guide who knows Marsoud screens and company setup. Approved
+// prototype identity: emerald/navy, Cairo, Material icons only
+// (no emoji), every card clickable. Proposed financial/external
+// actions render as confirm/cancel cards and execute only after
+// an explicit confirmation dialog (server enforces agent.write,
+// the daily write cap and 24h expiry). The floating «ابن الشركة»
+// button can be hidden with × and restored from his own screen —
+// the same per-user server preference as web.
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../app/theme.dart';
+import '../../data/agents_repository.dart';
+import '../../data/api_client.dart';
+import '../../widgets/module_card.dart';
+import '../../widgets/section_card.dart';
+
+Map<String, dynamic> _map(Object? v) =>
+    (v as Map?)?.cast<String, dynamic>() ?? const {};
+
+List<Map<String, dynamic>> _maps(Object? v) =>
+    ((v as List?) ?? const []).cast<Map<String, dynamic>>();
+
+Color _agentColor(String key) {
+  switch (key) {
+    case 'accountant':
+      return BrandColors.navy900;
+    case 'insights':
+      return BrandColors.blue600;
+    default:
+      return BrandColors.emerald600;
+  }
+}
+
+IconData _agentIcon(String key) {
+  switch (key) {
+    case 'accountant':
+      return Icons.receipt_long_outlined;
+    case 'insights':
+      return Icons.bar_chart_outlined;
+    default:
+      return Icons.explore_outlined;
+  }
+}
+
+String _agentLetter(String key) {
+  switch (key) {
+    case 'accountant':
+      return 'ف';
+    case 'insights':
+      return 'ع';
+    default:
+      return 'ا';
+  }
+}
+
+Widget _title(String text, String sub) => Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(text,
+              style: const TextStyle(
+                color: BrandColors.navy900,
+                fontSize: 21,
+                fontWeight: FontWeight.w800,
+              )),
+          const SizedBox(height: 4),
+          Text(sub,
+              style: const TextStyle(
+                color: BrandColors.slate500,
+                fontSize: 12.5,
+                height: 1.6,
+              )),
+        ],
+      ),
+    );
+
+Widget _chip(String text, Color bg, Color fg) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Text(text,
+          style: TextStyle(
+              color: fg, fontSize: 10.5, fontWeight: FontWeight.w800)),
+    );
+
+String _quotaText(Map<String, dynamic> quota) {
+  if (quota['unlimited'] == true) {
+    return 'حصة توكنات الذكاء هذا الشهر: بلا حد في باقتك';
+  }
+  final used = quota['used_tokens'] ?? 0;
+  final limit = quota['limit_tokens'] ?? 0;
+  if (quota['exhausted'] == true) {
+    return 'حصة توكنات الذكاء هذا الشهر انتهت ($used من $limit) — '
+        'تتجدد مع الشهر الجديد أو بترقية الباقة.';
+  }
+  return 'حصة توكنات الذكاء هذا الشهر: $used من $limit';
+}
+
+// ─── Agents list ─────────────────────────────────────────────────
+class AgentsScreen extends ConsumerStatefulWidget {
+  const AgentsScreen({super.key});
+  @override
+  ConsumerState<AgentsScreen> createState() => _AgentsState();
+}
+
+class _AgentsState extends ConsumerState<AgentsScreen> {
+  bool _loading = true;
+  Object? _error;
+  Map<String, dynamic> _data = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final data = await ref.read(agentsRepoProvider).agents();
+      if (!mounted) return;
+      setState(() {
+        _data = data;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _setFabHidden(bool hidden) async {
+    try {
+      await ref.read(agentsRepoProvider).guideFabPreference(hidden);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(hidden
+              ? 'أخفينا زر «ابن الشركة» العائم. ترجّعه من هنا في أي وقت.'
+              : 'رجع زر «ابن الشركة» العائم.')));
+      _load();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تعذّر حفظ التفضيل، حاول مرة أخرى.')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final agents = _maps(_data['agents']);
+    final quota = _map(_data['quota']);
+    final guideMatches =
+        agents.where((a) => a['key'] == 'guide').toList();
+    final guide = guideMatches.isEmpty ? null : guideMatches.first;
+    final fabHidden = guide?['fab_hidden'] == true;
+    final guideAllowed = guide?['allowed'] == true;
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      floatingActionButton: (guideAllowed && !fabHidden)
+          ? Stack(
+              clipBehavior: Clip.none,
+              children: [
+                FloatingActionButton.extended(
+                  onPressed: () => context.go('/agents/guide'),
+                  icon: const Icon(Icons.explore_outlined),
+                  label: const Text('ابن الشركة'),
+                ),
+                PositionedDirectional(
+                  top: -8,
+                  end: -8,
+                  child: Material(
+                    color: Colors.white,
+                    shape: const CircleBorder(
+                        side: BorderSide(color: BrandColors.slate200)),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () => _setFabHidden(true),
+                      child: const Padding(
+                        padding: EdgeInsets.all(4),
+                        child: Icon(Icons.close,
+                            size: 14, color: BrandColors.slate500),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : null,
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
+          children: [
+            _title('مساعدوك في مرصود',
+                'ثلاثة وكلاء متميزون: محاسبك، ومحللك، ودليلك في النظام. '
+                'تظهر إتاحة كل واحد حسب صلاحيتك وباقة شركتك.'),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 36),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_error != null)
+              SectionCard(
+                icon: Icons.lock_outline,
+                title: 'تعذّر تحميل الوكلاء',
+                subtitle:
+                    'اسحب للأسفل للمحاولة مرة أخرى. إن استمرت المشكلة '
+                    'فقد لا تشمل صلاحيتك أو باقتك وكلاء الذكاء.',
+                child: const SizedBox.shrink(),
+              )
+            else ...[
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [BrandColors.navy900, BrandColors.navy700],
+                  ),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.smart_toy_outlined,
+                        color: Colors.white, size: 30),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('وكلاء شركتك الثلاثة',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w900,
+                              )),
+                          Text(_quotaText(quota),
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                                height: 1.6,
+                              )),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (quota['exhausted'] == true) ...[
+                const SectionCard(
+                  icon: Icons.hourglass_empty_outlined,
+                  title: 'حصة الذكاء انتهت هذا الشهر',
+                  subtitle:
+                      'المحادثات السابقة متاحة للقراءة، وإرسال رسائل '
+                      'جديدة يتوقف حتى تتجدد الحصة أو تُرقّى الباقة '
+                      'من مدير الشركة.',
+                  child: SizedBox.shrink(),
+                ),
+                const SizedBox(height: 14),
+              ],
+              if (fabHidden && guideAllowed) ...[
+                SectionCard(
+                  icon: Icons.explore_outlined,
+                  title: 'زر «ابن الشركة» العائم مخفي',
+                  subtitle:
+                      'أخفيته من قبل — تقدر ترجّعه من هنا، وهو نفس '
+                      'التفضيل المحفوظ على الويب.',
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FilledButton.icon(
+                      onPressed: () => _setFabHidden(false),
+                      icon: const Icon(Icons.visibility_outlined),
+                      label: const Text('إظهار زر «ابن الشركة» العائم'),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
+              for (final agent in agents) ...[
+                _agentCard(context, agent),
+                const SizedBox(height: 10),
+              ],
+            ],
+            const DeveloperFooter(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _agentCard(BuildContext context, Map<String, dynamic> agent) {
+    final key = (agent['key'] ?? '').toString();
+    final allowed = agent['allowed'] == true;
+    final pending = (agent['pending_proposals'] as num?)?.toInt() ?? 0;
+    final quota = _map(agent['quota']);
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => context.go('/agents/$key'),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: BrandColors.slate200),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: _agentColor(key),
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                alignment: Alignment.center,
+                child: Text(_agentLetter(key),
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${agent['name_ar']} · ${agent['role_ar']}',
+                        style: const TextStyle(
+                            color: BrandColors.navy900,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 3),
+                    Text((agent['description_ar'] ?? '').toString(),
+                        style: const TextStyle(
+                            color: BrandColors.slate500,
+                            fontSize: 12,
+                            height: 1.6)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        if (!allowed)
+                          _chip('غير متاح لصلاحيتك أو باقتك',
+                              BrandColors.red50, BrandColors.red700)
+                        else if (quota['exhausted'] == true)
+                          _chip('الحصة منتهية هذا الشهر',
+                              BrandColors.amber50, BrandColors.amber700)
+                        else
+                          _chip('متاح الآن', BrandColors.emerald100,
+                              BrandColors.emerald700),
+                        if (agent['read_only'] == true)
+                          _chip('قراءة وتحليل فقط', BrandColors.blue100,
+                              BrandColors.blue700),
+                        if (pending > 0)
+                          _chip('$pending اقتراح بانتظار تأكيدك',
+                              BrandColors.amber50, BrandColors.amber700),
+                        if (((agent['conversations_count'] as num?)
+                                    ?.toInt() ??
+                                0) >
+                            0)
+                          _chip(
+                              '${agent['conversations_count']} محادثة سابقة',
+                              BrandColors.slate100,
+                              BrandColors.slate700),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_left,
+                  color: BrandColors.slate400),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Chat with one agent ─────────────────────────────────────────
+class AgentChatScreen extends ConsumerStatefulWidget {
+  final String agentKey;
+  const AgentChatScreen({super.key, required this.agentKey});
+  @override
+  ConsumerState<AgentChatScreen> createState() => _AgentChatState();
+}
+
+class _AgentChatState extends ConsumerState<AgentChatScreen> {
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+  bool _loading = true;
+  bool _sending = false;
+  Object? _error;
+  Map<String, dynamic> _agent = const {};
+  List<Map<String, dynamic>> _conversations = const [];
+  List<Map<String, dynamic>> _messages = const [];
+  List<Map<String, dynamic>> _proposals = const [];
+  String? _conversationId;
+
+  String get _key => widget.agentKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final data =
+          await ref.read(agentsRepoProvider).conversations(_key);
+      if (!mounted) return;
+      setState(() {
+        _agent = _map(data['agent']);
+        _conversations = _maps(data['conversations']);
+        _proposals = _maps(data['pending_proposals']);
+        _loading = false;
+      });
+      if (_conversations.isNotEmpty && _conversationId == null) {
+        await _openConversation(
+            _conversations.first['id'].toString());
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _openConversation(String id) async {
+    try {
+      final data =
+          await ref.read(agentsRepoProvider).conversation(_key, id);
+      if (!mounted) return;
+      setState(() {
+        _conversationId = id;
+        _agent = _map(data['agent']);
+        _messages = _maps(data['messages']);
+        _proposals = _maps(data['pending_proposals']);
+      });
+      _scrollToEnd();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تعذّر فتح المحادثة، حاول مرة أخرى.')));
+    }
+  }
+
+  void _newConversation() {
+    setState(() {
+      _conversationId = null;
+      _messages = const [];
+    });
+  }
+
+  void _scrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(_scroll.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut);
+      }
+    });
+  }
+
+  Future<void> _send([String? preset]) async {
+    final text = (preset ?? _input.text).trim();
+    if (text.isEmpty || _sending) return;
+    setState(() {
+      _sending = true;
+      _messages = [
+        ..._messages,
+        {'role': 'user', 'content': text, 'screen_links': const []},
+      ];
+    });
+    _input.clear();
+    _scrollToEnd();
+    try {
+      final data = await ref.read(agentsRepoProvider).chat(
+            _key,
+            text,
+            conversationId: _conversationId,
+            currentPath: '/agents/$_key',
+          );
+      if (!mounted) return;
+      setState(() {
+        _conversationId =
+            _map(data['conversation'])['id']?.toString();
+        _messages = [..._messages, _map(data['message'])];
+        _proposals = _maps(data['pending_proposals']);
+        _sending = false;
+      });
+      _scrollToEnd();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      final body = _map(e.body);
+      final message = e.status == 429
+          ? 'حصة توكنات الذكاء انتهت هذا الشهر — تتجدد مع الشهر '
+              'الجديد أو بترقية الباقة من مدير الشركة.'
+          : (body['error'] ?? e.message).toString();
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+      _load();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تعذّر إرسال الرسالة، حاول مرة أخرى.')));
+    }
+  }
+
+  Future<void> _confirmProposal(Map<String, dynamic> proposal) async {
+    final summary = (proposal['summary_ar'] ?? '').toString();
+    final amount = (proposal['amount_readable'] ?? '').toString();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تأكيد تنفيذ الاقتراح'),
+        content: Text(
+          '${summary.isEmpty ? 'عملية مقترحة من الوكيل' : summary}'
+          '${amount.isEmpty ? '' : '\nالمبلغ: $amount'}\n\n'
+          'لن يُنفَّذ شيء قبل تأكيدك هنا، وبعد التأكيد تُسجَّل '
+          'العملية باسمك في سجل التدقيق.',
+          style: const TextStyle(height: 1.7),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تأكيد ونفّذ')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await ref
+          .read(agentsRepoProvider)
+          .executeProposal(_key, proposal['id'].toString());
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تم تنفيذ الاقتراح بنجاح.')));
+      _load();
+      if (_conversationId != null) {
+        _openConversation(_conversationId!);
+      }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text((_map(e.body)['error'] ?? e.message)
+              .toString())));
+    }
+  }
+
+  Future<void> _cancelProposal(Map<String, dynamic> proposal) async {
+    try {
+      await ref
+          .read(agentsRepoProvider)
+          .cancelProposal(_key, proposal['id'].toString());
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('أُلغي الاقتراح.')));
+      _load();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تعذّر إلغاء الاقتراح، حاول مرة أخرى.')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = (_agent['name_ar'] ?? 'الوكيل').toString();
+    final role = (_agent['role_ar'] ?? '').toString();
+    final quota = _map(_agent['quota']);
+    final denied = _error is ApiException &&
+        (_error as ApiException).status == 403;
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: _agentColor(_key),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(_agentLetter(_key),
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900)),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('$name · $role',
+                          style: const TextStyle(
+                              color: BrandColors.navy900,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900)),
+                      Text(
+                          (_agent['description_ar'] ?? '')
+                              .toString(),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: BrandColors.slate500,
+                              fontSize: 11.5,
+                              height: 1.5)),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'محادثة جديدة',
+                  onPressed: denied ? null : _newConversation,
+                  icon: const Icon(Icons.add_comment_outlined),
+                ),
+                if (_conversations.isNotEmpty)
+                  PopupMenuButton<String>(
+                    tooltip: 'محادثات سابقة',
+                    icon: const Icon(Icons.history_outlined),
+                    onSelected: _openConversation,
+                    itemBuilder: (_) => [
+                      for (final c in _conversations)
+                        PopupMenuItem(
+                          value: c['id'].toString(),
+                          child: Text(
+                              (c['title'] ?? 'محادثة').toString(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : denied
+                    ? ListView(
+                        padding:
+                            const EdgeInsets.fromLTRB(14, 14, 14, 28),
+                        children: [
+                          SectionCard(
+                            icon: Icons.lock_outline,
+                            title: '$name غير متاح لحسابك الآن',
+                            subtitle:
+                                'صلاحيتك أو باقة شركتك لا تشمل هذا '
+                                'الوكيل. اطلب تفعيله من مدير الشركة، '
+                                'وبقية الوكلاء المتاحين لك في قائمة '
+                                'الوكلاء.',
+                            child: Align(
+                              alignment:
+                                  AlignmentDirectional.centerStart,
+                              child: FilledButton.icon(
+                                onPressed: () =>
+                                    context.go('/agents'),
+                                icon: const Icon(
+                                    Icons.smart_toy_outlined),
+                                label:
+                                    const Text('كل الوكلاء'),
+                              ),
+                            ),
+                          ),
+                          const DeveloperFooter(),
+                        ],
+                      )
+                    : ListView(
+                        controller: _scroll,
+                        padding:
+                            const EdgeInsets.fromLTRB(14, 14, 14, 20),
+                        children: [
+                          if (quota['exhausted'] == true) ...[
+                            const SectionCard(
+                              icon: Icons.hourglass_empty_outlined,
+                              title: 'حصة الذكاء انتهت هذا الشهر',
+                              subtitle:
+                                  'تقدر تقرأ محادثاتك السابقة، '
+                                  'وإرسال رسائل جديدة يتوقف حتى '
+                                  'تتجدد الحصة أو تُرقّى الباقة.',
+                              child: SizedBox.shrink(),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          if (_messages.isEmpty) ...[
+                            SectionCard(
+                              icon: _agentIcon(_key),
+                              title: 'ابدأ محادثة مع $name',
+                              subtitle:
+                                  'اكتب سؤالك بالعربي، أو اختر '
+                                  'اقتراحًا جاهزًا من تحت. '
+                                  '${_key == 'insights' ? 'البرعي يقرأ ويحلّل فقط ولا ينفّذ عمليات.' : 'أي عملية يقترحها لا تُنفَّذ إلا بتأكيدك الصريح.'}',
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final s in ((_agent[
+                                              'suggestions'] as List?) ??
+                                          const []))
+                                    ActionChip(
+                                      label: Text(s.toString()),
+                                      onPressed: _sending
+                                          ? null
+                                          : () => _send(s.toString()),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          for (final m in _messages) ...[
+                            _bubble(m),
+                            const SizedBox(height: 10),
+                          ],
+                          if (_sending)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(
+                                  vertical: 8),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2),
+                                  ),
+                                  SizedBox(width: 10),
+                                  Text('الوكيل بيجهّز الرد...',
+                                      style: TextStyle(
+                                          color:
+                                              BrandColors.slate500,
+                                          fontSize: 12.5)),
+                                ],
+                              ),
+                            ),
+                          for (final p in _proposals) ...[
+                            _proposalCard(p),
+                            const SizedBox(height: 10),
+                          ],
+                          const DeveloperFooter(),
+                        ],
+                      ),
+          ),
+          if (!denied)
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _input,
+                        minLines: 1,
+                        maxLines: 4,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) => _send(),
+                        decoration: InputDecoration(
+                          hintText: 'اسأل $name...',
+                          prefixIcon: Icon(_agentIcon(_key)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      onPressed: _sending ? null : () => _send(),
+                      icon: const Icon(Icons.send_outlined),
+                      label: const Text('إرسال'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bubble(Map<String, dynamic> m) {
+    final mine = m['role'] == 'user';
+    final links = _maps(m['screen_links']);
+    return Align(
+      alignment:
+          mine ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
+      child: Container(
+        constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.85),
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: mine ? BrandColors.emerald600 : Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: mine
+              ? null
+              : Border.all(color: BrandColors.slate200),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SelectableText(
+              (m['content'] ?? '').toString(),
+              style: TextStyle(
+                color: mine ? Colors.white : BrandColors.slate900,
+                fontSize: 13.5,
+                height: 1.7,
+              ),
+            ),
+            if (links.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final link in links)
+                    if (link['mobile_route'] != null)
+                      ActionChip(
+                        avatar: const Icon(Icons.open_in_new,
+                            size: 15, color: BrandColors.emerald700),
+                        label: Text(
+                            (link['label_ar'] ?? 'فتح الشاشة')
+                                .toString()),
+                        onPressed: () => context
+                            .go(link['mobile_route'].toString()),
+                      )
+                    else
+                      Chip(
+                        avatar: const Icon(Icons.language_outlined,
+                            size: 15, color: BrandColors.slate500),
+                        label: Text(
+                            '${link['label_ar']} · على الويب'),
+                      ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _proposalCard(Map<String, dynamic> p) {
+    final canWrite = _agent['can_write'] == true;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: BrandColors.amber50,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.fact_check_outlined,
+                  color: BrandColors.amber700, size: 19),
+              SizedBox(width: 8),
+              Text('اقتراح بانتظار تأكيدك',
+                  style: TextStyle(
+                      color: BrandColors.amber700,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text((p['summary_ar'] ?? '').toString(),
+              style: const TextStyle(
+                  color: BrandColors.slate900,
+                  fontSize: 13,
+                  height: 1.7)),
+          if ((p['amount_readable'] ?? '').toString().isNotEmpty)
+            Text('المبلغ: ${p['amount_readable']}',
+                style: const TextStyle(
+                    color: BrandColors.slate700,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Text(
+            canWrite
+                ? 'لن يُنفَّذ شيء قبل ما تضغط «تأكيد ونفّذ» وتراجع الملخص.'
+                : 'عندك صلاحية المحادثة فقط — التنفيذ يحتاج صلاحية '
+                    'كتابة الوكيل من مدير الشركة.',
+            style: const TextStyle(
+                color: BrandColors.slate500,
+                fontSize: 11.5,
+                height: 1.6),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed:
+                      canWrite ? () => _confirmProposal(p) : null,
+                  icon: const Icon(Icons.check_circle_outline),
+                  label: const Text('تأكيد ونفّذ'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _cancelProposal(p),
+                  icon: const Icon(Icons.cancel_outlined),
+                  label: const Text('إلغاء الاقتراح'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

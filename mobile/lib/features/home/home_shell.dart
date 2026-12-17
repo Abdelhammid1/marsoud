@@ -79,6 +79,7 @@ const _employeeDrawer = <_DrawerSection>[
   _DrawerSection(label: 'الفواتير', icon: Icons.receipt_long_outlined, route: '/invoices'),
   _DrawerSection(label: 'الموافقات', icon: Icons.fact_check_outlined, route: '/approvals'),
   _DrawerSection(label: 'التقارير', icon: Icons.bar_chart_outlined, route: '/reports'),
+  _DrawerSection(label: 'وكلاء مرصود', icon: Icons.smart_toy_outlined, route: '/agents'),
   _DrawerSection(label: 'اجتماعاتي', icon: Icons.calendar_month_outlined, route: '/meetings'),
   _DrawerSection(label: 'جدولي', icon: Icons.calendar_month_outlined, route: '/schedule'),
   _DrawerSection(

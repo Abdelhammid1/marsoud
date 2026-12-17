@@ -14,6 +14,7 @@ import '../features/custody/custody_screen.dart';
 import '../features/daily_reports/daily_report_detail_screen.dart';
 import '../features/daily_reports/daily_reports_screen.dart';
 import '../features/company/company_screens.dart';
+import '../features/agents/agents_screen.dart';
 import '../features/approvals/approvals_screen.dart';
 import '../features/contracts/contracts_screen.dart';
 import '../features/dashboard/dashboard_screen.dart';
@@ -158,6 +159,16 @@ final routerProvider = Provider<GoRouter>((ref) {
               kind: state.uri.queryParameters['kind'],
               from: state.uri.queryParameters['from'],
               to: state.uri.queryParameters['to'],
+            ),
+          ),
+          // MARSOUD-MOBILE-AGENTS-01 — the three distinct agents
+          // (batch 5): list + per-agent chat.
+          GoRoute(path: '/agents',
+              builder: (_, __) => const AgentsScreen()),
+          GoRoute(
+            path: '/agents/:key',
+            builder: (context, state) => AgentChatScreen(
+              agentKey: state.pathParameters['key']!,
             ),
           ),
           GoRoute(path: '/more', builder: (_, __) => const MoreScreen()),
