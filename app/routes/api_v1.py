@@ -14,7 +14,7 @@ so the API enforces company + visibility checks instead of relying on the
 URL path to act as a secret.
 """
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from flask import (
@@ -937,6 +937,642 @@ def invoice_record_payment(invoice_id):
     })
     resp.status_code = 201
     return resp
+
+
+# ─── WhatsApp inbox (mobile) ────────────────────────────────────
+# MARSOUD-MOBILE-WHATSAPP-01 (Abdelhamid 2026-12-17) — batch 2:
+# WhatsApp on mobile. This is a thin JSON surface over the SAME
+# web inbox services (services/whatsapp_inbox.py +
+# services/whatsapp_ai.py): 24-hour window enforcement, approved
+# templates with variables/buttons, send queue + opt-out/blocked/
+# test-mode guards, assignment/SLA, internal notes and AI drafts
+# that a human approves/edits/ignores — no parallel send logic
+# here. Company isolation in every query; access via
+# can_access("whatsapp_inbox.index") (role permission + plan
+# module/sub-item + overrides, same decision as web), visibility
+# via inbox.visible_conversations/can_view (sales_rep sees only
+# conversations assigned to them, whatsapp.view_all sees all),
+# and every external send additionally requires whatsapp.reply
+# AND an explicit confirm:true from the confirmation dialog —
+# without it the API returns a summary and sends nothing.
+_WA_FILTERS = ("all", "unread", "mine", "unanswered",
+               "window_expired")
+
+
+def _whatsapp_access_or_error(write=False):
+    from app.services.access import can_access
+    allowed, reason = can_access("whatsapp_inbox.index",
+                                 current_user, g.active_company)
+    if not allowed:
+        return _err("whatsapp access denied", 403, reason=reason)
+    if write and not has_permission("whatsapp.reply"):
+        return _err("whatsapp.reply permission required", 403,
+                    reason="permission")
+    return None
+
+
+def _wa_view_all():
+    return has_permission("whatsapp.view_all")
+
+
+def _wa_integration_for(conv=None):
+    from app.models import WhatsAppIntegration
+    if conv is not None and conv.integration_id:
+        row = WhatsAppIntegration.query.filter_by(
+            id=conv.integration_id,
+            company_id=g.active_company.id).first()
+        if row:
+            return row
+    return WhatsAppIntegration.default_for_company(
+        g.active_company.id)
+
+
+def _wa_integration_state(integration):
+    """Honest connection state for guided empty states: before a
+    real number is linked the app explains the web setup steps
+    instead of pretending messages can go out."""
+    if integration is None:
+        return {"connected": False, "ready": False,
+                "display_phone_number": None, "label": None,
+                "test_mode": False,
+                "label_ar": "لم يُربط رقم واتساب أعمال بعد. "
+                            "اربط رقم الشركة من إعدادات واتساب "
+                            "على الويب أولًا، وبعدها تظهر "
+                            "المحادثات هنا وتقدر ترد من التطبيق."}
+    ready = bool(integration.is_ready)
+    return {
+        "connected": True, "ready": ready,
+        "display_phone_number": integration.display_phone_number,
+        "label": integration.display_label,
+        "test_mode": bool(integration.test_mode),
+        "label_ar": ("وضع التجربة مفعّل: الإرسال لرقم اختبار "
+                     "الشركة فقط."
+                     if integration.test_mode else
+                     "رقم الشركة مربوط وجاهز."
+                     if ready else
+                     "الرقم مسجل لكن إعداده لم يكتمل بعد. "
+                     "أكمل الربط من إعدادات واتساب على الويب."),
+    }
+
+
+def _wa_window(conv):
+    from app.services.whatsapp_inbox import window_state
+    state = window_state(conv)
+    return {"open": bool(state["open"]),
+            "expires_at": _iso(state["expires_at"]),
+            "seconds_left": state["seconds_left"],
+            "label_ar": state["label_ar"]}
+
+
+def _wa_latest_messages(conv_ids):
+    """Latest message per conversation, one query (list preview
+    + needs_reply without N+1)."""
+    from app.models import WhatsAppMessage
+    if not conv_ids:
+        return {}
+    latest_ids = (db.session.query(
+        func.max(WhatsAppMessage.id))
+        .filter(WhatsAppMessage.company_id == g.active_company.id,
+                WhatsAppMessage.conversation_id.in_(conv_ids))
+        .group_by(WhatsAppMessage.conversation_id))
+    rows = WhatsAppMessage.query.filter(
+        WhatsAppMessage.id.in_(latest_ids)).all()
+    return {m.conversation_id: m for m in rows}
+
+
+def _wa_conv_brief(conv, latest=None, assignee=None):
+    window = _wa_window(conv)
+    return {
+        "id": conv.id,
+        "display_name": conv.display_name,
+        "wa_id": conv.wa_id,
+        "profile_name": conv.profile_name,
+        "status": conv.status,
+        "status_label_ar": conv.status_label_ar,
+        "unread_count": conv.unread_count or 0,
+        "assigned_to": (_user_brief(assignee)
+                        if assignee is not None else None),
+        "assigned_to_id": conv.assigned_to_id,
+        "lead": ({"id": conv.lead.id,
+                  "name": conv.lead.client_name}
+                 if conv.lead is not None else None),
+        "customer": ({"id": conv.customer.id,
+                      "name": conv.customer.name}
+                     if conv.customer is not None else None),
+        "department": conv.department,
+        "tags": conv.tags,
+        "last_message": ({
+            "body": latest.body, "direction": latest.direction,
+            "msg_type": latest.msg_type,
+            "status": latest.status,
+            "status_label_ar": latest.status_label_ar,
+            "created_at": _iso(latest.created_at),
+        } if latest is not None else None),
+        "needs_reply": bool(latest is not None
+                            and latest.direction == "in"),
+        "last_inbound_at": _iso(conv.last_inbound_at),
+        "last_message_at": _iso(conv.last_message_at),
+        "window": window,
+        "opted_out": conv.opt_out_at is not None,
+        "is_blocked": bool(conv.is_blocked),
+        "sla_due_at": _iso(conv.sla_due_at),
+        "ai_state": conv.ai_state,
+        "ai_state_label_ar": conv.ai_state_label_ar,
+    }
+
+
+def _wa_apply_filter(query, key):
+    from app.models import WhatsAppConversation, WhatsAppMessage
+    if key == "unread":
+        return query.filter(WhatsAppConversation.unread_count > 0)
+    if key == "mine":
+        return query.filter(
+            WhatsAppConversation.assigned_to_id == current_user.id)
+    if key == "unanswered":
+        # Last word was the customer's: an inbound exists with no
+        # outbound after it (same meaning as the prototype chip
+        # «بلا رد»).
+        from sqlalchemy import exists
+        outbound_after = exists().where(
+            WhatsAppMessage.company_id
+            == WhatsAppConversation.company_id,
+            WhatsAppMessage.conversation_id
+            == WhatsAppConversation.id,
+            WhatsAppMessage.direction == "out",
+            WhatsAppMessage.created_at
+            >= WhatsAppConversation.last_inbound_at)
+        return query.filter(
+            WhatsAppConversation.last_inbound_at.isnot(None),
+            ~outbound_after)
+    if key == "window_expired":
+        cutoff = datetime.utcnow() - timedelta(hours=24)
+        return query.filter(or_(
+            WhatsAppConversation.last_inbound_at.is_(None),
+            WhatsAppConversation.last_inbound_at <= cutoff))
+    return query
+
+
+@bp.route("/whatsapp/conversations", methods=["GET"])
+def whatsapp_conversations_list():
+    denied = _whatsapp_access_or_error()
+    if denied:
+        return denied
+    from app.models import Customer, Lead, WhatsAppConversation, \
+        WhatsAppMessage
+    from app.services import whatsapp_inbox as inbox
+    key = request.args.get("filter", "all")
+    if key not in _WA_FILTERS:
+        return _err("unknown filter", 400)
+    try:
+        limit = min(max(int(request.args.get("limit", 50)), 1), 100)
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        return _err("limit/offset must be integers", 400)
+    base = inbox.visible_conversations(
+        g.active_company.id, current_user, _wa_view_all())
+    counts = {k: _wa_apply_filter(
+        inbox.visible_conversations(
+            g.active_company.id, current_user, _wa_view_all()),
+        k).count() for k in _WA_FILTERS}
+    query = _wa_apply_filter(base, key)
+    q = (request.args.get("q") or "").strip()
+    if q:
+        like = f"%{q}%"
+        query = query.outerjoin(
+            Lead, WhatsAppConversation.lead_id == Lead.id
+        ).outerjoin(
+            Customer,
+            WhatsAppConversation.customer_id == Customer.id
+        ).filter(or_(
+            WhatsAppConversation.wa_id.ilike(like),
+            WhatsAppConversation.profile_name.ilike(like),
+            Lead.client_name.ilike(like),
+            Customer.name.ilike(like),
+            WhatsAppConversation.id.in_(
+                db.session.query(WhatsAppMessage.conversation_id)
+                .filter(
+                    WhatsAppMessage.company_id
+                    == g.active_company.id,
+                    WhatsAppMessage.body.ilike(like)))))
+    total = query.count()
+    rows = (query.order_by(
+        WhatsAppConversation.last_message_at.desc().nullslast(),
+        WhatsAppConversation.id.desc())
+        .offset(offset).limit(limit).all())
+    latest = _wa_latest_messages([c.id for c in rows])
+    assignees = {}
+    ids = {c.assigned_to_id for c in rows if c.assigned_to_id}
+    if ids:
+        assignees = {u.id: u for u in User.query.filter(
+            User.id.in_(ids)).all()}
+    return jsonify({
+        "count": len(rows), "total": total,
+        "limit": limit, "offset": offset, "filter": key,
+        "filter_counts": counts,
+        "can_reply": has_permission("whatsapp.reply"),
+        "view_all": _wa_view_all(),
+        "integration": _wa_integration_state(_wa_integration_for()),
+        "conversations": [
+            _wa_conv_brief(c, latest.get(c.id),
+                           assignees.get(c.assigned_to_id))
+            for c in rows],
+    })
+
+
+def _wa_conv_or_none(conv_id):
+    from app.models import WhatsAppConversation
+    from app.services import whatsapp_inbox as inbox
+    conv = WhatsAppConversation.query.filter_by(
+        id=conv_id, company_id=g.active_company.id).first()
+    if conv is None or not inbox.can_view(
+            conv, current_user, _wa_view_all()):
+        return None
+    return conv
+
+
+def _wa_template_brief(t):
+    return {
+        "id": t.id, "name": t.name,
+        "title_ar": t.title_ar or t.name,
+        "usage_ar": t.usage_ar,
+        "language": t.language, "category": t.category,
+        "category_label_ar": t.category_label_ar,
+        "status": t.status, "status_label_ar": t.status_label_ar,
+        "body_text": t.body_text(), "variables": t.variables(),
+        "buttons": t.buttons(),
+    }
+
+
+def _wa_message_brief(m):
+    return {
+        "id": m.id, "direction": m.direction,
+        "msg_type": m.msg_type, "body": m.body,
+        "media_caption": m.media_caption,
+        "media_filename": m.media_filename,
+        "template_name": m.template_name,
+        "button_title": m.button_title,
+        "status": m.status, "status_label_ar": m.status_label_ar,
+        "error_message": m.error_message, "source": m.source,
+        "sent_by_id": m.sent_by_id,
+        "created_at": _iso(m.created_at),
+    }
+
+
+def _wa_draft_brief(d):
+    return {
+        "id": d.id, "body": d.body, "status": d.status,
+        "status_label_ar": d.status_label_ar,
+        "intent": d.intent, "intent_label_ar": d.intent_label_ar,
+        "sentiment_label_ar": d.sentiment_label_ar,
+        "next_step": d.next_step,
+        "handoff_reason": d.handoff_reason,
+        "created_at": _iso(d.created_at),
+    }
+
+
+def _wa_members():
+    from app.models.user import user_companies
+    rows = db.session.execute(
+        user_companies.select().where(
+            user_companies.c.company_id
+            == g.active_company.id)).fetchall()
+    ids = [r.user_id for r in rows]
+    if not ids:
+        return []
+    return (User.query.filter(User.id.in_(ids),
+                              User.is_active.is_(True))
+            .order_by(User.full_name).all())
+
+
+@bp.route("/whatsapp/conversations/<int:conv_id>", methods=["GET"])
+def whatsapp_conversation_detail(conv_id):
+    denied = _whatsapp_access_or_error()
+    if denied:
+        return denied
+    from app.models import (WhatsAppAiDraft, WhatsAppInternalNote,
+                            WhatsAppMessage, WhatsAppTemplate)
+    conv = _wa_conv_or_none(conv_id)
+    if conv is None:
+        return _err("conversation not found", 404)
+    # Opening the thread marks it read — same as web detail.
+    if conv.unread_count:
+        conv.unread_count = 0
+        db.session.commit()
+    messages = (WhatsAppMessage.query.filter_by(
+        company_id=g.active_company.id, conversation_id=conv.id)
+        .order_by(WhatsAppMessage.id.desc()).limit(200).all())
+    messages.reverse()
+    notes = (WhatsAppInternalNote.query.filter_by(
+        company_id=g.active_company.id, conversation_id=conv.id)
+        .order_by(WhatsAppInternalNote.id.desc()).limit(50).all())
+    templates = (WhatsAppTemplate.query.filter_by(
+        company_id=g.active_company.id, status="APPROVED")
+        .order_by(WhatsAppTemplate.name).all())
+    drafts = (WhatsAppAiDraft.query.filter_by(
+        company_id=g.active_company.id, conversation_id=conv.id)
+        .order_by(WhatsAppAiDraft.id.desc()).limit(10).all())
+    authors = {}
+    note_author_ids = {n.author_id for n in notes if n.author_id}
+    if note_author_ids:
+        authors = {u.id: u for u in User.query.filter(
+            User.id.in_(note_author_ids)).all()}
+    assignee = (db.session.get(User, conv.assigned_to_id)
+                if conv.assigned_to_id else None)
+    latest = messages[-1] if messages else None
+    return jsonify({
+        "conversation": _wa_conv_brief(conv, latest, assignee),
+        "messages": [_wa_message_brief(m) for m in messages],
+        "notes": [{
+            "id": n.id, "body": n.body,
+            "author": _user_brief(authors.get(n.author_id)),
+            "created_at": _iso(n.created_at),
+        } for n in notes],
+        "templates": [_wa_template_brief(t) for t in templates],
+        "ai_drafts": [_wa_draft_brief(d) for d in drafts],
+        "members": [_user_brief(u) for u in _wa_members()],
+        "can_reply": has_permission("whatsapp.reply"),
+        "integration": _wa_integration_state(
+            _wa_integration_for(conv)),
+    })
+
+
+def _wa_send_integration_or_error(conv):
+    """A send needs a linked number row; without one refuse
+    with the guided setup message instead of crashing inside
+    the queue (web relies on the settings screen existing)."""
+    integration = _wa_integration_for(conv)
+    if integration is None:
+        return None, _err(
+            _wa_integration_state(None)["label_ar"], 422,
+            code="not_connected", suggest_template=False)
+    return integration, None
+
+def _wa_confirm_or_error(body, summary):
+    """Explicit-confirmation guard before ANY external send:
+    without confirm:true nothing is sent; the summary is what
+    the app shows in its confirmation dialog."""
+    if body.get("confirm") is True:
+        return None
+    return _err("يلزم تأكيد صريح قبل الإرسال للعميل", 400,
+                code="confirmation_required", summary=summary)
+
+
+def _wa_sent_response(message, conv, extra=None):
+    payload = {
+        "message": _wa_message_brief(message),
+        "conversation": _wa_conv_brief(conv, message),
+    }
+    if extra:
+        payload.update(extra)
+    resp = jsonify(payload)
+    resp.status_code = 201
+    return resp
+
+
+@bp.route("/whatsapp/conversations/<int:conv_id>/reply",
+          methods=["POST"])
+def whatsapp_conversation_reply(conv_id):
+    denied = _whatsapp_access_or_error(write=True)
+    if denied:
+        return denied
+    from app.services import whatsapp_inbox as inbox
+    from app.services.whatsapp_foundation import WhatsAppError
+    conv = _wa_conv_or_none(conv_id)
+    if conv is None:
+        return _err("conversation not found", 404)
+    body = request.get_json(silent=True) or {}
+    text = (body.get("body") or "").strip()
+    if not text:
+        return _err("اكتب الرسالة أولًا.", 400)
+    window = _wa_window(conv)
+    if not window["open"]:
+        # Clear refusal + template suggestion, exactly like web:
+        # free text outside the 24h window never goes out.
+        from app.models import WhatsAppTemplate
+        templates = (WhatsAppTemplate.query.filter_by(
+            company_id=g.active_company.id, status="APPROVED")
+            .order_by(WhatsAppTemplate.name).all())
+        return _err(window["label_ar"], 422,
+                    code="window_closed", window=window,
+                    suggest_template=True,
+                    templates=[_wa_template_brief(t)
+                               for t in templates])
+    denied_confirm = _wa_confirm_or_error(body, {
+        "to_name": conv.display_name, "wa_id": conv.wa_id,
+        "body": text, "kind": "text", "window": window})
+    if denied_confirm:
+        return denied_confirm
+    integration, denied_integration = \
+        _wa_send_integration_or_error(conv)
+    if denied_integration:
+        return denied_integration
+    try:
+        message = inbox.send_text(
+            conv, integration, text,
+            actor_id=current_user.id,
+            force=body.get("force") is True)
+    except WhatsAppError as exc:
+        db.session.rollback()
+        return _err(str(exc), 422, code="send_refused",
+                    window=_wa_window(conv),
+                    suggest_template=not _wa_window(conv)["open"])
+    inbox.release_typing(conv, current_user.id)
+    return _wa_sent_response(message, conv)
+
+
+@bp.route("/whatsapp/conversations/<int:conv_id>/send-template",
+          methods=["POST"])
+def whatsapp_conversation_send_template(conv_id):
+    denied = _whatsapp_access_or_error(write=True)
+    if denied:
+        return denied
+    from app.models import WhatsAppTemplate
+    from app.services import whatsapp_inbox as inbox
+    from app.services.whatsapp_foundation import WhatsAppError
+    conv = _wa_conv_or_none(conv_id)
+    if conv is None:
+        return _err("conversation not found", 404)
+    body = request.get_json(silent=True) or {}
+    try:
+        template_id = int(body.get("template_id"))
+    except (TypeError, ValueError):
+        return _err("اختر قالبًا معتمدًا أولًا.", 400)
+    template = WhatsAppTemplate.query.filter_by(
+        id=template_id, company_id=g.active_company.id).first()
+    if template is None:
+        return _err("القالب غير موجود في شركتك.", 404)
+    params = body.get("params") or []
+    if not isinstance(params, list):
+        return _err("params must be a list", 400)
+    params = [str(p).strip() for p in params]
+    rendered = template.body_text()
+    for i, value in enumerate(params, start=1):
+        rendered = rendered.replace("{{%d}}" % i, value)
+    denied_confirm = _wa_confirm_or_error(body, {
+        "to_name": conv.display_name, "wa_id": conv.wa_id,
+        "kind": "template", "template_id": template.id,
+        "template_name": template.name,
+        "template_title_ar": template.title_ar or template.name,
+        "params": params, "body": rendered,
+        "window": _wa_window(conv)})
+    if denied_confirm:
+        return denied_confirm
+    try:
+        # send_template itself refuses non-APPROVED templates,
+        # missing variables, opt-out/blocked/test-mode — the
+        # same guards as web, reused not copied.
+        integration, denied_integration = \
+            _wa_send_integration_or_error(conv)
+        if denied_integration:
+            return denied_integration
+        message = inbox.send_template(
+            conv, integration, template,
+            params=params, actor_id=current_user.id,
+            force=body.get("force") is True)
+    except WhatsAppError as exc:
+        db.session.rollback()
+        return _err(str(exc), 422, code="send_refused")
+    return _wa_sent_response(message, conv)
+
+
+@bp.route("/whatsapp/conversations/<int:conv_id>/drafts/"
+          "<int:draft_id>/approve", methods=["POST"])
+def whatsapp_draft_approve(conv_id, draft_id):
+    """Human approves (optionally edited) an AI draft. Nothing
+    is sent before this call, and even here the explicit
+    confirmation guard + the 24h window (inside approve_draft →
+    send_text) apply."""
+    denied = _whatsapp_access_or_error(write=True)
+    if denied:
+        return denied
+    from app.models import WhatsAppAiDraft
+    from app.services.whatsapp_ai import approve_draft
+    from app.services.whatsapp_foundation import WhatsAppError
+    conv = _wa_conv_or_none(conv_id)
+    if conv is None:
+        return _err("conversation not found", 404)
+    draft = WhatsAppAiDraft.query.filter_by(
+        id=draft_id, company_id=g.active_company.id,
+        conversation_id=conv.id).first()
+    if draft is None:
+        return _err("draft not found", 404)
+    body = request.get_json(silent=True) or {}
+    text = (body.get("body") or draft.body or "").strip()
+    denied_confirm = _wa_confirm_or_error(body, {
+        "to_name": conv.display_name, "wa_id": conv.wa_id,
+        "kind": "ai_draft", "draft_id": draft.id, "body": text,
+        "edited": text != (draft.body or "").strip(),
+        "window": _wa_window(conv)})
+    if denied_confirm:
+        return denied_confirm
+    try:
+        integration, denied_integration = \
+            _wa_send_integration_or_error(conv)
+        if denied_integration:
+            return denied_integration
+        approve_draft(draft, integration,
+                      actor_id=current_user.id,
+                      body=text or None)
+    except WhatsAppError as exc:
+        db.session.rollback()
+        return _err(str(exc), 422, code="send_refused",
+                    window=_wa_window(conv),
+                    suggest_template=not _wa_window(conv)["open"])
+    from app.models import WhatsAppMessage
+    message = (db.session.get(WhatsAppMessage,
+                              draft.sent_message_id)
+               if draft.sent_message_id else None)
+    return jsonify({
+        "draft": _wa_draft_brief(draft),
+        "message": (_wa_message_brief(message)
+                    if message is not None else None),
+        "conversation": _wa_conv_brief(conv, message),
+    })
+
+
+@bp.route("/whatsapp/conversations/<int:conv_id>/drafts/"
+          "<int:draft_id>/reject", methods=["POST"])
+def whatsapp_draft_reject(conv_id, draft_id):
+    """Ignore a draft: human decision, no external send."""
+    denied = _whatsapp_access_or_error(write=True)
+    if denied:
+        return denied
+    from app.models import WhatsAppAiDraft
+    from app.services.whatsapp_ai import reject_draft
+    from app.services.whatsapp_foundation import WhatsAppError
+    conv = _wa_conv_or_none(conv_id)
+    if conv is None:
+        return _err("conversation not found", 404)
+    draft = WhatsAppAiDraft.query.filter_by(
+        id=draft_id, company_id=g.active_company.id,
+        conversation_id=conv.id).first()
+    if draft is None:
+        return _err("draft not found", 404)
+    try:
+        reject_draft(draft, actor_id=current_user.id)
+    except WhatsAppError as exc:
+        db.session.rollback()
+        return _err(str(exc), 422, code="draft_refused")
+    return jsonify({"draft": _wa_draft_brief(draft)})
+
+
+@bp.route("/whatsapp/conversations/<int:conv_id>/assign",
+          methods=["POST"])
+def whatsapp_conversation_assign(conv_id):
+    denied = _whatsapp_access_or_error(write=True)
+    if denied:
+        return denied
+    from app.services import whatsapp_inbox as inbox
+    from app.services.whatsapp_foundation import WhatsAppError
+    conv = _wa_conv_or_none(conv_id)
+    if conv is None:
+        return _err("conversation not found", 404)
+    body = request.get_json(silent=True) or {}
+    raw = body.get("assigned_to_id")
+    if raw is not None:
+        try:
+            raw = int(raw)
+        except (TypeError, ValueError):
+            return _err("assigned_to_id must be an integer "
+                        "or null", 400)
+    try:
+        # assign_conversation validates company membership and
+        # notifies the assignee — same path as web.
+        inbox.assign_conversation(conv, raw,
+                                  actor_id=current_user.id)
+    except WhatsAppError as exc:
+        db.session.rollback()
+        return _err(str(exc), 422, code="assign_refused")
+    assignee = (db.session.get(User, conv.assigned_to_id)
+                if conv.assigned_to_id else None)
+    return jsonify({"conversation": _wa_conv_brief(
+        conv, None, assignee)})
+
+
+@bp.route("/whatsapp/conversations/<int:conv_id>/notes",
+          methods=["POST"])
+def whatsapp_conversation_add_note(conv_id):
+    """Internal note — staff only, never sent to the customer."""
+    denied = _whatsapp_access_or_error(write=True)
+    if denied:
+        return denied
+    from app.models import WhatsAppInternalNote
+    conv = _wa_conv_or_none(conv_id)
+    if conv is None:
+        return _err("conversation not found", 404)
+    body = request.get_json(silent=True) or {}
+    text = (body.get("body") or "").strip()
+    if not text:
+        return _err("اكتب الملاحظة أولًا.", 400)
+    note = WhatsAppInternalNote(
+        company_id=g.active_company.id, conversation_id=conv.id,
+        body=text[:4000], author_id=current_user.id)
+    db.session.add(note)
+    db.session.commit()
+    return jsonify({"note": {
+        "id": note.id, "body": note.body,
+        "author": _user_brief(current_user),
+        "created_at": _iso(note.created_at)}}), 201
 
 
 @bp.route("/projects", methods=["GET"])

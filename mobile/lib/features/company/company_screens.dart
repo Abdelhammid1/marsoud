@@ -3,9 +3,9 @@
 // CRM is visible and real in this batch: leads (existing) +
 // customers (new /api/v1/customers). Invoices + collection are
 // real since MARSOUD-MOBILE-INVOICES-01 (features/invoices/).
-// WhatsApp / contracts get honest guided screens (no fake data)
-// that route to the closest live work today, until their API
-// batches land.
+// WhatsApp is real since MARSOUD-MOBILE-WHATSAPP-01
+// (features/whatsapp/). Contracts get an honest guided screen
+// (no fake data) until their API batch lands.
 // «المزيد» lists every Marsoud module; each card opens a live
 // screen or its guided module screen — never a dead card.
 import 'package:flutter/material.dart';
@@ -327,17 +327,6 @@ class _ModuleInfo {
 }
 
 const _modules = <String, _ModuleInfo>{
-  'whatsapp': _ModuleInfo(
-    'واتساب الأعمال',
-    'محادثات عملائك مربوطة بالليد والعميل، مع قوالب ورد ذكي باعتمادك.',
-    Icons.chat_bubble_outline,
-    'الوحدة تعمل على الويب الآن، وصندوق الموبايل في الدفعة التالية. إلى أن يصل، تابع عملاءك من هنا:',
-    [
-      ('العملاء المحتملون', 'متابعات وأنشطة الليدز', Icons.track_changes_outlined, '/leads'),
-      ('العملاء', 'بيانات وأرصدة عملائك', Icons.people_outline, '/customers'),
-      ('الإشعارات', 'تنبيهات مرصود الحالية', Icons.notifications_none, '/notifications'),
-    ],
-  ),
   'contracts': _ModuleInfo(
     'العقود وتشغيل المشاريع',
     'سبرنتات وقبول العميل ودفعات ومحاضر قبول، بحارس تأكيد قبل أي إجراء خارجي.',
