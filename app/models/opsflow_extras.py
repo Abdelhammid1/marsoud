@@ -113,6 +113,9 @@ class NotificationKind(str, enum.Enum):
     # number-quality alert (internal bell; NEW_LEAD covers new leads).
     WHATSAPP_MESSAGE = "WHATSAPP_MESSAGE"
     WHATSAPP_QUALITY = "WHATSAPP_QUALITY"
+    # MARSOUD-WHATSAPP-AI-01 (batch 4) — smart-reply draft ready /
+    # handoff to a human / angry-customer escalation / quota stop.
+    WHATSAPP_AI = "WHATSAPP_AI"
 
 
 class Notification(db.Model):
