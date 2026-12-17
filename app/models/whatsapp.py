@@ -82,6 +82,22 @@ class WhatsAppConversation(db.Model):
                                 index=True)
     unread_count = db.Column(db.Integer, default=0, nullable=False)
     opt_out_at = db.Column(db.DateTime, nullable=True)
+    # MARSOUD-WHATSAPP-INBOX-01 (batch 2)
+    tags_json = db.Column(db.Text, nullable=True)
+    department = db.Column(db.String(80), nullable=True, index=True)
+    source_label = db.Column(db.String(80), nullable=True, index=True)
+    first_inbound_at = db.Column(db.DateTime, nullable=True)
+    first_response_at = db.Column(db.DateTime, nullable=True)
+    sla_due_at = db.Column(db.DateTime, nullable=True, index=True)
+    sla_escalated_at = db.Column(db.DateTime, nullable=True)
+    typing_user_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                               nullable=True)
+    typing_until = db.Column(db.DateTime, nullable=True)
+    lock_user_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                             nullable=True)
+    lock_until = db.Column(db.DateTime, nullable=True)
+    welcome_sent_at = db.Column(db.DateTime, nullable=True)
+    ooo_sent_at = db.Column(db.DateTime, nullable=True)
     is_blocked = db.Column(db.Boolean, default=False, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow,
                            nullable=False)
@@ -100,6 +116,24 @@ class WhatsAppConversation(db.Model):
     @property
     def status_badge_class(self):
         return CONV_STATUS_BADGES.get(self.status, "badge-gray")
+
+    @property
+    def tags(self):
+        import json as _json
+        try:
+            return _json.loads(self.tags_json or "[]") or []
+        except (ValueError, TypeError):
+            return []
+
+    @tags.setter
+    def tags(self, value):
+        import json as _json
+        clean = []
+        for tag in value or []:
+            tag = str(tag).strip()[:40]
+            if tag and tag not in clean:
+                clean.append(tag)
+        self.tags_json = _json.dumps(clean[:20], ensure_ascii=False)
 
     @property
     def display_name(self):
@@ -136,6 +170,12 @@ class WhatsAppMessage(db.Model):
     media_mime = db.Column(db.String(80), nullable=True)
     media_caption = db.Column(db.Text, nullable=True)
     template_name = db.Column(db.String(120), nullable=True)
+    template_params_json = db.Column(db.Text, nullable=True)
+    # Private media storage (batch 2): relative path under the app
+    # instance dir, never a public static URL.
+    media_path = db.Column(db.String(300), nullable=True)
+    media_filename = db.Column(db.String(200), nullable=True)
+    media_size = db.Column(db.Integer, nullable=True)
     # Button / list reply payload (stored + linked; actions = batch 3)
     button_id = db.Column(db.String(200), nullable=True)
     button_title = db.Column(db.String(300), nullable=True)
@@ -247,3 +287,158 @@ class WhatsAppAuditEvent(db.Model):
     detail = db.Column(db.String(500), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow,
                            nullable=False, index=True)
+
+
+# ─── MARSOUD-WHATSAPP-INBOX-01 (Abdelhamid 2026-12-17) batch 2 ───
+TEMPLATE_STATUS_LABELS_AR = {
+    "APPROVED": "معتمد وجاهز للإرسال",
+    "PENDING": "بانتظار اعتماد Meta",
+    "REJECTED": "رفضته Meta — عدّله وحاول مجددًا",
+    "PAUSED": "موقوف مؤقتًا من Meta",
+    "DISABLED": "معطّل من Meta",
+    "DRAFT": "مسودة عندنا، لم تُرسل للاعتماد بعد",
+}
+TEMPLATE_CATEGORY_LABELS_AR = {
+    "UTILITY": "خدمة (متابعة طلب/فاتورة/موعد)",
+    "MARKETING": "تسويق",
+    "AUTHENTICATION": "رمز تحقق",
+}
+
+
+class WhatsAppTemplate(db.Model):
+    """Meta message template mirrored per company/number: name,
+    language, category, approval status, components (body/header/
+    footer/buttons incl. quick-reply/URL/phone) and described
+    variables. Created in Marsoud and submitted to Meta for
+    approval, or synced down from Meta."""
+    __tablename__ = "whatsapp_templates"
+    __table_args__ = (
+        db.UniqueConstraint("company_id", "integration_id", "name",
+                            "language",
+                            name="uq_wa_template_company_number_name_lang"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    integration_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_integrations.id"),
+        nullable=True, index=True)
+    meta_id = db.Column(db.String(80), nullable=True)
+    name = db.Column(db.String(120), nullable=False, index=True)
+    language = db.Column(db.String(16), default="ar", nullable=False)
+    category = db.Column(db.String(24), default="UTILITY",
+                         nullable=False)
+    status = db.Column(db.String(24), default="DRAFT", nullable=False,
+                       index=True)
+    components_json = db.Column(db.Text, nullable=True)
+    variables_json = db.Column(db.Text, nullable=True)
+    rejected_reason = db.Column(db.String(500), nullable=True)
+    source = db.Column(db.String(20), default="marsoud",
+                       nullable=False)  # marsoud / meta / pack
+    last_synced_at = db.Column(db.DateTime, nullable=True)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                              nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           onupdate=datetime.utcnow, nullable=False)
+
+    @property
+    def status_label_ar(self):
+        return TEMPLATE_STATUS_LABELS_AR.get(
+            (self.status or "").upper(), "حالة غير معروفة بعد")
+
+    @property
+    def category_label_ar(self):
+        return TEMPLATE_CATEGORY_LABELS_AR.get(
+            (self.category or "").upper(), self.category or "")
+
+    def components(self):
+        import json as _json
+        try:
+            return _json.loads(self.components_json or "[]") or []
+        except (ValueError, TypeError):
+            return []
+
+    def variables(self):
+        import json as _json
+        try:
+            return _json.loads(self.variables_json or "[]") or []
+        except (ValueError, TypeError):
+            return []
+
+    def body_text(self):
+        for comp in self.components():
+            if (comp.get("type") or "").upper() == "BODY":
+                return comp.get("text") or ""
+        return ""
+
+    def buttons(self):
+        for comp in self.components():
+            if (comp.get("type") or "").upper() == "BUTTONS":
+                return comp.get("buttons") or []
+        return []
+
+
+class WhatsAppSendQueue(db.Model):
+    """Outbound send queue with retry + dead-letter. Every manual
+    send lands here first; the worker (cron + immediate attempt)
+    posts to Graph. After max attempts the row is dead-lettered
+    and can be re-queued by hand from the inbox."""
+    __tablename__ = "whatsapp_send_queue"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=True, index=True)
+    message_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_messages.id"),
+        nullable=True, index=True)
+    integration_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_integrations.id"),
+        nullable=True, index=True)
+    payload_json = db.Column(db.Text, nullable=False)
+    status = db.Column(db.String(16), default="queued",
+                       nullable=False, index=True)
+    attempts = db.Column(db.Integer, default=0, nullable=False)
+    max_attempts = db.Column(db.Integer, default=5, nullable=False)
+    next_attempt_at = db.Column(db.DateTime, nullable=True,
+                                index=True)
+    last_error = db.Column(db.Text, nullable=True)
+    error_code = db.Column(db.String(40), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           onupdate=datetime.utcnow, nullable=False)
+
+
+class WhatsAppInternalNote(db.Model):
+    """Staff-only note on a conversation (never sent to customer)."""
+    __tablename__ = "whatsapp_internal_notes"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=False, index=True)
+    body = db.Column(db.Text, nullable=False)
+    author_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                          nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)
+
+
+class WhatsAppQuickReply(db.Model):
+    """Company canned reply (رد جاهز) inserted into the composer."""
+    __tablename__ = "whatsapp_quick_replies"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    title = db.Column(db.String(120), nullable=False)
+    body = db.Column(db.Text, nullable=False)
+    department = db.Column(db.String(80), nullable=True)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                              nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)

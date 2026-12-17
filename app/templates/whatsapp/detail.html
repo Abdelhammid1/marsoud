@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% block page_title %}محادثة {{ conv.display_name }}{% endblock %}
+{% block content %}
+{# MARSOUD-WHATSAPP-INBOX-01 — thread: visible 24h window +
+   countdown, one primary reply action, template/media/advanced
+   folded, AJAX reply + typing heartbeat, big touch targets. #}
+<div class="max-w-4xl mx-auto space-y-4">
+  <div class="flex items-center justify-between flex-wrap gap-2">
+    <div>
+      <h2 class="text-xl font-bold">{{ conv.display_name }}</h2>
+      <p class="text-xs text-slate-500" dir="ltr">{{ conv.wa_id }}</p>
+      <p class="text-xs text-slate-500">
+        <span class="badge {{ conv.status_badge_class }}">{{ conv.status_label_ar }}</span>
+        {% if conv.lead %}· عميل محتمل: {{ conv.lead.client_name }}{% endif %}
+        {% if conv.customer %}· عميل: {{ conv.customer.name }}{% endif %}
+        {% if conv.department %}· قسم {{ conv.department }}{% endif %}
+        {% for t in conv.tags %}<span class="badge badge-gray">{{ t }}</span>{% endfor %}
+      </p>
+    </div>
+    <a href="{{ url_for('whatsapp_inbox.index') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">← كل المحادثات</a>
+  </div>
+
+  <div class="rounded-lg border p-3 text-sm {% if window.open %}border-emerald-200 bg-emerald-50 text-emerald-900{% else %}border-amber-200 bg-amber-50 text-amber-900{% endif %}">
+    <b>{% if window.open %}🟢{% else %}🟠{% endif %} {{ window.label_ar }}</b>
+    {% if window.open %}<span id="wa-countdown" data-seconds="{{ window.seconds_left }}"></span>{% endif %}
+    {% if conv.sla_due_at and not conv.first_response_at %}
+      <div class="text-xs mt-1">مهلة أول رد: {{ conv.sla_due_at | company_dt('%Y-%m-%d %H:%M') }}{% if conv.sla_escalated_at %} — تم التصعيد للمديرين لتأخر الرد{% endif %}</div>
+    {% endif %}
+    {% if typing_holder %}<div class="text-xs mt-1">✍️ {{ typing_holder.full_name }} بيرد على المحادثة دي دلوقتي.</div>{% endif %}
+  </div>
+
+  <div id="wa-thread" class="card p-4 space-y-3 max-h-[55vh] overflow-y-auto">
+    {% for m in messages %}
+    <div class="flex {% if m.direction=='out' %}justify-start{% else %}justify-end{% endif %}">
+      <div class="max-w-[85%] sm:max-w-[70%] rounded-2xl px-4 py-3 {% if m.direction=='out' %}bg-emerald-100{% else %}bg-slate-100{% endif %}">
+        {% if m.msg_type in ('image','video','document','audio') and (m.media_path or m.media_id) %}
+          <a class="font-semibold underline" href="{{ url_for('whatsapp_inbox.media_download', conv_id=conv.id, message_id=m.id, t=media_token(m.id)) }}">📎 {{ m.media_filename or 'مرفق' }}</a>
+        {% endif %}
+        {% if m.body %}<div class="whitespace-pre-wrap break-words">{{ m.body }}</div>{% endif %}
+        {% if m.button_title and m.button_title != m.body %}<div class="text-xs">زر: {{ m.button_title }}</div>{% endif %}
+        <div class="text-[11px] text-slate-500 mt-1">
+          {{ m.created_at | company_dt('%Y-%m-%d %H:%M') }}
+          {% if m.direction=='out' %}· {{ m.status_label_ar }}{% if m.template_name %} · قالب معتمد{% endif %}{% endif %}
+        </div>
+        {% if m.status=='failed' and m.error_message %}
+        <div class="text-xs text-rose-700 mt-1">سبب الفشل: {{ m.error_message }}</div>
+        {% endif %}
+      </div>
+    </div>
+    {% else %}
+    <p class="text-sm text-slate-500 text-center py-6">لا رسائل بعد. {% if window.open %}اكتب أول رد تحت.{% else %}ابدأ بقالب معتمد من القسم اللي تحت، وبعد رد العميل تقدر ترد بنص حر.{% endif %}</p>
+    {% endfor %}
+  </div>
+
+  {% if can_reply %}
+  {% if window.open %}
+  <form id="wa-reply-form" method="POST" action="{{ url_for('whatsapp_inbox.reply', conv_id=conv.id) }}" class="card p-4 space-y-2">
+    <label class="block text-sm font-bold" for="wa-body">ردّك على العميل</label>
+    {% if quick_replies %}
+    <select id="wa-quick" class="input w-full min-h-[48px]">
+      <option value="">رد جاهز… (اختياري)</option>
+      {% for r in quick_replies %}<option value="{{ r.body }}">{{ r.title }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    <textarea id="wa-body" name="body" rows="3" class="input w-full" placeholder="اكتب رسالتك هنا…"></textarea>
+    <p id="wa-reply-error" class="text-sm text-rose-700 hidden"></p>
+    <button class="btn btn-primary w-full sm:w-auto min-h-[52px] px-8 text-base">إرسال الرد</button>
+  </form>
+  {% else %}
+  <div class="card p-4 text-sm text-slate-600">
+    الرد بنص حر مقفول دلوقتي لانتهاء مهلة الـ24 ساعة. استخدم قالبًا معتمدًا تحت — وبمجرد ما العميل يرد، هيتفتح الرد الحر.
+  </div>
+  {% endif %}
+
+  <details class="card p-4" {% if not window.open %}open{% endif %}>
+    <summary class="font-bold cursor-pointer py-2">إرسال قالب معتمد{% if not window.open %} (الطريقة المتاحة دلوقتي){% endif %}</summary>
+    {% if templates %}
+    <form method="POST" action="{{ url_for('whatsapp_inbox.send_template', conv_id=conv.id) }}" class="space-y-3 pt-3">
+      <select name="template_id" id="wa-template" class="input w-full min-h-[48px]" required>
+        <option value="">اختر القالب…</option>
+        {% for t in templates %}
+        <option value="{{ t.id }}" data-vars='{{ t.variables() | tojson }}' data-body="{{ t.body_text() }}">{{ t.name }} ({{ t.language }}) — {{ t.status_label_ar }}</option>
+        {% endfor %}
+      </select>
+      <p id="wa-template-preview" class="text-sm bg-slate-50 rounded p-3 whitespace-pre-wrap hidden"></p>
+      <div id="wa-template-params" class="space-y-2"></div>
+      <button class="btn btn-primary min-h-[52px] px-8">إرسال القالب</button>
+    </form>
+    {% else %}
+    <p class="text-sm text-slate-600 pt-2">لا توجد قوالب معتمدة بعد.
+      {% if can_manage %}<a class="font-bold underline" href="{{ url_for('whatsapp_inbox.templates') }}">قدّم حزمة القوالب العربية الجاهزة لاعتماد Meta من هنا</a> أو زامِن قوالبك الحالية.{% else %}اطلب من مديرك تقديم قوالب للاعتماد.{% endif %}
+    </p>
+    {% endif %}
+  </details>
+
+  {% if window.open %}
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">إرسال مرفق (صورة / PDF / صوت)</summary>
+    <form method="POST" enctype="multipart/form-data" action="{{ url_for('whatsapp_inbox.send_media', conv_id=conv.id) }}" class="space-y-3 pt-3">
+      <input type="file" name="file" class="input w-full min-h-[48px]" accept="image/*,application/pdf,audio/*,video/mp4" required>
+      <input type="text" name="caption" class="input w-full min-h-[48px]" placeholder="تعليق على المرفق (اختياري)">
+      <button class="btn btn-secondary min-h-[52px] px-8">إرسال المرفق</button>
+    </form>
+  </details>
+  {% endif %}
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">تنظيم المحادثة (مسؤول / حالة / وسوم / ربط)</summary>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3">
+      <form method="POST" action="{{ url_for('whatsapp_inbox.assign', conv_id=conv.id) }}" class="space-y-2">
+        <label class="text-sm font-semibold">المسؤول عن الرد</label>
+        <select name="assigned_to_id" class="input w-full min-h-[48px]">
+          <option value="">بدون مسؤول</option>
+          {% for m in members %}<option value="{{ m.id }}" {% if conv.assigned_to_id==m.id %}selected{% endif %}>{{ m.full_name }}</option>{% endfor %}
+        </select>
+        <button class="btn btn-secondary min-h-[48px] px-6">حفظ المسؤول</button>
+      </form>
+      <form method="POST" action="{{ url_for('whatsapp_inbox.set_status', conv_id=conv.id) }}" class="space-y-2">
+        <label class="text-sm font-semibold">حالة المحادثة</label>
+        <select name="status" class="input w-full min-h-[48px]">
+          <option value="open" {% if conv.status=='open' %}selected{% endif %}>مفتوحة</option>
+          <option value="pending" {% if conv.status=='pending' %}selected{% endif %}>بانتظار العميل</option>
+          <option value="resolved" {% if conv.status=='resolved' %}selected{% endif %}>مغلقة</option>
+        </select>
+        <button class="btn btn-secondary min-h-[48px] px-6">حفظ الحالة</button>
+      </form>
+      <form method="POST" action="{{ url_for('whatsapp_inbox.set_tags', conv_id=conv.id) }}" class="space-y-2">
+        <label class="text-sm font-semibold">وسوم (افصل بفاصلة)</label>
+        <input type="text" name="tags" value="{{ conv.tags | join(', ') }}" class="input w-full min-h-[48px]" placeholder="مثال: مهم, متابعة سعر">
+        <button class="btn btn-secondary min-h-[48px] px-6">حفظ الوسوم</button>
+      </form>
+      <form method="POST" action="{{ url_for('whatsapp_inbox.link', conv_id=conv.id) }}" class="space-y-2">
+        <label class="text-sm font-semibold">ربط بعميل محتمل / عميل</label>
+        <select name="lead_id" class="input w-full min-h-[48px]">
+          <option value="">عميل محتمل…</option>
+          {% for l in leads %}<option value="{{ l.id }}" {% if conv.lead_id==l.id %}selected{% endif %}>{{ l.client_name }}</option>{% endfor %}
+        </select>
+        <select name="customer_id" class="input w-full min-h-[48px]">
+          <option value="">عميل…</option>
+          {% for c in customers %}<option value="{{ c.id }}" {% if conv.customer_id==c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+        </select>
+        <button class="btn btn-secondary min-h-[48px] px-6">حفظ الربط</button>
+      </form>
+    </div>
+  </details>
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">ملاحظات داخلية (لا تصل للعميل) — {{ notes | length }}</summary>
+    <div class="space-y-2 pt-3">
+      {% for n in notes %}
+      <div class="bg-amber-50 border border-amber-100 rounded p-3 text-sm whitespace-pre-wrap">{{ n.body }}
+        <div class="text-[11px] text-slate-500">{{ n.created_at | company_dt('%Y-%m-%d %H:%M') }}</div>
+      </div>
+      {% else %}<p class="text-sm text-slate-500">لا ملاحظات بعد.</p>{% endfor %}
+      <form method="POST" action="{{ url_for('whatsapp_inbox.add_note', conv_id=conv.id) }}" class="space-y-2">
+        <textarea name="body" rows="2" class="input w-full" placeholder="ملاحظة لفريقك عن العميل ده…"></textarea>
+        <button class="btn btn-secondary min-h-[48px] px-6">إضافة ملاحظة</button>
+      </form>
+    </div>
+  </details>
+  {% endif %}
+</div>
+<script>
+(function(){
+  var cd=document.getElementById('wa-countdown');
+  if(cd){var left=parseInt(cd.dataset.seconds||'0',10);
+    function tick(){if(left<=0){cd.textContent='(انتهت المهلة — حدّث الصفحة)';return;}
+      var h=Math.floor(left/3600),m=Math.floor(left%3600/60),s=left%60;
+      cd.textContent='— العدّاد: '+h+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');left--;}
+    tick();setInterval(tick,1000);}
+  var thread=document.getElementById('wa-thread');
+  if(thread)thread.scrollTop=thread.scrollHeight;
+  var quick=document.getElementById('wa-quick'),body=document.getElementById('wa-body');
+  if(quick&&body)quick.addEventListener('change',function(){if(quick.value)body.value=quick.value;});
+  var typingTimer=null;
+  if(body)body.addEventListener('input',function(){
+    if(typingTimer)return;
+    fetch("{{ url_for('whatsapp_inbox.typing', conv_id=conv.id) }}",{method:'POST',headers:{'X-Requested-With':'fetch'}}).catch(function(){});
+    typingTimer=setTimeout(function(){typingTimer=null;},30000);});
+  var form=document.getElementById('wa-reply-form');
+  if(form)form.addEventListener('submit',function(ev){
+    ev.preventDefault();
+    var err=document.getElementById('wa-reply-error');
+    fetch(form.action,{method:'POST',body:new FormData(form),
+      headers:{'X-Requested-With':'fetch','Accept':'application/json'}})
+    .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})
+    .then(function(res){
+      if(!res.ok||res.d.ok===false){err.textContent=res.d.error||'تعذّر الإرسال — حاول مجددًا.';err.classList.remove('hidden');return;}
+      var div=document.createElement('div');div.className='flex justify-start';
+      div.innerHTML='<div class="max-w-[85%] sm:max-w-[70%] rounded-2xl px-4 py-3 bg-emerald-100"><div class="whitespace-pre-wrap break-words"></div><div class="text-[11px] text-slate-500 mt-1"></div></div>';
+      div.querySelector('.whitespace-pre-wrap').textContent=res.d.body||'';
+      div.querySelector('.text-\\[11px\\]').textContent=res.d.status_label||'';
+      thread.appendChild(div);thread.scrollTop=thread.scrollHeight;
+      body.value='';err.classList.add('hidden');})
+    .catch(function(){form.submit();});});
+  var sel=document.getElementById('wa-template');
+  if(sel)sel.addEventListener('change',function(){
+    var opt=sel.options[sel.selectedIndex];
+    var preview=document.getElementById('wa-template-preview');
+    var box=document.getElementById('wa-template-params');box.innerHTML='';
+    if(!opt.value){preview.classList.add('hidden');return;}
+    preview.textContent=opt.dataset.body||'';preview.classList.remove('hidden');
+    var vars=[];try{vars=JSON.parse(opt.dataset.vars||'[]');}catch(e){}
+    vars.forEach(function(v){
+      var label=document.createElement('label');label.className='block text-sm font-semibold';
+      label.textContent=v.label_ar||('قيمة '+v.index);
+      var input=document.createElement('input');input.type='text';input.required=true;
+      input.name='param_'+v.index;input.className='input w-full min-h-[48px]';
+      box.appendChild(label);box.appendChild(input);});});
+})();
+</script>
+{% endblock %}

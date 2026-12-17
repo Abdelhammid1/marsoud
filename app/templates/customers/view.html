@@ -7,6 +7,11 @@
   {% include "_contact_strip.html" %}
 {% endwith %}
 
+{% if has_permission('whatsapp.reply') and customer.phone %}
+<form method="POST" action="{{ url_for('whatsapp_inbox.start_customer', customer_id=customer.id) }}" class="mb-4">
+  <button class="btn btn-primary min-h-[48px] px-6">💬 بدء محادثة واتساب في مرصود</button>
+</form>
+{% endif %}
 <div class="grid grid-cols-3 gap-4">
   <div class="card p-6 col-span-2">
     {% if customer_projects %}

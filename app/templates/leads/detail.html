@@ -162,6 +162,11 @@ function p11Log(){
           {% set _lead_wa = 'مرحباً ' ~ lead.client_name ~ '، معك فريق ' ~ g.active_company.name ~ ' بخصوص طلبك (' ~ lead.service_needed ~ ').' %}
           <a href="{{ wa_username_url(lead.whatsapp_username, _lead_wa) or build_wa_url(lead.phone, _lead_wa) }}" target="_blank" rel="noopener"
              class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">💬 واتساب</a>
+          {% if has_permission('whatsapp.reply') %}
+          <form method="POST" action="{{ url_for('whatsapp_inbox.start_lead', lead_id=lead.id) }}" class="inline">
+            <button class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 min-h-[32px]">محادثة في مرصود</button>
+          </form>
+          {% endif %}
           {% endif %}
         </div>
         <div class="text-sm text-slate-500 mt-1">{{ lead.service_needed }}</div>

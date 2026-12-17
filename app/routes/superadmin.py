@@ -2320,7 +2320,9 @@ def client_portal_toggle(company_id):
 @superadmin_required
 def whatsapp_index():
     from app.services.whatsapp_foundation import superadmin_overview
+    from app.services.whatsapp_inbox import superadmin_inbox_stats
     rows = superadmin_overview()
+    inbox_stats = superadmin_inbox_stats()
     stats = {
         "companies": len(rows),
         "connected": sum(1 for r in rows if r["connected"]),
@@ -2330,7 +2332,7 @@ def whatsapp_index():
         "disabled": sum(1 for r in rows if r["superadmin_disabled"]),
     }
     return render_template("admin/whatsapp.html", rows=rows,
-                           stats=stats)
+                           stats=stats, inbox_stats=inbox_stats)
 
 
 @bp.route("/whatsapp/<int:company_id>/toggle", methods=["POST"])
