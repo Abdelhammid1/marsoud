@@ -12,20 +12,20 @@ class MobileExtrasRepository {
   MobileExtrasRepository(this._api);
 
   // ─── Leads ────────────────────────────────────────────────
-  Future<Map<String, dynamic>> leads({String? status}) async {
-    final url = (status != null && status.isNotEmpty)
-        ? '/api/v1/my/leads?status=$status'
-        : '/api/v1/my/leads';
-    return (await _api.get(url)) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> leads({String? status}) {
+    // MARSOUD-MOBILE-OFFLINE-01 — cached read; the status filter
+    // goes through query so it joins the cache signature (a
+    // filtered list never serves as the unfiltered one offline).
+    return _api.getCached('leads', '/api/v1/my/leads', query: {
+      if (status != null && status.isNotEmpty) 'status': status,
+    });
   }
 
-  Future<Map<String, dynamic>> leadStages() async =>
-      (await _api.get('/api/v1/my/leads/stages'))
-          as Map<String, dynamic>;
+  Future<Map<String, dynamic>> leadStages() =>
+      _api.getCached('lead_stages', '/api/v1/my/leads/stages');
 
-  Future<Map<String, dynamic>> leadDetail(int leadId) async =>
-      (await _api.get('/api/v1/my/leads/$leadId'))
-          as Map<String, dynamic>;
+  Future<Map<String, dynamic>> leadDetail(int leadId) =>
+      _api.getCached('lead_$leadId', '/api/v1/my/leads/$leadId');
 
   Future<Map<String, dynamic>> changeLeadStatus(int leadId, {
     required String newStatus,
@@ -106,9 +106,9 @@ class MobileExtrasRepository {
       )) as Map<String, dynamic>;
 
   // ─── Meetings ─────────────────────────────────────────────
-  Future<Map<String, dynamic>> meetings({int days = 30}) async =>
-      (await _api.get('/api/v1/my/meetings?days=$days'))
-          as Map<String, dynamic>;
+  Future<Map<String, dynamic>> meetings({int days = 30}) =>
+      _api.getCached('home_meetings', '/api/v1/my/meetings',
+          query: {'days': days});
 
   Future<Map<String, dynamic>> createMeeting({
     required String title,

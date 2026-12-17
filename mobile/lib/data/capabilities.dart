@@ -27,7 +27,10 @@ final capabilitiesProvider =
     FutureProvider.autoDispose<MobileCapabilities>((ref) async {
   final session = ref.watch(authProvider).value;
   final api = ref.watch(apiClientProvider);
-  final data = await api.get('/api/v1/me') as Map<String, dynamic>;
+  // MARSOUD-MOBILE-OFFLINE-01 — cached (user+company isolated,
+  // 24h) so opening the app offline keeps the same tabs; the
+  // server still enforces access on every real call.
+  final data = await api.getCached('capabilities', '/api/v1/me');
   final accessRaw = (data['access'] as Map?) ?? const {};
   return MobileCapabilities(
     role: (data['role'] ?? session?.activeRole ?? 'employee').toString(),

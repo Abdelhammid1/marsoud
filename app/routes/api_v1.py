@@ -4100,6 +4100,171 @@ def task_comment(task_id):
     })
 
 
+# ─── Offline action queue (mobile) ──────────────────────────────
+# MARSOUD-MOBILE-OFFLINE-01 (Abdelhamid 2026-12-17) — batch 6
+# (final): basic offline for the mobile app. The phone caches the
+# last real read data locally (company+user isolated, cleared on
+# logout/company switch, 24h expiry — client-side) and may queue
+# ONLY low-risk, retry-safe actions while offline:
+#   task_status    — change a task's status
+#   task_comment   — internal comment on a task
+#   whatsapp_note  — internal note on a WhatsApp conversation
+# Each queued action carries a client idempotency key; the first
+# delivery executes through the SAME services and permission
+# checks as the online endpoints and records the result in
+# mobile_offline_actions. A retry with the same key returns the
+# recorded result with duplicate:true and never re-executes.
+# Everything else — payments, WhatsApp sends/templates/draft
+# approval, contract acceptance/delivery, manager approvals,
+# agent proposal execution — is refused here with a clear 422:
+# those require a live connection and their confirm:true guards,
+# and are never queued.
+_OFFLINE_FORBIDDEN_AR = (
+    "هذا الإجراء لا يُنفَّذ دون اتصال ولا يُحفظ في الطابور. "
+    "اتصل بالإنترنت أولًا ثم نفّذه من شاشته مع تأكيده.")
+
+
+def _offline_existing(key):
+    from app.models import MobileOfflineAction
+    return MobileOfflineAction.query.filter_by(
+        company_id=g.active_company.id,
+        user_id=current_user.id,
+        idempotency_key=key).first()
+
+
+def _offline_duplicate_response(row):
+    try:
+        result = json.loads(row.result_json or "{}")
+    except (ValueError, TypeError):
+        result = {}
+    return jsonify({"ok": True, "duplicate": True,
+                    "action_type": row.action_type,
+                    "result": result})
+
+
+@bp.route("/offline/actions", methods=["POST"])
+def offline_action():
+    """Execute one queued low-risk offline action, idempotently."""
+    from sqlalchemy.exc import IntegrityError
+    from app.models import MobileOfflineAction, OFFLINE_ACTION_TYPES
+
+    body = request.get_json(silent=True) or {}
+    action_type = (body.get("type") or "").strip()
+    key = (body.get("idempotency_key") or "").strip()
+    if action_type not in OFFLINE_ACTION_TYPES:
+        # Payments / WhatsApp sends / contract acceptance /
+        # approvals / anything unlisted: never queueable.
+        return _err(_OFFLINE_FORBIDDEN_AR, 422,
+                    code="offline_action_forbidden")
+    if not key or len(key) > 80:
+        return _err("idempotency_key is required", 400)
+
+    existing = _offline_existing(key)
+    if existing is not None:
+        return _offline_duplicate_response(existing)
+
+    # ── Validate + authorize exactly like the online endpoints,
+    #    before any write, so a refused action leaves no ledger
+    #    row and can be corrected/retried by the user online.
+    task = None
+    conv = None
+    if action_type in ("task_status", "task_comment"):
+        try:
+            task_id = int(body.get("task_id"))
+        except (TypeError, ValueError):
+            return _err("task_id is required", 400)
+        task = db.session.get(Task, task_id)
+        if not task or task.company_id != g.active_company.id:
+            return _err("task not found", 404)
+        full = has_permission("tasks.view_all")
+        pm_pids = (_pm_project_ids()
+                   if _role_in(("project_manager",)) else None)
+        if not is_visible_to(task, current_user.id, full, pm_pids):
+            return _err("task not found", 404)
+        if action_type == "task_status":
+            if (not has_permission("tasks.manage")
+                    and current_user.id
+                    not in assignee_ids_for(task)):
+                return _err(
+                    "not permitted to change this task's status",
+                    403)
+            new_status = (body.get("status") or "").strip()
+            if new_status not in {s.value for s in TaskStatus}:
+                return _err(f"unknown status: {new_status}", 400)
+        else:
+            if not (body.get("content") or "").strip():
+                return _err("content is required", 400)
+        target_type, target_id = "task", task.id
+    else:  # whatsapp_note
+        denied = _whatsapp_access_or_error(write=True)
+        if denied:
+            return denied
+        try:
+            conv_id = int(body.get("conversation_id"))
+        except (TypeError, ValueError):
+            return _err("conversation_id is required", 400)
+        conv = _wa_conv_or_none(conv_id)
+        if conv is None:
+            return _err("conversation not found", 404)
+        if not (body.get("body") or "").strip():
+            return _err("اكتب الملاحظة أولًا.", 400)
+        target_type, target_id = "whatsapp_conversation", conv.id
+
+    # ── Ledger row first (flush): the unique constraint is the
+    #    race guard. The execution services commit the session,
+    #    which commits this row with the action itself; a failed
+    #    execution rolls both back so a later retry may succeed.
+    row = MobileOfflineAction(
+        company_id=g.active_company.id, user_id=current_user.id,
+        idempotency_key=key, action_type=action_type,
+        target_type=target_type, target_id=target_id)
+    db.session.add(row)
+    try:
+        db.session.flush()
+    except IntegrityError:
+        db.session.rollback()
+        existing = _offline_existing(key)
+        if existing is not None:
+            return _offline_duplicate_response(existing)
+        return _err("offline action conflict", 409)
+
+    try:
+        if action_type == "task_status":
+            set_task_status(task, (body.get("status") or "").strip(),
+                            by_user_id=current_user.id)
+            result = {"task": _task_full(task)}
+        elif action_type == "task_comment":
+            c = add_comment(
+                task, (body.get("content") or "").strip(),
+                user_id=current_user.id)
+            result = {"comment": {
+                "id": c.id, "user": _user_brief(c.user),
+                "content": c.content,
+                "created_at": _iso(c.created_at)}}
+        else:
+            from app.models import WhatsAppInternalNote
+            note = WhatsAppInternalNote(
+                company_id=g.active_company.id,
+                conversation_id=conv.id,
+                body=(body.get("body") or "").strip()[:4000],
+                author_id=current_user.id)
+            db.session.add(note)
+            db.session.commit()
+            result = {"note": {
+                "id": note.id, "body": note.body,
+                "author": _user_brief(current_user),
+                "created_at": _iso(note.created_at)}}
+    except (CRMError, TaskError) as exc:
+        db.session.rollback()
+        return _err(str(exc), 400)
+
+    row.result_json = json.dumps(result, ensure_ascii=False)
+    db.session.commit()
+    return jsonify({"ok": True, "duplicate": False,
+                    "action_type": action_type,
+                    "result": result}), 201
+
+
 @bp.route("/documents/<int:doc_id>/download", methods=["GET"])
 def document_download(doc_id):
     doc = db.session.get(Document, doc_id)

@@ -179,24 +179,38 @@ class MyAccountRepository {
     String? status,
     bool includeArchived = false,
     int limit = 100,
-  }) async =>
-      (await _api.get('/api/v1/me/tasks', query: {
+  }) =>
+      // MARSOUD-MOBILE-OFFLINE-01 — cached read (home + tasks).
+      _api.getCached('tasks', '/api/v1/me/tasks', query: {
         if (status != null) 'status': status,
         if (includeArchived) 'include_archived': 1,
         'limit': limit,
-      })) as Map<String, dynamic>;
+      });
 
-  Future<Map<String, dynamic>> taskDetail(int id) async =>
-      (await _api.get('/api/v1/tasks/$id')) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> taskDetail(int id) =>
+      _api.getCached('task_$id', '/api/v1/tasks/$id');
 
-  Future<Map<String, dynamic>> setTaskStatus(int id, String status) async =>
-      (await _api.post('/api/v1/tasks/$id/status', body: {'status': status}))
-          as Map<String, dynamic>;
+  /// MARSOUD-MOBILE-OFFLINE-01 — low-risk: may queue offline
+  /// (latest queued status per task wins; server idempotency
+  /// key prevents duplicate execution). Returns
+  /// {'queued': true} when stored instead of sent.
+  Future<Map<String, dynamic>> setTaskStatus(int id, String status) =>
+      _api.postQueueable(
+        '/api/v1/tasks/$id/status',
+        queueType: 'task_status',
+        queuePayload: {'task_id': id, 'status': status},
+        body: {'status': status},
+      );
 
-  Future<Map<String, dynamic>> addTaskComment(int id, String content) async =>
-      (await _api.post('/api/v1/tasks/$id/comments',
-              body: {'content': content}))
-          as Map<String, dynamic>;
+  /// MARSOUD-MOBILE-OFFLINE-01 — internal comment, low-risk:
+  /// may queue offline with a server idempotency key.
+  Future<Map<String, dynamic>> addTaskComment(int id, String content) =>
+      _api.postQueueable(
+        '/api/v1/tasks/$id/comments',
+        queueType: 'task_comment',
+        queuePayload: {'task_id': id, 'content': content},
+        body: {'content': content},
+      );
 
   Future<Map<String, dynamic>> projects({String? q, int limit = 50}) async =>
       (await _api.get('/api/v1/projects', query: {

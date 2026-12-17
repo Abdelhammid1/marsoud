@@ -10,6 +10,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import '../app/env.dart';
+import 'offline.dart';
 
 class ApiException implements Exception {
   final int status;
@@ -23,20 +24,33 @@ class ApiException implements Exception {
 typedef TokenReader = String? Function();
 typedef ActiveCompanyReader = int? Function();
 typedef UnauthorizedHook = void Function();
+// MARSOUD-MOBILE-OFFLINE-01 — offline status reporting hooks.
+typedef OfflineHook = void Function(
+    {String? surfaceAr, DateTime? savedAt});
+typedef OnlineHook = void Function();
 
 class ApiClient {
   final Dio _dio;
   final TokenReader _readToken;
   final ActiveCompanyReader _readCompanyId;
+  final ActiveCompanyReader? _readUserId;
   final UnauthorizedHook _onUnauthorized;
+  final OfflineHook? _onOffline;
+  final OnlineHook? _onOnline;
 
   ApiClient({
     required TokenReader readToken,
     required ActiveCompanyReader readCompanyId,
     required UnauthorizedHook onUnauthorized,
+    ActiveCompanyReader? readUserId,
+    OfflineHook? onOffline,
+    OnlineHook? onOnline,
   })  : _readToken = readToken,
         _readCompanyId = readCompanyId,
+        _readUserId = readUserId,
         _onUnauthorized = onUnauthorized,
+        _onOffline = onOffline,
+        _onOnline = onOnline,
         _dio = Dio(BaseOptions(
           baseUrl: Env.apiBaseUrl,
           connectTimeout: const Duration(seconds: 12),
@@ -63,6 +77,145 @@ class ApiClient {
 
   Future<dynamic> get(String path, {Map<String, dynamic>? query}) async {
     return _run(() => _dio.get(path, queryParameters: query));
+  }
+
+  /// MARSOUD-MOBILE-OFFLINE-01 — current identity for offline
+  /// cache/queue isolation (null when logged out).
+  int? get userId => _readUserId?.call();
+  int? get companyId => _readCompanyId();
+
+  /// MARSOUD-MOBILE-OFFLINE-01 — read with local fallback.
+  ///
+  /// On success the real response is cached under
+  /// user+company+surface+query and returned with
+  /// `_offline: {cached: false, saved_at: now}`. On a NETWORK
+  /// failure only (status 0) the last cached response for the
+  /// same user+company+surface+query is returned with
+  /// `_offline: {cached: true, saved_at: <when it was fetched>}`
+  /// and the offline banner is raised. HTTP errors (401/403/404…)
+  /// are NEVER masked by cache — a revoked permission or dead
+  /// session must not resurrect stale data.
+  Future<Map<String, dynamic>> getCached(
+    String surface,
+    String path, {
+    Map<String, dynamic>? query,
+  }) async {
+    final uid = userId;
+    final cid = companyId;
+    final signature = OfflineCache.signatureFor(query);
+    try {
+      final v = await get(path, query: query);
+      _onOnline?.call();
+      if (v is! Map<String, dynamic>) {
+        return <String, dynamic>{'data': v};
+      }
+      if (uid != null && cid != null) {
+        await OfflineCache.save(
+          userId: uid,
+          companyId: cid,
+          surface: surface,
+          signature: signature,
+          data: v,
+        );
+      }
+      return {
+        ...v,
+        '_offline': {
+          'cached': false,
+          'saved_at': DateTime.now().toIso8601String(),
+        },
+      };
+    } on ApiException catch (e) {
+      if (e.status != 0) rethrow;
+      if (uid != null && cid != null) {
+        final hit = await OfflineCache.read(
+          userId: uid,
+          companyId: cid,
+          surface: surface,
+          signature: signature,
+        );
+        if (hit != null) {
+          _onOffline?.call(
+            surfaceAr: offlineSurfaceLabelAr(surface),
+            savedAt: hit.$2,
+          );
+          return {
+            ...hit.$1,
+            '_offline': {
+              'cached': true,
+              'saved_at': hit.$2.toIso8601String(),
+            },
+          };
+        }
+      }
+      _onOffline?.call();
+      rethrow;
+    }
+  }
+
+  /// MARSOUD-MOBILE-OFFLINE-01 — write that must NEVER run or
+  /// queue offline (payments, external sends, contract
+  /// acceptance/delivery, manager approvals, agent proposals).
+  /// A network failure becomes a clear Arabic refusal instead of
+  /// a vague connection error, and nothing is stored anywhere.
+  Future<dynamic> postOnlineOnly(
+    String path, {
+    Object? body,
+    Map<String, dynamic>? query,
+    Duration? receiveTimeout,
+  }) async {
+    try {
+      final v = await post(path,
+          body: body, query: query, receiveTimeout: receiveTimeout);
+      _onOnline?.call();
+      return v;
+    } on ApiException catch (e) {
+      if (e.status == 0) {
+        _onOffline?.call();
+        throw ApiException(0, kOfflineForbiddenAr);
+      }
+      rethrow;
+    }
+  }
+
+  /// MARSOUD-MOBILE-OFFLINE-01 — low-risk write that may queue
+  /// offline (task status / task comment / WhatsApp internal
+  /// note ONLY; [OfflineQueue.enqueue] refuses any other type).
+  /// Online it behaves exactly like the normal endpoint. On a
+  /// network failure the action is queued with an idempotency
+  /// key and a `{'queued': true, 'message': …}` map is returned
+  /// so the screen can say so honestly instead of claiming the
+  /// action already happened.
+  Future<Map<String, dynamic>> postQueueable(
+    String path, {
+    required String queueType,
+    required Map<String, dynamic> queuePayload,
+    Object? body,
+  }) async {
+    try {
+      final v = await post(path, body: body);
+      _onOnline?.call();
+      return v as Map<String, dynamic>;
+    } on ApiException catch (e) {
+      final uid = userId;
+      final cid = companyId;
+      if (e.status != 0 || uid == null || cid == null) rethrow;
+      try {
+        await OfflineQueue.enqueue(
+          userId: uid,
+          companyId: cid,
+          type: queueType,
+          payload: queuePayload,
+        );
+      } catch (_) {
+        throw ApiException(
+            0,
+            'طابور عدم الاتصال ممتلئ. اتصل بالإنترنت لإرسال '
+            'الإجراءات المحفوظة أولًا.');
+      }
+      _onOffline?.call();
+      return {'queued': true, 'message': kOfflineQueuedAr};
+    }
   }
 
   Future<dynamic> post(String path,
