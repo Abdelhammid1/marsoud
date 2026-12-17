@@ -10,7 +10,7 @@
   @media print{ .fc-chips{display:none !important;} }
 </style>
 {% set _fc = [] %}
-{% for ep, label, icon in [('cost_centers.index', 'مراكز التكلفة', '🎯'), ('assets.index', 'الأصول الثابتة', '🏗️'), ('party_ledger.index', 'كشف حساب طرف', '📒')] %}
+{% for ep, label, icon in [('cost_centers.index', 'مراكز التكلفة', '🎯'), ('budgets.index', 'الموازنات والانحراف', '📐'), ('assets.index', 'الأصول الثابتة', '🏗️'), ('party_ledger.index', 'كشف حساب طرف', '📒')] %}
 {% if can_access_endpoint(ep) %}{% set _x = _fc.append((ep, label, icon)) %}{% endif %}
 {% endfor %}
 {% if _fc %}
@@ -46,7 +46,7 @@
   ('income_summary_view', 'ملخص الإيرادات', 'Income Summary', 'تفصيل كل حساب إيراد منفصل', '📊'),
   ('expenses_summary_view', 'ملخص المصروفات', 'Expenses Summary', 'تفصيل + drill-down على القيود', '🔍'),
   ('pl_compared', 'الأرباح والخسائر (مقارن)', 'P&L vs Prior Year', 'مقارنة مع نفس الفترة من السنة السابقة', '📉'),
-  ('cost_centers_report', 'أرباح/خسائر مراكز التكلفة', 'P&L by Cost Center', 'تجميع الحركة حسب مركز التكلفة + جزء غير مُصنّف', '🎯'),
+  ('cost_centers_report', 'أرباح/خسائر مراكز التكلفة', 'P&L by Cost Center', 'تجميع الحركة حسب مركز التكلفة + غير مُصنّف إيرادًا ومصروفًا + موازنات وانحراف', '🎯'),
 ] %}
 {% set modules_all = [
   ('ar_aging', 'أعمار الديون — العملاء', 'AR Aging', 'فواتير غير مسددة مقسمة 30/60/90+', '⏳'),

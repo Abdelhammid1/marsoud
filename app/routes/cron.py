@@ -318,6 +318,14 @@ def tick():
         summary["lead_reminders"] = _run(
             "lead_reminders", _lead_reminders)
 
+        # MARSOUD-BUDGETS-VARIANCE-01 — approved-budget overrun bells
+        # (internal only, deduped per line per threshold).
+        def _budget_alerts():
+            from app.services.budgets import process_budget_alerts
+            return process_budget_alerts()
+        summary["budget_alerts"] = _run(
+            "budget_alerts", _budget_alerts)
+
         # Attach the full summary to the __tick__ tracker row so a
         # human reading /admin/ops-health can see the whole payload
         # at a glance.

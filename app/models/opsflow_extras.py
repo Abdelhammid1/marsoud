@@ -103,6 +103,9 @@ class NotificationKind(str, enum.Enum):
     # MARSOUD-CASHFLOW-FORECAST-01 — projected negative cash balance
     # (internal bell only, deduped weekly in the forecast service).
     CASHFLOW_NEGATIVE = "CASHFLOW_NEGATIVE"
+    # MARSOUD-BUDGETS-VARIANCE-01 — approved budget line consumed past
+    # the company threshold (internal bell only, deduped per line).
+    BUDGET_OVERRUN = "BUDGET_OVERRUN"
 
 
 class Notification(db.Model):

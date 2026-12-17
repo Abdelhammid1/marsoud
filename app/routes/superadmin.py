@@ -2223,6 +2223,46 @@ def cashflow_forecast_toggle(company_id):
     return redirect(url_for("superadmin.cashflow_forecast_index"))
 
 
+# ─── MARSOUD-BUDGETS-VARIANCE-01 (Abdelhamid 2026-12-17) ───────
+# Superadmin layer: companies with approved budgets, highest line
+# consumption on the latest approved budget, platform kill switch.
+@bp.route("/budgets")
+@login_required
+@superadmin_required
+def budgets_index():
+    from app.services.budgets import superadmin_overview
+    rows = superadmin_overview()
+    stats = {
+        "companies": len(rows),
+        "with_approved": sum(1 for r in rows if r["approved_count"]),
+        "disabled": sum(1 for r in rows if r["superadmin_disabled"]),
+    }
+    return render_template("admin/budgets.html", rows=rows, stats=stats)
+
+
+@bp.route("/budgets/<int:company_id>/toggle", methods=["POST"])
+@login_required
+@superadmin_required
+def budgets_toggle(company_id):
+    from app.models import Company
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.budgets_index"))
+    company.budgets_superadmin_disabled = not bool(
+        company.budgets_superadmin_disabled)
+    db.session.commit()
+    log_platform_action(
+        "budgets_toggle", target_company_id=company_id,
+        actor_id=current_user.id,
+        details=("disabled" if company.budgets_superadmin_disabled
+                 else "enabled"))
+    flash(f"موازنات شركة {company.name}: "
+          + ("موقوفة من المنصة" if company.budgets_superadmin_disabled
+             else "مسموحة"), "success")
+    return redirect(url_for("superadmin.budgets_index"))
+
+
 @bp.route("/feature-flags", methods=["GET", "POST"])
 @login_required
 @superadmin_required

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block page_title %}تفاصيل انحراف الموازنة{% endblock %}
+{% block content %}
+{# MARSOUD-BUDGETS-VARIANCE-01 — journal lines behind a variance cell. #}
+<div class="card p-6">
+  <h3 class="font-bold text-navy-900 mb-1">
+    سطور القيود — {% if centre %}{{ centre.code }} {{ centre.name_ar or centre.name }}{% else %}غير مُصنّف{% endif %}
+    · {{ 'مصروفات' if line_type == 'EXPENSE' else 'إيرادات' if line_type == 'REVENUE' else 'إيرادات ومصروفات' }}
+    · {% if ytd %}منذ بداية {{ year }} حتى {{ "%02d"|format(month) }}/{{ year }}{% else %}{{ "%02d"|format(month) }}/{{ year }}{% endif %}
+  </h3>
+  <p class="text-sm text-slate-500 mb-3">المبالغ بالعملة الأساسية (أعمدة *_base). الإجمالي: <strong class="font-mono">{{ total|money }}</strong></p>
+  <table class="data-table">
+    <thead><tr><th>التاريخ</th><th>القيد</th><th>الوصف</th><th>الحساب</th><th>بيان السطر</th><th class="text-right">المبلغ (أساسي)</th></tr></thead>
+    <tbody>
+    {% for l in lines %}
+      <tr>
+        <td>{{ l.date.isoformat() }}</td>
+        <td class="font-mono text-xs">{{ l.number or l.entry_id }}</td>
+        <td>{{ l.description }}</td>
+        <td><span class="font-mono text-xs">{{ l.account_code }}</span> {{ l.account_name }}</td>
+        <td>{{ l.memo or '' }}</td>
+        <td class="text-right font-mono">{{ l.amount|money }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="text-center text-slate-400 py-6">لا سطور قيود في هذه الخلية.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="mt-3"><a href="{{ url_for('budgets.index', year=year, month=month) }}">← رجوع للموازنات والانحراف</a></p>
+</div>
+{% endblock %}

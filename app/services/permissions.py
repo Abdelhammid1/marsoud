@@ -80,6 +80,13 @@ P = {
     # broad enough for accountants + reporting roles.
     "cost_centers.manage":  {"owner", "admin"},
     "cost_centers.view":    {"owner", "admin", "accountant", "ceo", "viewer"},
+    # MARSOUD-BUDGETS-VARIANCE-01 (Abdelhamid 2026-12-17) — monthly
+    # budgets per cost centre. manage = create/edit/approve/copy
+    # (accountant included: budgets are an accounting act, guarded by
+    # confirm+reason on approval / approved edits); view mirrors
+    # cost_centers.view.
+    "budgets.manage":       {"owner", "admin", "accountant"},
+    "budgets.view":         {"owner", "admin", "accountant", "ceo", "viewer"},
     # MARSOUD-LOYALTY-POINTS-01 — points program.
     #   manage → owner + admin: settings + manual balance adjust.
     #   redeem → same roles that can hit the POS register (owner /
@@ -426,6 +433,9 @@ _IMPLIES = {
     "crm.contacts.view":   "leads.view",
     "crm.analytics.view":  "leads.view",
     "party_ledger.view":   "reports.view",
+    # MARSOUD-BUDGETS-VARIANCE-01 — managing budgets implies viewing
+    # them (custom roles ticked for manage only keep working).
+    "budgets.view":        "budgets.manage",
     # MARSOUD-OPS-FOUNDATION §6 — anyone who could already run these
     # wizards (they were all behind journals.create) keeps running them
     # with no re-seed. roles_seed never re-syncs a custom role, so a

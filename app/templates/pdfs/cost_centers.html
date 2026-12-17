@@ -1,0 +1,46 @@
+{# MARSOUD-BUDGETS-VARIANCE-01 — cost-centre P&L PDF.
+   Context: company, data (cost_center_pl_report), start_date,
+   end_date, currency_ar, company_logo_data_uri. #}
+{% extends "pdfs/_shell.html" %}
+{% import "pdfs/_report_macros.html" as rpt %}
+{% block title %}P&L by Cost Center — {{ company.display_name if company else 'Marsoud' }}{% endblock %}
+{% block doc_title %}أرباح وخسائر مراكز التكلفة{% endblock %}
+{% block status_badge %}
+<div class="status-badge-wrap">
+  <span class="status-badge" style="color:#0A2540;background:#F1F5F9">
+    من {{ ar_date(start_date) }} إلى {{ ar_date(end_date) }} · {{ currency_ar or '' }}
+  </span>
+</div>
+{% endblock %}
+{% block footer_year %}{{ end_date.year }}{% endblock %}
+{% block content %}
+<table class="items">
+  <thead>
+    <tr><th>الكود</th><th>مركز التكلفة</th>
+        <th class="num">الإيرادات</th><th class="num">المصاريف</th>
+        <th class="num">صافي</th></tr>
+  </thead>
+  <tbody>
+    {% for r in data.rows %}
+    <tr>
+      <td class="mono">{{ r.code }}</td><td>{{ r.name }}</td>
+      <td class="num mono">{{ r.revenue|money }}</td>
+      <td class="num mono">{{ r.expense|money }}</td>
+      <td class="num mono">{{ r.net|money }}</td>
+    </tr>
+    {% endfor %}
+    <tr>
+      <td class="mono">—</td><td>غير مصنّف</td>
+      <td class="num mono">{{ data.totals.unclassified_revenue|money }}</td>
+      <td class="num mono">{{ data.totals.unclassified_expense|money }}</td>
+      <td class="num mono">{{ (data.totals.unclassified_revenue - data.totals.unclassified_expense)|money }}</td>
+    </tr>
+    <tr>
+      <td></td><td><strong>إجمالي الشركة</strong></td>
+      <td class="num mono"><strong>{{ data.totals.total_company_revenue|money }}</strong></td>
+      <td class="num mono"><strong>{{ data.totals.total_company_expense|money }}</strong></td>
+      <td class="num mono"><strong>{{ (data.totals.total_company_revenue - data.totals.total_company_expense)|money }}</strong></td>
+    </tr>
+  </tbody>
+</table>
+{% endblock %}

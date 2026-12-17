@@ -546,7 +546,8 @@ def run_payroll(company_id, year, month, line_inputs=None, created_by=None, send
         raise LedgerError("حسابات الرواتب أو النقدية غير موجودة")
 
     # ─── Entry 1: accrual ───────────────────────────────────────────
-    # Dr 5210 (single aggregated expense line)
+    # Dr 5210 (split per employee onto cost centres —
+    # MARSOUD-BUDGETS-VARIANCE-01)
     # Cr each employee's sub-account by their full NET (not just accrued)
     #
     # MARSOUD-ADVANCES — an advance instalment recovered this month is a
@@ -563,7 +564,7 @@ def run_payroll(company_id, year, month, line_inputs=None, created_by=None, send
     # withholding buckets across all lines so we can emit ONE credit
     # each to 2135 / 2136 (employee side) and ONE debit-credit pair
     # to 5217 / 2135 (employer share). Same visual grammar as the
-    # single aggregated 5210 debit line above.
+    # per-employee 5210 debit lines above.
     total_employee_insurance = round(
         sum(float(l.insurance_deduction or 0)
             for _, l in lines_created), 2)
@@ -580,11 +581,33 @@ def run_payroll(company_id, year, month, line_inputs=None, created_by=None, send
     salary_debit = round(
         total_net + total_advance_recovered
         + total_employee_insurance + total_income_tax, 2)
-    accrual_lines = [
-        {"account_id": salary_expense.id,
-         "debit": salary_debit, "credit": 0,
-         "memo": f"مصروف رواتب {month}/{year}"},
-    ]
+    # MARSOUD-BUDGETS-VARIANCE-01 (Abdelhamid 2026-12-17) — salary
+    # expense is split per employee onto their cost centre, derived
+    # from the employee's department (the active centre linked to
+    # it). No department / no linked centre = NULL = unclassified,
+    # shown as such in the cost-centre + variance reports. Same
+    # accounts, same totals: each share is net + recovered advance
+    # + employee insurance + income tax for that line, so the split
+    # sums back to salary_debit exactly.
+    from app.services.budgets import employee_cost_center
+    _cc_by_employee = {}
+    for _emp, _line in lines_created:
+        _cc = employee_cost_center(_emp)
+        _cc_by_employee[_emp.id] = _cc.id if _cc else None
+    accrual_lines = []
+    for emp, line in lines_created:
+        share = round(float(line.net or 0)
+                      + advance_applied.get(emp.id, 0.0)
+                      + float(line.insurance_deduction or 0)
+                      + float(line.income_tax_deduction or 0), 2)
+        if abs(share) < 0.005:
+            continue
+        accrual_lines.append({
+            "account_id": salary_expense.id,
+            "debit": share, "credit": 0,
+            "memo": f"مصروف رواتب {month}/{year} — {emp.name}",
+            "cost_center_id": _cc_by_employee.get(emp.id),
+        })
 
     # ── MARSOUD-COMM-SETTLE (2026-08-25) — close 2150 when a run pays out
     # commissions ────────────────────────────────────────────────────────
@@ -628,11 +651,20 @@ def run_payroll(company_id, year, month, line_inputs=None, created_by=None, send
             "debit": total_commissions, "credit": 0,
             "memo": f"تصفية عمولات مبيعات {month}/{year}",
         })
-        accrual_lines.append({
-            "account_id": salary_expense.id,
-            "debit": 0, "credit": total_commissions,
-            "memo": "تخفيض مصروف الرواتب بمقدار العمولة المسجلة سابقاً في 5280",
-        })
+        # MARSOUD-BUDGETS-VARIANCE-01 — the 5210 credit-back is split
+        # per employee onto the same cost centre as their salary
+        # share, so centre expense nets correctly.
+        for emp, line in lines_created:
+            comm = round(float(line.commissions or 0), 2)
+            if abs(comm) < 0.005:
+                continue
+            accrual_lines.append({
+                "account_id": salary_expense.id,
+                "debit": 0, "credit": comm,
+                "memo": ("تخفيض مصروف الرواتب بمقدار العمولة المسجلة "
+                         f"سابقاً في 5280 — {emp.name}"),
+                "cost_center_id": _cc_by_employee.get(emp.id),
+            })
     # Track sub-accounts so the settlement entry can reuse them
     emp_subaccounts = {}
     for emp, line in lines_created:
@@ -684,11 +716,20 @@ def run_payroll(company_id, year, month, line_inputs=None, created_by=None, send
         if not gosi_co_acc or not gosi_emp_acc:
             raise LedgerError(
                 "حساب 5217 أو 2135 غير موجود — راجع شجرة الحسابات")
-        accrual_lines.append({
-            "account_id": gosi_co_acc.id,
-            "debit": total_employer_insurance, "credit": 0,
-            "memo": f"تأمينات اجتماعية (حصة الشركة) {month}/{year}",
-        })
+        # MARSOUD-BUDGETS-VARIANCE-01 — employer share split per
+        # employee onto their cost centre (liability credit below
+        # stays aggregated; same account, same total).
+        for emp, line in lines_created:
+            share = round(float(line.employer_insurance_share or 0), 2)
+            if abs(share) < 0.005:
+                continue
+            accrual_lines.append({
+                "account_id": gosi_co_acc.id,
+                "debit": share, "credit": 0,
+                "memo": (f"تأمينات اجتماعية (حصة الشركة) "
+                         f"{month}/{year} — {emp.name}"),
+                "cost_center_id": _cc_by_employee.get(emp.id),
+            })
         accrual_lines.append({
             "account_id": gosi_emp_acc.id, "debit": 0,
             "credit": total_employer_insurance,
