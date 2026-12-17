@@ -49,56 +49,92 @@ def check(label):
 
 
 def _teardown():
-    from sqlalchemy import text, inspect
+# MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — shared teardown
+    from sqlalchemy import text
     from app.services.manasty import manasty_id
+    from tests._teardown import teardown_company
     db.session.rollback()
-    db.session.expunge_all()
-    db.session.remove()
-    insp = inspect(db.engine)
+    db.session.close()
+    mid = manasty_id()
     with db.engine.begin() as conn:
-        cids = [r[0] for r in conn.execute(text(
-            "SELECT id FROM companies WHERE name LIKE '__SDI_%__'"))]
-        for cid in cids:
-            conn.execute(text(
-                "UPDATE companies SET saas_customer_id = NULL, "
-                "applied_coupon_id = NULL, "
-                "next_billing_date = NULL WHERE id = :c"),
-                {"c": cid})
-            conn.execute(text(
-                "DELETE FROM user_companies WHERE company_id = :c"),
-                {"c": cid})
-            conn.execute(text(
-                "DELETE FROM journal_lines WHERE entry_id IN "
-                "(SELECT id FROM journal_entries WHERE company_id = :c)"),
-                {"c": cid})
-            for tbl in reversed(db.metadata.sorted_tables):
-                cols = {col["name"] for col in insp.get_columns(tbl.name)}
-                if "company_id" in cols:
-                    conn.execute(text(
-                        f"DELETE FROM {tbl.name} WHERE company_id = :c"),
-                        {"c": cid})
-            conn.execute(text("DELETE FROM companies WHERE id = :c"),
-                          {"c": cid})
-        mid = manasty_id()
+        # Detach tenants from their Manasty-side customer first, then
+        # purge the Manasty-side billing rows these fixtures created
+        # (payments/refunds/installments before the invoices they
+        # reference — FK enforcement is on), then the tenants.
         conn.execute(text(
-            "DELETE FROM invoice_items WHERE invoice_id IN "
-            "(SELECT id FROM invoices WHERE company_id = :m "
-            "AND source = 'SAAS_BILLING' AND notes LIKE '%__SDI_%')"),
+            "UPDATE companies SET saas_customer_id = NULL, "
+            "applied_coupon_id = NULL, next_billing_date = NULL "
+            "WHERE name LIKE '__SDI_%__'"))
+        inv_sub = ("(SELECT id FROM invoices WHERE company_id = :m "
+                   "AND notes LIKE '%__SDI_%')")
+        conn.execute(text(
+            "DELETE FROM journal_lines WHERE entry_id IN "
+            "(SELECT id FROM journal_entries WHERE company_id = :m "
+            "AND source_type = 'refund' AND source_id IN "
+            f"(SELECT id FROM refunds WHERE invoice_id IN {inv_sub}))"),
             {"m": mid})
         conn.execute(text(
-            "DELETE FROM invoices WHERE company_id = :m "
-            "AND source = 'SAAS_BILLING' AND notes LIKE '%__SDI_%'"),
+            "DELETE FROM journal_entries WHERE company_id = :m "
+            "AND source_type = 'refund' AND source_id IN "
+            f"(SELECT id FROM refunds WHERE invoice_id IN {inv_sub})"),
             {"m": mid})
+        for tbl in ("payments", "refunds", "credit_notes",
+                    "invoice_installments", "invoice_items"):
+            conn.execute(text(
+                f"DELETE FROM {tbl} WHERE invoice_id IN {inv_sub}"),
+                {"m": mid})
+        conn.execute(text(
+            "DELETE FROM journal_lines WHERE entry_id IN "
+            "(SELECT id FROM journal_entries WHERE company_id = :m "
+            f"AND source_type IN ('invoice', 'payment', 'refund') "
+            f"AND source_id IN {inv_sub})"), {"m": mid})
+        conn.execute(text(
+            "DELETE FROM journal_entries WHERE company_id = :m "
+            f"AND source_type IN ('invoice', 'payment', 'refund') "
+            f"AND source_id IN {inv_sub}"), {"m": mid})
+        conn.execute(text(
+            f"DELETE FROM invoices WHERE id IN {inv_sub}"), {"m": mid})
         conn.execute(text(
             "DELETE FROM customers WHERE company_id = :m "
             "AND name LIKE '__SDI_%__'"), {"m": mid})
+        cids = [r[0] for r in conn.execute(text(
+            "SELECT id FROM companies WHERE name LIKE '__SDI_%__'"))]
+    for cid in cids:
+        teardown_company(cid)
+    with db.engine.begin() as conn:
         conn.execute(text(
             "DELETE FROM users WHERE email LIKE 'sdi-%@x.test'"))
         conn.execute(text(
             "DELETE FROM plans WHERE code LIKE 'sdi-%'"))
 
 
+def _ensure_manasty(prefix):
+    """MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — seed the
+    Manasty (platform billing) company in the fixture instead of
+    assuming production company 8 exists. Reuses the configured
+    company when present (production-shaped DB); otherwise creates a
+    fixture company + CoA and points MANASTY_COMPANY_ID at it for
+    this process."""
+    from flask import current_app
+    from app.models import Company
+    from app.services.manasty import manasty_id
+    from app.services.seed_coa import seed_default_coa
+    existing = db.session.get(Company, manasty_id())
+    if existing is not None:
+        return existing
+    co = Company.query.filter_by(name=f"__{prefix}_MANASTY__").first()
+    if co is None:
+        co = Company(name=f"__{prefix}_MANASTY__", base_currency="EGP",
+                     subdomain=f"{prefix.lower()}-manasty")
+        db.session.add(co); db.session.flush()
+        seed_default_coa(co.id)
+        db.session.commit()
+    current_app.config["MANASTY_COMPANY_ID"] = co.id
+    return co
+
+
 def _bootstrap(suffix, freq="MONTHLY"):
+    _ensure_manasty("SDI")
     from app.models import Company, User, UserStatus, Plan
     from app.models.user import user_companies
     from app.services.seed_coa import seed_default_coa

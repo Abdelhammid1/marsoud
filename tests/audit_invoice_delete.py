@@ -7,14 +7,21 @@ DRAFT invoices hard-delete; anything posted is reversed via a FULL
 refund + marked VOIDED. Preserves audit trail and satisfies KSA/Egypt
 VAT invariants that forbid destroying issued invoices.
 
-Checks:
+Checks (rewritten MARSOUD-TESTS-PORTAL-SEC-01, Abdelhamid
+2026-12-17, on the PR#11 first-payment recognition basis — the
+company default; a SENT-but-unpaid invoice has NO journal yet):
   1. DRAFT invoice: POST /delete removes the row + items.
-  2. SENT invoice: POST /delete leaves the row (status=VOIDED),
-     posts a reversing JournalEntry against the same accounts.
-  3. Post-void, the customer's AR sub-account net balance = 0.
-  4. Post-void, Output VAT (2120) net balance = 0.
-  5. PAID invoice: refund cash + AR both zero out.
-  6. Already REFUNDED / VOIDED → route returns a warning (no double
+  2. SENT, unpaid (before first payment): POST /delete leaves the
+     row (status=VOIDED) and posts NO journal and NO reversal —
+     nothing was ever recognised.
+  3. Post-void (scenario 2), customer AR net balance = 0.
+  4. Post-void (scenario 2), Output VAT (2120) net balance = 0.
+  5. PAID in full (after first payment): delete reverses the
+     recognised amounts — cash refunded, AR and VAT back to 0.
+  6. PARTIALLY paid (first payment recognised everything): delete
+     refunds only the collected cash and reverses the full
+     recognised revenue/VAT/AR remainder.
+  7. Already REFUNDED / VOIDED → route returns a warning (no double
      reversal that would push accounts into unexpected values).
 """
 import sys
@@ -25,6 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app import create_app, db
+from app.services.url_ids import encode_id  # MARSOUD-TESTS-PORTAL-SEC-01 hid routes
 
 
 CHECKS = []
@@ -39,20 +47,11 @@ def check(label):
 
 
 def _teardown(company_id):
-    from sqlalchemy import text, inspect
-    db.session.close()
-    insp = inspect(db.engine)
+# MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — shared teardown
+    from sqlalchemy import text
+    from tests._teardown import teardown_company
+    teardown_company(company_id)
     with db.engine.begin() as conn:
-        conn.execute(text("DELETE FROM user_companies WHERE company_id = :c"),
-                     {"c": company_id})
-        for tbl in reversed(db.metadata.sorted_tables):
-            cols = {col["name"] for col in insp.get_columns(tbl.name)}
-            if "company_id" in cols:
-                conn.execute(
-                    text(f"DELETE FROM {tbl.name} WHERE company_id = :c"),
-                    {"c": company_id})
-        conn.execute(text("DELETE FROM companies WHERE id = :c"),
-                     {"c": company_id})
         conn.execute(text(
             "DELETE FROM users WHERE email LIKE 'id-%@x.test'"))
 
@@ -70,14 +69,28 @@ def _setup():
     a = Company(name="__INV_DELETE__", base_currency="SAR",
                  vat_rate=15)
     db.session.add(a); db.session.flush()
+    # MARSOUD-TESTS-PORTAL-SEC-01 — attach a plan so the
+    # require_plan_selection middleware doesn't 302 the delete POST
+    # to /choose-plan (same fixture fix as audit_invoice_cancel_email).
+    from app.models import Plan
+    plan = Plan.query.filter_by(is_active=True).first()
+    if plan:
+        a.intended_plan_id = plan.id
+        a.plan_id = plan.id
     from app.services.seed_coa import seed_default_coa
     seed_default_coa(a.id)
 
     def _mk(email, role):
+        from datetime import datetime
+        from app.services.legal import get_terms_version
         u = User(email=email,
                  password_hash=generate_password_hash(
                      "x", method="pbkdf2:sha256"),
-                 full_name=email.split("@")[0])
+                 full_name=email.split("@")[0],
+                 is_active=True,
+                 email_verified_at=datetime.utcnow(),
+                 terms_version=get_terms_version(),
+                 terms_accepted_at=datetime.utcnow())
         db.session.add(u); db.session.flush()
         db.session.execute(user_companies.insert().values(
             user_id=u.id, company_id=a.id, role=role))
@@ -114,7 +127,8 @@ def _login():
     return client
 
 
-def _fresh_invoice(status_after_post="SENT", pay=False):
+def _fresh_invoice(status_after_post="SENT", pay=False,
+                   pay_amount=None):
     """Create a small invoice, optionally post + pay it. Returns
     the invoice id + total. Uses the invoicing service layer so
     everything (journal, VAT split, subsidiary AR account) is
@@ -146,9 +160,11 @@ def _fresh_invoice(status_after_post="SENT", pay=False):
     post_invoice_to_ledger(inv, created_by=_STATE["owner_id"])
     inv.status = InvoiceStatus.SENT
     db.session.commit()
-    if pay:
-        record_payment(inv, float(inv.total),
-                       method="cash", created_by=_STATE["owner_id"])
+    if pay or pay_amount is not None:
+        record_payment(
+            inv,
+            float(inv.total) if pay_amount is None else pay_amount,
+            method="cash", created_by=_STATE["owner_id"])
     return inv.id, float(inv.total)
 
 
@@ -195,58 +211,73 @@ def _():
     inv_id, _ = _fresh_invoice(status_after_post="DRAFT")
     items_before = InvoiceItem.query.filter_by(invoice_id=inv_id).count()
     assert items_before >= 1
-    r = _login().post(f"/invoices/{inv_id}/delete",
+    r = _login().post(f"/invoices/{encode_id(inv_id)}/delete",
+                       data={"reason": "اختبار حذف الفاتورة"},
                        follow_redirects=False)
     assert r.status_code in (200, 302), \
         f"status={r.status_code} body={r.data[:200]!r}"
     assert Invoice.query.get(inv_id) is None, \
-        "DRAFT invoice still present after delete"
+        ("DRAFT invoice still present after delete "
+         f"(status={r.status_code} location={r.headers.get('Location')})")
     assert InvoiceItem.query.filter_by(invoice_id=inv_id).count() == 0, \
         "InvoiceItem rows leaked after DRAFT delete"
     return "DRAFT invoice + items removed"
 
 
-@check("2. SENT invoice: /delete marks VOIDED + posts a reversing JournalEntry")
+@check("2. SENT unpaid (before first payment): /delete VOIDED, no journal, no reversal")
 def _():
     from app.models import Invoice, InvoiceStatus, JournalEntry
     inv_id, total = _fresh_invoice(status_after_post="SENT", pay=False)
+    inv = db.session.get(Invoice, inv_id)
+    # PR#11 premise, asserted explicitly so this check can never pass
+    # vacuously again: sent on first_payment basis, nothing recognised.
+    assert inv.recognition_basis == "first_payment", inv.recognition_basis
+    assert not inv.recognized_at, "unpaid invoice must not be recognised"
+    own_entries = JournalEntry.query.filter(
+        JournalEntry.company_id == _STATE["a_id"],
+        JournalEntry.source_id == inv_id,
+        JournalEntry.source_type.in_(("invoice", "payment", "refund")),
+    ).count()
+    assert own_entries == 0, f"unpaid sent invoice has {own_entries} journals"
     entries_before = JournalEntry.query.filter_by(
         company_id=_STATE["a_id"]).count()
-    r = _login().post(f"/invoices/{inv_id}/delete",
+    r = _login().post(f"/invoices/{encode_id(inv_id)}/delete",
+                       data={"reason": "اختبار حذف الفاتورة"},
                        follow_redirects=False)
     assert r.status_code in (200, 302)
     inv = db.session.get(Invoice, inv_id)
-    assert inv is not None, "posted invoice must not be hard-deleted"
+    assert inv is not None, "sent invoice must not be hard-deleted"
     assert inv.status == InvoiceStatus.VOIDED, \
         f"expected VOIDED, got {inv.status}"
     entries_after = JournalEntry.query.filter_by(
         company_id=_STATE["a_id"]).count()
-    assert entries_after > entries_before, \
-        "no reversing journal entry was posted"
+    assert entries_after == entries_before, \
+        "void before first payment posted a journal/reversal"
     _STATE["sent_inv_id"] = inv_id
-    return "row preserved as VOIDED + reversing entry present"
+    return "VOIDED with zero journals (nothing recognised, nothing reversed)"
 
 
-@check("3. Post-void, customer AR net balance = 0")
+@check("3. Post-void (unpaid), customer AR net balance = 0")
 def _():
     bal = _customer_ar_balance()
     assert abs(bal) < 0.01, f"AR net balance = {bal!r}"
     return f"AR net = {bal:+.2f} (≈ 0)"
 
 
-@check("4. Post-void, Output VAT (2120) net balance = 0")
+@check("4. Post-void (unpaid), Output VAT (2120) net balance = 0")
 def _():
     bal = _account_balance("2120")
     assert abs(bal) < 0.01, f"Output VAT net balance = {bal!r}"
     return f"2120 net = {bal:+.2f} (≈ 0)"
 
 
-@check("5. PAID invoice: cash refunded + AR net = 0 after delete")
+@check("5. PAID in full (after first payment): recognised amounts reversed, cash refunded")
 def _():
     from app.models import Invoice, InvoiceStatus
     inv_id, total = _fresh_invoice(status_after_post="SENT", pay=True)
     cash_before = _account_balance("1110")
-    r = _login().post(f"/invoices/{inv_id}/delete",
+    r = _login().post(f"/invoices/{encode_id(inv_id)}/delete",
+                       data={"reason": "اختبار حذف الفاتورة"},
                        follow_redirects=False)
     assert r.status_code in (200, 302)
     inv = db.session.get(Invoice, inv_id)
@@ -256,19 +287,44 @@ def _():
     # the refund posting credits 1110 by exactly the paid amount.
     assert abs((cash_after - cash_before) + total) < 0.01, \
         f"cash delta expected ≈ -{total}, got {cash_after - cash_before}"
-    return f"cash returned {total:.2f}; AR settled"
+    assert abs(_customer_ar_balance()) < 0.01, "AR not back to 0"
+    assert abs(_account_balance("2120")) < 0.01, "VAT not back to 0"
+    return f"cash returned {total:.2f}; AR + VAT reversed to 0"
 
 
-@check("6. Already-voided invoice: POST /delete returns warning + no double reversal")
+@check("6. PARTIALLY paid: delete refunds collected cash, reverses full recognition")
+def _():
+    from app.models import Invoice, InvoiceStatus
+    inv_id, total = _fresh_invoice(status_after_post="SENT",
+                                   pay_amount=40.0)
+    inv = db.session.get(Invoice, inv_id)
+    assert inv.recognized_at, "first partial payment must recognise"
+    cash_before = _account_balance("1110")
+    r = _login().post(f"/invoices/{encode_id(inv_id)}/delete",
+                       data={"reason": "اختبار حذف الفاتورة"},
+                       follow_redirects=False)
+    assert r.status_code in (200, 302)
+    inv = db.session.get(Invoice, inv_id)
+    assert inv.status == InvoiceStatus.VOIDED
+    cash_after = _account_balance("1110")
+    assert abs((cash_after - cash_before) + 40.0) < 0.01, \
+        f"cash delta expected ≈ -40, got {cash_after - cash_before}"
+    assert abs(_customer_ar_balance()) < 0.01, "AR remainder not reversed"
+    assert abs(_account_balance("2120")) < 0.01, "VAT not reversed"
+    return "collected 40 refunded; full revenue/VAT/AR recognition reversed"
+
+
+@check("7. Already-voided invoice: POST /delete returns warning + no double reversal")
 def _():
     from app.models import Invoice, InvoiceStatus, JournalEntry
     inv = Invoice.query.filter_by(
         company_id=_STATE["a_id"],
         status=InvoiceStatus.VOIDED).first()
-    assert inv is not None, "fixture from check 2/5 missing"
+    assert inv is not None, "fixture from check 2/5/6 missing"
     entries_before = JournalEntry.query.filter_by(
         company_id=_STATE["a_id"]).count()
-    r = _login().post(f"/invoices/{inv.id}/delete",
+    r = _login().post(f"/invoices/{encode_id(inv.id)}/delete",
+                       data={"reason": "اختبار حذف الفاتورة"},
                        follow_redirects=False)
     assert r.status_code in (200, 302)
     entries_after = JournalEntry.query.filter_by(
@@ -276,7 +332,6 @@ def _():
     assert entries_after == entries_before, \
         "second delete on VOIDED invoice posted extra entries"
     return "second delete is a no-op"
-
 
 def main():
     app = create_app()

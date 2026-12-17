@@ -30,6 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from app.services.url_ids import encode_id  # MARSOUD-TESTS-PORTAL-SEC-01 hid routes
 
 from app import create_app, db
 
@@ -127,28 +128,9 @@ def _setup():
 
 
 def _teardown_company_hard(company_id):
-    from app.models import Company, JournalEntry, JournalLine
-    from sqlalchemy import inspect, text
-    db.session.rollback()
-    db.session.execute(text("PRAGMA foreign_keys=OFF"))
-    insp = inspect(db.engine)
-    entry_ids = [r.id for r in JournalEntry.query.filter_by(
-        company_id=company_id).all()]
-    if entry_ids:
-        JournalLine.query.filter(
-            JournalLine.entry_id.in_(entry_ids)
-        ).delete(synchronize_session=False)
-    for table in reversed(db.metadata.sorted_tables):
-        if "company_id" in {col["name"] for col in insp.get_columns(table.name)}:
-            db.session.execute(
-                table.delete().where(table.c.company_id == company_id)
-            )
-    c = db.session.get(Company, company_id)
-    if c:
-        db.session.delete(c)
-    db.session.commit()
-    db.session.execute(text("PRAGMA foreign_keys=ON"))
-    db.session.commit()
+# MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — shared teardown
+    from tests._teardown import teardown_company
+    teardown_company(company_id)
 
 
 def _make_invoice(total=1000.0, status_sent=True, customer_id=None):
@@ -335,7 +317,7 @@ def _():
             saved = dict(_flask_session)
         with client.session_transaction() as sess:
             sess.update(saved)
-        resp = client.post(f"/invoices/{inv_id}/delete",
+        resp = client.post(f"/invoices/{encode_id(inv_id)}/delete",
                             data={"reason": "   "},
                             follow_redirects=False)
         assert resp.status_code in (302, 303), \
@@ -392,7 +374,7 @@ def _():
         with client.session_transaction() as sess:
             sess.update(saved)
         resp = client.post(
-            f"/invoices/{inv_id}/resend-cancel-email",
+            f"/invoices/{encode_id(inv_id)}/resend-cancel-email",
             follow_redirects=False)
         assert resp.status_code in (302, 303), \
             f"first resend got {resp.status_code}"
@@ -404,7 +386,7 @@ def _():
 
         # Second POST: should be the "already sent" no-op branch.
         resp2 = client.post(
-            f"/invoices/{inv_id}/resend-cancel-email",
+            f"/invoices/{encode_id(inv_id)}/resend-cancel-email",
             follow_redirects=False)
         assert resp2.status_code in (302, 303)
         db.session.expire_all()
@@ -466,7 +448,7 @@ def _():
         with client.session_transaction() as sess:
             sess.update(saved)
         resp = client.post(
-            f"/invoices/{inv_id}/resend-cancel-email",
+            f"/invoices/{encode_id(inv_id)}/resend-cancel-email",
             follow_redirects=False)
         assert resp.status_code in (302, 303)
     db.session.expire_all()
@@ -512,7 +494,7 @@ def _():
             sess.update(saved)
         # Restore via /restore — the user-visible path that clears
         # the void state.
-        resp = client.post(f"/invoices/{inv.id}/restore",
+        resp = client.post(f"/invoices/{encode_id(inv.id)}/restore",
                             follow_redirects=False)
         assert resp.status_code in (302, 303), \
             f"restore returned {resp.status_code}"

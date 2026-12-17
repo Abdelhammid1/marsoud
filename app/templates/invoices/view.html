@@ -494,7 +494,7 @@
         {% if _is_foreign %}
         <div>
           <label class="block text-xs text-slate-500 mb-1">
-            سعر الصرف اليوم (1 {{ invoice.currency }} = ? {{ _base_ccy }})
+            سعر الصرف اليوم (1 {{ invoice.currency|currency_ar }} = ? {{ _base_ccy|currency_ar }})
             <span class="text-red-600">*</span>
           </label>
           <input type="number" name="exchange_rate" id="fx-rate" step="0.0001" min="0.0001" required class="input text-sm font-mono" placeholder="مثلاً: 15.5000">
@@ -525,7 +525,7 @@
           const av = parseFloat(a.value || 0);
           const rv = parseFloat(r.value || 0);
           if (av > 0 && rv > 0) {
-            p.textContent = (av * rv).toFixed(2) + ' {{ _base_ccy }}';
+            p.textContent = (av * rv).toFixed(2) + ' {{ _base_ccy|currency_ar }}';
           } else {
             p.textContent = '—';
           }

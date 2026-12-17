@@ -39,36 +39,18 @@ def check(label):
 
 
 def _teardown():
-    from sqlalchemy import text, inspect
-    insp = inspect(db.engine)
+# MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — shared teardown
+    from sqlalchemy import text
+    from tests._teardown import teardown_company
+    db.session.rollback()
+    cids = [r[0] for r in db.session.execute(text(
+        "SELECT id FROM companies WHERE name LIKE '__CD_%__'"))]
+    db.session.close()
+    for cid in cids:
+        teardown_company(cid)
     with db.engine.begin() as conn:
-        cids = [r[0] for r in conn.execute(text(
-            "SELECT id FROM companies WHERE name LIKE '__CD_%__'"))]
-        for cid in cids:
-            conn.execute(text(
-                "DELETE FROM user_companies WHERE company_id = :c"),
-                {"c": cid})
-            for tbl in reversed(db.metadata.sorted_tables):
-                cols = {col["name"] for col in insp.get_columns(tbl.name)}
-                if "company_id" in cols:
-                    conn.execute(text(
-                        f"DELETE FROM {tbl.name} WHERE company_id = :c"),
-                        {"c": cid})
-            conn.execute(text("DELETE FROM companies WHERE id = :c"),
-                          {"c": cid})
         conn.execute(text(
             "DELETE FROM users WHERE email LIKE 'cd-%@x.test'"))
-        for tbl in reversed(db.metadata.sorted_tables):
-            cols = {col["name"] for col in insp.get_columns(tbl.name)}
-            if "company_id" in cols:
-                conn.execute(text(
-                    f"DELETE FROM {tbl.name} WHERE company_id NOT IN "
-                    "(SELECT id FROM companies)"))
-        # SQLite reuses PKs — orphan journal_lines pointing at deleted
-        # entries would collide with the new deposit's JE lookups.
-        conn.execute(text(
-            "DELETE FROM journal_lines WHERE entry_id NOT IN "
-            "(SELECT id FROM journal_entries)"))
 
 
 def _bootstrap():

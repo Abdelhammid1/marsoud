@@ -30,6 +30,7 @@ from pathlib import Path
 os.environ.setdefault("MARSOUD_ORPHAN_SWEEP_ON_BOOT", "0")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from app.services.url_ids import encode_id  # MARSOUD-TESTS-PORTAL-SEC-01 hid routes
 
 CHECKS = []
 
@@ -62,22 +63,7 @@ def _boot_fixture(prefix, role):
     from app.models.user import user_companies
     from app.services.seed_coa import seed_default_coa
 
-    insp = inspect(db.engine)
-    cids = [r[0] for r in db.session.execute(text(
-        f"SELECT id FROM companies WHERE name LIKE '__{prefix}__%'"))]
-    for cid in cids:
-        for t in reversed(db.metadata.sorted_tables):
-            cols = {c["name"] for c in insp.get_columns(t.name)}
-            if "company_id" in cols:
-                db.session.execute(text(
-                    f"DELETE FROM {t.name} WHERE company_id = :c"), {"c": cid})
-        db.session.execute(text(
-            "DELETE FROM user_companies WHERE company_id = :c"), {"c": cid})
-        db.session.execute(text(
-            "DELETE FROM companies WHERE id = :c"), {"c": cid})
-    db.session.execute(text(
-        f"DELETE FROM users WHERE email LIKE '%__{prefix.lower()}__%'"))
-    db.session.commit()
+    _teardown(prefix)
 
     plan = Plan.query.filter_by(code=f"__{prefix}__").first()
     if not plan:
@@ -112,24 +98,17 @@ def _boot_fixture(prefix, role):
 
 
 def _teardown(prefix):
-    from sqlalchemy import text, inspect
+# MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — shared teardown
+    from sqlalchemy import text
     from app import db
-    insp = inspect(db.engine)
+    from tests._teardown import teardown_company, teardown_users
+    db.session.rollback()
     cids = [r[0] for r in db.session.execute(text(
         f"SELECT id FROM companies WHERE name LIKE '__{prefix}__%'"))]
+    db.session.close()
     for cid in cids:
-        for t in reversed(db.metadata.sorted_tables):
-            cols = {c["name"] for c in insp.get_columns(t.name)}
-            if "company_id" in cols:
-                db.session.execute(text(
-                    f"DELETE FROM {t.name} WHERE company_id = :c"), {"c": cid})
-        db.session.execute(text(
-            "DELETE FROM user_companies WHERE company_id = :c"), {"c": cid})
-        db.session.execute(text(
-            "DELETE FROM companies WHERE id = :c"), {"c": cid})
-    db.session.execute(text(
-        f"DELETE FROM users WHERE email LIKE '%__{prefix.lower()}__%'"))
-    db.session.commit()
+        teardown_company(cid)
+    teardown_users(f"%__{prefix.lower()}__%")
 
 
 def _make_posted_invoice(cid, uid):
@@ -329,7 +308,7 @@ def _():
                 client.post("/login", data={
                     "email": email, "password": "pw12345678"})
                 r = client.post(
-                    f"/admin/saas/invoices/{inv_id}/void",
+                    f"/admin/saas/invoices/{encode_id(inv_id)}/void",
                     data={"reason": "   "},   # only whitespace
                     follow_redirects=False)
                 # Redirect back to /admin/saas after flashing an error
@@ -367,7 +346,7 @@ def _():
                 client.post("/login", data={
                     "email": email, "password": "pw12345678"})
                 r = client.post(
-                    f"/admin/saas/invoices/{inv_id}/void",
+                    f"/admin/saas/invoices/{encode_id(inv_id)}/void",
                     data={"reason": "العميل قرر مش يكمل"},
                     follow_redirects=False)
                 assert r.status_code in (302, 303)

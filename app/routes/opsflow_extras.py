@@ -11,7 +11,7 @@ from datetime import datetime
 import json
 from flask import (
     Blueprint, render_template, redirect, url_for, flash, request, g, abort,
-    send_from_directory, current_app,
+    send_file, send_from_directory, current_app,
 )
 from flask_login import login_required, current_user
 
@@ -349,7 +349,14 @@ portal_bp = Blueprint("portal", __name__)
 
 
 def _client_or_403():
-    """Make sure the current user is an active client tied to a Customer."""
+    """Make sure the current user is an active client tied to a Customer.
+
+    MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — role +
+    company check, not just the link: the user must hold the `client`
+    role IN the linked customer's company, and the session's active
+    company (when set) must be that same company. Before this, any
+    account with linked_customer_id set — whatever its role, in
+    whatever company context — entered the portal."""
     if not current_user.is_authenticated:
         abort(401)
     if not current_user.linked_customer_id:
@@ -357,11 +364,19 @@ def _client_or_403():
     cust = db.session.get(Customer, current_user.linked_customer_id)
     if not cust:
         abort(403)
+    if get_user_role(current_user.id, cust.company_id) != "client":
+        abort(403)
+    active = g.get("active_company")
+    if active is not None and active.id != cust.company_id:
+        abort(403)
     return cust
 
 
 def _client_projects(customer):
-    return Project.query.filter_by(customer_id=customer.id).order_by(
+    # Company-scoped as well as customer-scoped (portal-sec-01).
+    return Project.query.filter_by(
+        customer_id=customer.id, company_id=customer.company_id,
+    ).order_by(
         Project.created_at.desc(),
     ).all()
 
@@ -380,7 +395,7 @@ def index():
 def project_detail(project_id):
     cust = _client_or_403()
     p = db.session.get(Project, project_id)
-    if not p or p.customer_id != cust.id:
+    if not p or p.customer_id != cust.id or p.company_id != cust.company_id:
         abort(404)
     p.recompute_progress()
     db.session.commit()
@@ -411,12 +426,53 @@ def project_detail(project_id):
                            can_submit_feedback=can_submit_feedback)
 
 
+@portal_bp.route(
+    "/projects/<hid:project_id>/documents/<hid:document_id>")
+@login_required
+def document_download(project_id, document_id):
+    """MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) —
+    authenticated download for client-visible project documents,
+    on the support.attachment pattern. The portal used to link
+    straight to /static/docs/<company>/project/<file>: visibility
+    filtered the LIST only, and anyone who knew/guessed the URL
+    fetched the file with no login at all. Now every fetch proves:
+    client role in the customer's company (_client_or_403), the
+    project belongs to that customer AND company, and the document
+    belongs to that project/company with visibility=CLIENT."""
+    from pathlib import Path
+    cust = _client_or_403()
+    p = db.session.get(Project, project_id)
+    if not p or p.customer_id != cust.id or p.company_id != cust.company_id:
+        abort(404)
+    doc = db.session.get(Document, document_id)
+    if (not doc or doc.company_id != cust.company_id
+            or doc.source_type != "PROJECT" or doc.source_id != p.id
+            or doc.visibility != DocumentVisibility.CLIENT.value):
+        abort(404)
+    rel = (doc.file_path or "").lstrip("/")
+    if not rel.startswith("static/"):
+        abort(404)
+    disk = (Path(current_app.root_path) / rel).resolve()
+    static_root = (Path(current_app.root_path) / "static").resolve()
+    try:
+        disk.relative_to(static_root)
+    except ValueError:
+        abort(404)
+    if not disk.exists():
+        abort(404)
+    resp = send_file(
+        str(disk), mimetype=doc.mimetype or "application/octet-stream",
+        as_attachment=True, download_name=doc.name or disk.name)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
 @portal_bp.route("/projects/<hid:project_id>/feedback", methods=["POST"])
 @login_required
 def submit_feedback(project_id):
     cust = _client_or_403()
     p = db.session.get(Project, project_id)
-    if not p or p.customer_id != cust.id:
+    if not p or p.customer_id != cust.id or p.company_id != cust.company_id:
         abort(404)
     try:
         rating = int(request.form.get("rating", 0))

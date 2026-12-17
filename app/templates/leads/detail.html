@@ -434,7 +434,7 @@ function p11Log(){
             <span class="p18-n">فاتورة {{ r.number }}</span>
             <span class="p18-st">{{ r.label }}</span>
           </div>
-          <div class="p18-meta">{{ r.date }} · {{ r.currency }}</div>
+          <div class="p18-meta">{{ r.date }} · {{ r.currency|currency_ar }}</div>
           <div class="p20-grid"><span>الإجمالي: <b>{{ '{:,.0f}'.format(r.total | float) }}</b></span><span>المدفوع: <b>{{ '{:,.0f}'.format(r.paid | float) }}</b></span><span>المتبقي: <b>{{ '{:,.0f}'.format(r.rem | float) }}</b></span></div>
           <div class="p18-actions"><a href="{{ url_for('invoices.view', invoice_id=r.id) }}" target="_blank" rel="noopener">فتح الفاتورة</a></div>
         </div>

@@ -43,7 +43,9 @@
     {% if documents %}
     <div class="space-y-2">
     {% for d in documents %}
-      <a href="{{ d.file_path }}" target="_blank" class="flex items-center justify-between p-3 bg-slate-50 rounded-lg hover:bg-slate-100">
+      {# MARSOUD-TESTS-PORTAL-SEC-01 — authenticated download route,
+         never the raw /static/docs path. #}
+      <a href="{{ url_for('portal.document_download', project_id=project.id, document_id=d.id) }}" target="_blank" class="flex items-center justify-between p-3 bg-slate-50 rounded-lg hover:bg-slate-100">
         <div>
           <div class="font-semibold text-navy-900 text-sm">{{ d.name }}</div>
           <div class="text-xs text-slate-500">{{ d.created_at | company_dt('%Y-%m-%d') }}</div>

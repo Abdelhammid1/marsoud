@@ -53,40 +53,31 @@ def _boot(prefix):
     from app.models.user import user_companies
     from app.services.seed_coa import seed_default_coa
 
-    insp = inspect(db.engine)
-    # Sweep every prior TB* prefix, not just the current — SQLite reuses
-    # freed rowids, so orphan journal_lines from a prior TB6 run can
-    # attach to a freshly-inserted account with the same id in this run
-    # and inflate my trial balance totals. Clean them all up.
+    # MARSOUD-TESTS-PORTAL-SEC-01 — shared teardown for every prior
+    # TB* prefix (SQLite reuses freed rowids; orphans would reattach).
+    from tests._teardown import teardown_company, teardown_users
     cids = [r[0] for r in db.session.execute(text(
         "SELECT id FROM companies WHERE name LIKE '__TB%'"))]
+    db.session.close()
     for cid in cids:
-        for t in reversed(db.metadata.sorted_tables):
-            cols = {c["name"] for c in insp.get_columns(t.name)}
-            if "company_id" in cols:
-                db.session.execute(text(
-                    f"DELETE FROM {t.name} WHERE company_id = :c"),
-                    {"c": cid})
-        db.session.execute(text(
-            "DELETE FROM user_companies WHERE company_id = :c"),
-            {"c": cid})
-        db.session.execute(text(
-            "DELETE FROM companies WHERE id = :c"), {"c": cid})
-    db.session.execute(text(
-        "DELETE FROM users WHERE email LIKE '%__tb%'"))
-    # Kill orphan journal_entries whose company was deleted long ago
-    # (accumulated from every audit that ever ran against this DB), plus
-    # journal_lines whose parent entry no longer exists AND lines
-    # pointing at accounts whose company was deleted. SQLite reuses
-    # rowids, so a freshly-inserted account with id N can collide with
-    # an old orphan line's account_id=N and inflate the totals.
-    db.session.execute(text(
-        "DELETE FROM journal_entries WHERE company_id NOT IN (SELECT id FROM companies)"))
-    db.session.execute(text(
-        "DELETE FROM journal_lines WHERE entry_id NOT IN (SELECT id FROM journal_entries)"))
-    db.session.execute(text(
-        "DELETE FROM journal_lines WHERE account_id NOT IN (SELECT id FROM accounts)"))
-    db.session.commit()
+        teardown_company(cid)
+    with db.engine.begin() as conn:
+        conn.execute(text(
+            "DELETE FROM users WHERE email LIKE '%__tb%'"))
+        # Orphan journal rows from pre-FK-enforcement eras, lines first.
+        conn.execute(text(
+            "DELETE FROM journal_lines WHERE entry_id IN "
+            "(SELECT id FROM journal_entries WHERE company_id NOT IN "
+            "(SELECT id FROM companies))"))
+        conn.execute(text(
+            "DELETE FROM journal_lines WHERE entry_id NOT IN "
+            "(SELECT id FROM journal_entries)"))
+        conn.execute(text(
+            "DELETE FROM journal_lines WHERE account_id NOT IN "
+            "(SELECT id FROM accounts)"))
+        conn.execute(text(
+            "DELETE FROM journal_entries WHERE company_id NOT IN "
+            "(SELECT id FROM companies)"))
 
     plan = Plan.query.filter_by(code=f"__{prefix}__").first()
     if not plan:
@@ -123,26 +114,17 @@ def _boot(prefix):
 
 
 def _teardown(prefix):
-    from sqlalchemy import text, inspect
+# MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — shared teardown
+    from sqlalchemy import text
     from app import db
-    insp = inspect(db.engine)
+    from tests._teardown import teardown_company, teardown_users
+    db.session.rollback()
     cids = [r[0] for r in db.session.execute(text(
         f"SELECT id FROM companies WHERE name LIKE '__{prefix}__%'"))]
+    db.session.close()
     for cid in cids:
-        for t in reversed(db.metadata.sorted_tables):
-            cols = {c["name"] for c in insp.get_columns(t.name)}
-            if "company_id" in cols:
-                db.session.execute(text(
-                    f"DELETE FROM {t.name} WHERE company_id = :c"),
-                    {"c": cid})
-        db.session.execute(text(
-            "DELETE FROM user_companies WHERE company_id = :c"),
-            {"c": cid})
-        db.session.execute(text(
-            "DELETE FROM companies WHERE id = :c"), {"c": cid})
-    db.session.execute(text(
-        f"DELETE FROM users WHERE email LIKE '%__{prefix.lower()}__%'"))
-    db.session.commit()
+        teardown_company(cid)
+    teardown_users(f"%__{prefix.lower()}__%")
 
 
 def _authed_client(app, oid, cid):

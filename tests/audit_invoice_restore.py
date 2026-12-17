@@ -34,6 +34,7 @@ os.environ["MARSOUD_ORPHAN_SWEEP_ON_BOOT"] = "0"
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from app.services.url_ids import encode_id  # MARSOUD-TESTS-PORTAL-SEC-01 hid routes
 
 from app import create_app, db
 
@@ -49,33 +50,16 @@ def check(label):
 
 
 def _teardown():
-    from sqlalchemy import text, inspect
+# MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — shared teardown
+    from sqlalchemy import text
+    from tests._teardown import teardown_company
     db.session.rollback()
-    db.session.expunge_all()
-    db.session.remove()
-    insp = inspect(db.engine)
+    cids = [r[0] for r in db.session.execute(text(
+        "SELECT id FROM companies WHERE name LIKE '__IR_%__'"))]
+    db.session.close()
+    for cid in cids:
+        teardown_company(cid)
     with db.engine.begin() as conn:
-        cids = [r[0] for r in conn.execute(text(
-            "SELECT id FROM companies WHERE name LIKE '__IR_%__'"))]
-        for cid in cids:
-            conn.execute(text(
-                "DELETE FROM user_companies WHERE company_id = :c"),
-                {"c": cid})
-            # journal_lines has no company_id — join through
-            # journal_entries so account-scoped balance queries in
-            # later checks don't see stale rows.
-            conn.execute(text(
-                "DELETE FROM journal_lines WHERE entry_id IN "
-                "(SELECT id FROM journal_entries WHERE company_id = :c)"),
-                {"c": cid})
-            for tbl in reversed(db.metadata.sorted_tables):
-                cols = {col["name"] for col in insp.get_columns(tbl.name)}
-                if "company_id" in cols:
-                    conn.execute(text(
-                        f"DELETE FROM {tbl.name} WHERE company_id = :c"),
-                        {"c": cid})
-            conn.execute(text("DELETE FROM companies WHERE id = :c"),
-                          {"c": cid})
         conn.execute(text(
             "DELETE FROM users WHERE email LIKE 'ir-%@x.test'"))
 
@@ -164,7 +148,7 @@ def _post_restore(u, c, invoice_id):
             sess["_user_id"] = str(u.id)
             sess["_fresh"] = True
             sess["active_company_id"] = c.id
-        return client.post(f"/invoices/{invoice_id}/restore",
+        return client.post(f"/invoices/{encode_id(invoice_id)}/restore",
                              follow_redirects=False)
 
 

@@ -285,12 +285,16 @@ def _():
 
 
 # ═══ B. Allowlist additions ════════════════════════════════════════════
-@check("B1. `support.` reachable for employee + client")
+@check("B1. `support.` reachable for employee, closed for client")
 def _():
-    for role in ("employee", "client"):
-        r = _get(role, "/support/")
-        assert r.status_code == 200, f"{role} got {r.status_code}"
-    return "200 for both"
+    # MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) — support
+    # tickets are the tenant company's own desk with Marsoud, filtered
+    # by company not creator; client-portal users must not reach them.
+    r = _get("employee", "/support/")
+    assert r.status_code == 200, f"employee got {r.status_code}"
+    r = _get("client", "/support/")
+    assert r.status_code == 403, f"client got {r.status_code}, want 403"
+    return "employee 200, client 403"
 
 
 @check("B2. `help.` reachable for employee + client")
@@ -793,13 +797,15 @@ def _():
         return src.split(f"{name} = (")[1].split("\n    )")[0]
     client_block = _tuple_body("CLIENT_ALLOWED_ENDPOINTS")
     emp_block = _tuple_body("EMPLOYEE_ALLOWED_ENDPOINTS")
-    for token in ('"help."', '"support."'):
-        assert token in client_block, f"{token} missing from client allowlist"
-        assert token in emp_block, f"{token} missing from employee allowlist"
+    assert '"help."' in client_block, "help. missing from client allowlist"
+    assert '"help."' in emp_block, "help. missing from employee allowlist"
+    # MARSOUD-TESTS-PORTAL-SEC-01 — support. employee-only now.
+    assert '"support."' not in client_block, "support. leaked to client"
+    assert '"support."' in emp_block, "support. missing from employee"
     assert '"user_files."' in emp_block, "user_files. missing from employee"
     assert '"user_files."' not in client_block, "user_files. leaked to client"
     assert "dashboard.landing" in src, "landing bounce missing"
-    return "help./support. on both, user_files. employee-only, landing bounced"
+    return "help. on both, support.+user_files. employee-only, landing bounced"
 
 
 @check("E4. before_request hook order preserved (gate still runs last)")

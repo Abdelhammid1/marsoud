@@ -776,17 +776,25 @@ def create_app(config_class=Config):
     CLIENT_ALLOWED_ENDPOINTS = (
         "portal.", "notifications.", "auth.", "static",
         "invitations.",   # accept-invitation pages
-        # MARSOUD-PORTAL-403-FIX — help + support + public are invariants in
+        # MARSOUD-PORTAL-403-FIX — help + public are invariants in
         # every other before_request gate in this file (_VERIFY_ALLOWLIST,
         # _FLAG_ALLOWLIST, _CHOOSE_PLAN_ALLOWLIST, _TERMS_ALLOWLIST). They
-        # were missing here only, so the "?" help icon and the الدعم الفني
-        # link rendered by base.html handed portal users a bare 403.
+        # were missing here only, so the "?" help icon rendered by
+        # base.html handed portal users a bare 403.
         #
         # `public.` matters most: require_current_terms_version redirects to
         # /re-accept-terms, and that page links to /terms and /privacy —
         # both `public.` endpoints. Without this a portal user is ordered to
         # accept terms they are then forbidden from reading.
-        "help.", "support.", "public.",
+        #
+        # MARSOUD-TESTS-PORTAL-SEC-01 (Abdelhamid 2026-12-17) —
+        # `support.` REMOVED for client (kept for employee below):
+        # /support/ is the TENANT company's own support desk with
+        # Marsoud, tickets filtered by company, not by creator — a
+        # client-portal user could read/comment on every support
+        # ticket of the company whose customer they are. The client
+        # sidebar never linked there; this closes the direct URL.
+        "help.", "public.",
     )
     # HR-SS — employees only see their own portal + invariants (notifications,
     # auth, static, invitation acceptance). Everything else 403s.
