@@ -2321,8 +2321,12 @@ def client_portal_toggle(company_id):
 def whatsapp_index():
     from app.services.whatsapp_foundation import superadmin_overview
     from app.services.whatsapp_inbox import superadmin_inbox_stats
+    # MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3)
+    from app.services.whatsapp_automation import (
+        superadmin_automation_stats)
     rows = superadmin_overview()
     inbox_stats = superadmin_inbox_stats()
+    automation_stats = superadmin_automation_stats()
     stats = {
         "companies": len(rows),
         "connected": sum(1 for r in rows if r["connected"]),
@@ -2332,7 +2336,8 @@ def whatsapp_index():
         "disabled": sum(1 for r in rows if r["superadmin_disabled"]),
     }
     return render_template("admin/whatsapp.html", rows=rows,
-                           stats=stats, inbox_stats=inbox_stats)
+                           stats=stats, inbox_stats=inbox_stats,
+                           automation_stats=automation_stats)
 
 
 @bp.route("/whatsapp/<int:company_id>/toggle", methods=["POST"])
@@ -2361,6 +2366,42 @@ def whatsapp_toggle(company_id):
     flash(f"واتساب شركة {company.name}: "
           + ("موقوف من المنصة" if company.whatsapp_superadmin_disabled
              else "مسموح"),
+          "success")
+    return redirect(url_for("superadmin.whatsapp_index"))
+
+
+# MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3) — platform automation
+# kill switch per company (rules + scheduled follow-ups stop; the
+# company cannot override it; manual inbox reply keeps working).
+@bp.route("/whatsapp/<int:company_id>/automation-toggle",
+          methods=["POST"])
+@login_required
+@superadmin_required
+def whatsapp_automation_toggle(company_id):
+    from app.models import Company
+    from app.services.whatsapp_foundation import audit
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.whatsapp_index"))
+    company.whatsapp_automation_superadmin_disabled = not bool(
+        company.whatsapp_automation_superadmin_disabled)
+    audit(company_id,
+          "automation_superadmin_disable"
+          if company.whatsapp_automation_superadmin_disabled
+          else "automation_superadmin_enable",
+          actor_id=current_user.id)
+    db.session.commit()
+    log_platform_action(
+        "whatsapp_automation_toggle", target_company_id=company_id,
+        actor_id=current_user.id,
+        details=("disabled" if
+                 company.whatsapp_automation_superadmin_disabled
+                 else "enabled"))
+    flash(f"أتمتة واتساب شركة {company.name}: "
+          + ("موقوفة من المنصة" if
+             company.whatsapp_automation_superadmin_disabled
+             else "مسموحة"),
           "success")
     return redirect(url_for("superadmin.whatsapp_index"))
 

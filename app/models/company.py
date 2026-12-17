@@ -140,6 +140,23 @@ class Company(db.Model):
     # WhatsApp module (company cannot override it).
     whatsapp_superadmin_disabled = db.Column(
         db.Boolean, default=False, nullable=False)
+    # MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3) — scheduled follow-ups
+    # + event rules: company master switch (stops every automated
+    # send), platform kill switch the company cannot override, daily
+    # cap for automated sends, optional EXISTING payment-gateway link
+    # pattern the company already uses ({invoice_number}/{amount}/
+    # {invoice_id} placeholders; Marsoud adds no new provider), and
+    # the approved template used to confirm payment receipt.
+    whatsapp_automation_enabled = db.Column(
+        db.Boolean, default=True, nullable=False)
+    whatsapp_automation_superadmin_disabled = db.Column(
+        db.Boolean, default=False, nullable=False)
+    whatsapp_auto_daily_limit = db.Column(
+        db.Integer, default=100, nullable=False)
+    whatsapp_payment_link_url = db.Column(db.String(500),
+                                          nullable=True)
+    whatsapp_payment_template_id = db.Column(db.Integer,
+                                             nullable=True)
     client_portal_sections = db.Column(
         db.String(200),
         default="projects,contracts,invoices,quotes,files,support",

@@ -144,6 +144,77 @@
     </div>
   </details>
 
+  {# MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3) #}
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">⏰ متابعة مجدولة لهذا العميل</summary>
+    <div class="space-y-3 pt-3">
+      {% for f in followups %}
+      <div class="flex flex-wrap items-center gap-2 border rounded-lg p-3 text-sm">
+        <span class="flex-1 min-w-[200px]">قالب {{ f.template.name if f.template else '—' }} · {{ f.scheduled_at | company_dt('%Y-%m-%d %H:%M') }} · {{ f.status_label_ar }}</span>
+        {% if f.status == 'scheduled' %}
+        <form method="POST" action="{{ url_for('whatsapp_automation.followup_cancel', followup_id=f.id) }}">
+          <input type="hidden" name="back" value="/whatsapp/{{ conv.id }}">
+          <button class="btn btn-secondary min-h-[48px] px-5">إلغاء</button>
+        </form>
+        {% endif %}
+      </div>
+      {% else %}
+      <p class="text-sm text-slate-600">لا متابعات مجدولة لهذا العميل. جدوِل واحدة تحت وستُلغى تلقائيًا لو ردّ قبل موعدها.</p>
+      {% endfor %}
+      {% if templates %}
+      <form method="POST" action="{{ url_for('whatsapp_automation.conversation_followup', conv_id=conv.id) }}" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <label class="block"><span class="text-sm font-semibold">القالب المعتمد</span>
+          <select name="template_id" class="input w-full min-h-[52px]" required>
+            {% for t in templates %}<option value="{{ t.id }}">{{ t.name }} — {{ t.category_label_ar }}</option>{% endfor %}
+          </select></label>
+        <label class="block"><span class="text-sm font-semibold">موعد الإرسال</span>
+          <input type="datetime-local" name="scheduled_at" class="input w-full min-h-[52px]" required></label>
+        <div class="flex items-end"><button class="btn btn-primary w-full min-h-[52px] px-6">جدولة المتابعة</button></div>
+        <p class="text-xs text-slate-500 md:col-span-3">تُرسل في ساعات عمل الشركة فقط، وتحترم طلب العميل إيقاف الرسائل، والقالب التسويقي يحتاج موافقته المسجلة.</p>
+      </form>
+      {% else %}
+      <p class="text-sm text-slate-600">لا قوالب معتمدة بعد — {% if can_manage %}<a class="font-bold underline" href="{{ url_for('whatsapp_inbox.templates') }}">قدّم حزمة القوالب العربية للاعتماد</a>{% else %}اطلب من مديرك تقديم قوالب للاعتماد{% endif %}.</p>
+      {% endif %}
+    </div>
+  </details>
+
+  <details class="card p-4">
+    <summary class="font-bold cursor-pointer py-2">🧾 إرسال فاتورة PDF / تحويل المحادثة</summary>
+    <div class="space-y-4 pt-3">
+      {% if invoices %}
+      <form method="POST" action="{{ url_for('whatsapp_automation.send_invoice', conv_id=conv.id) }}" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <label class="block md:col-span-2"><span class="text-sm font-semibold">فاتورة العميل (PDF + رابط دفعك الحالي إن ضبطته)</span>
+          <select name="invoice_id" class="input w-full min-h-[52px]" required>
+            {% for inv in invoices %}<option value="{{ inv.id }}">{{ inv.number }} — المتبقي {{ inv.balance }} {{ inv.currency }}</option>{% endfor %}
+          </select></label>
+        <div class="flex items-end"><button class="btn btn-primary w-full min-h-[52px] px-6">إرسال الفاتورة هنا</button></div>
+      </form>
+      {% else %}
+      <p class="text-sm text-slate-600">لا فواتير لعميل هذه المحادثة بعد{% if not conv.customer %} (اربط المحادثة بعميل أولًا من «تنظيم المحادثة»){% endif %}.</p>
+      {% endif %}
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <form method="POST" action="{{ url_for('whatsapp_automation.convert_support', conv_id=conv.id) }}" class="space-y-2">
+          <label class="block"><span class="text-sm font-semibold">تحويل لتذكرة دعم بملخص المحادثة</span>
+            <input type="text" name="title" class="input w-full min-h-[48px]" placeholder="عنوان الطلب (اختياري)"></label>
+          <button class="btn btn-secondary w-full min-h-[52px] px-6">فتح تذكرة دعم</button>
+        </form>
+        <form method="POST" action="{{ url_for('whatsapp_automation.convert_quote', conv_id=conv.id) }}" class="space-y-2">
+          <label class="block"><span class="text-sm font-semibold">تحويل لعرض سعر مسودة بملخص المحادثة</span>
+            <input type="text" name="title" class="input w-full min-h-[48px]" placeholder="ما طلبه العميل (اختياري)"></label>
+          <button class="btn btn-secondary w-full min-h-[52px] px-6">تجهيز عرض سعر</button>
+        </form>
+      </div>
+      {% if button_actions %}
+      <div class="space-y-1">
+        <p class="text-sm font-semibold">ضغطات أزرار العميل وما نُفّذ:</p>
+        {% for a in button_actions %}
+        <p class="text-sm text-slate-600">• {{ a.action_label_ar }} — {{ a.detail or '' }} <span class="text-xs">({{ a.created_at | company_dt('%Y-%m-%d %H:%M') }})</span></p>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+  </details>
+
   <details class="card p-4">
     <summary class="font-bold cursor-pointer py-2">ملاحظات داخلية (لا تصل للعميل) — {{ notes | length }}</summary>
     <div class="space-y-2 pt-3">

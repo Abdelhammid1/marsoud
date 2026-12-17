@@ -815,6 +815,16 @@ def detail(lead_id):
     if _sugg and _sugg.get("lead_id") != lead.id:
         _sugg = None
     from app.services.leads_automation import LOST_REASON_CODES
+    # MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3): scheduled WhatsApp
+    # follow-ups managed from the lead page.
+    from app.models import WhatsAppFollowup, WhatsAppTemplate
+    wa_followups = (WhatsAppFollowup.query.filter_by(
+        company_id=lead.company_id, lead_id=lead.id)
+        .order_by(WhatsAppFollowup.scheduled_at.desc())
+        .limit(20).all())
+    wa_templates = (WhatsAppTemplate.query.filter_by(
+        company_id=lead.company_id, status="APPROVED")
+        .order_by(WhatsAppTemplate.name).all())
     _p11_next = _p11_next_step(lead, activities)
     _p17_wa = _p17_wa_pack(lead, _p11_next)
     return render_template("leads/detail.html",
@@ -832,6 +842,8 @@ def detail(lead_id):
                            activities=activities, contacts=contacts,
                            activity_types=LeadActivityType,
                            activity_outcomes_json=all_outcomes_json(),
+                           wa_followups=wa_followups,
+                           wa_templates=wa_templates,
                            lost_reason_codes=LOST_REASON_CODES,
                            status_suggestion=_sugg)
 

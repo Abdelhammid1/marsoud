@@ -231,7 +231,8 @@ _MODULES: tuple = (
            CATEGORY_SALES, "💬",
            sidebar_section="crm", sort_order=72,
            blueprint_prefixes=("settings_whatsapp", "whatsapp_webhook",
-                               "whatsapp_inbox"),
+                               "whatsapp_inbox",
+                               "whatsapp_automation"),
            permission_prefixes=("whatsapp.",)),
     Module("settings", "الإعدادات والنظام", "Settings",
            "المستخدمين والأدوار وإعدادات الشركة وسجل التدقيق",
@@ -444,6 +445,10 @@ _FEATURES: tuple = (
                         "whatsapp_inbox.settings",
                         "whatsapp_inbox.queue"),
              permissions=("whatsapp.view",), icon="💬"),
+    # MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3) — follow-ups + rules.
+    Feature("whatsapp_automation", "whatsapp", "أتمتة واتساب",
+             endpoints=("whatsapp_automation.automation",),
+             permissions=("whatsapp.manage",), icon="⏰"),
 
     # ─── Workflow (tasks + projects + calendar — under crm module) ─
     Feature("tasks_index", "crm", "المهام",

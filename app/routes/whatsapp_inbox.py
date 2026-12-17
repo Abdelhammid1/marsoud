@@ -200,8 +200,26 @@ def detail(conv_id):
     if conv.lock_user_id and conv.lock_user_id != current_user.id \
             and conv.lock_until and conv.lock_until > datetime.utcnow():
         typing_holder = db.session.get(User, conv.lock_user_id)
+    # MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3): follow-ups, invoices
+    # for in-conversation payment, button-action ledger.
+    from app.models import (Invoice, WhatsAppButtonAction,
+                            WhatsAppFollowup)
+    followups = (WhatsAppFollowup.query.filter_by(
+        company_id=_cid(), conversation_id=conv.id)
+        .order_by(WhatsAppFollowup.scheduled_at.desc())
+        .limit(20).all())
+    invoices = []
+    if conv.customer_id:
+        invoices = (Invoice.query.filter_by(
+            company_id=_cid(), customer_id=conv.customer_id)
+            .order_by(Invoice.id.desc()).limit(20).all())
+    button_actions = (WhatsAppButtonAction.query.filter_by(
+        company_id=_cid(), conversation_id=conv.id)
+        .order_by(WhatsAppButtonAction.id.desc()).limit(20).all())
     return render_template(
         "whatsapp/detail.html", conv=conv, messages=messages,
+        followups=followups, invoices=invoices,
+        button_actions=button_actions,
         notes=notes, templates=templates,
         quick_replies=quick_replies, members=_members(),
         leads=leads, customers=customers,
