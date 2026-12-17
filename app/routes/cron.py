@@ -358,6 +358,15 @@ def tick():
         summary["whatsapp_automation"] = _run(
             "whatsapp_automation", _whatsapp_automation)
 
+        # MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5) — outbound signed
+        # webhooks to external systems: due retries, dead-letter.
+        def _whatsapp_external():
+            from app.services.whatsapp_external import (
+                process_due_events)
+            return process_due_events()
+        summary["whatsapp_external"] = _run(
+            "whatsapp_external", _whatsapp_external)
+
         # Attach the full summary to the __tick__ tracker row so a
         # human reading /admin/ops-health can see the whole payload
         # at a glance.

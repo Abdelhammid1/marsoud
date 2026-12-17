@@ -73,6 +73,35 @@
   </table>
   {% endif %}
 </div>
+{# MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5): external systems/keys/events #}
+<div class="card p-6 mb-4">
+  <h3>الأنظمة الخارجية والودجت (كل الشركات)</h3>
+  <p>أنظمة مسجلة: {{ external_stats.systems_total }} (تعمل {{ external_stats.systems_enabled }})
+     · مفاتيح تعمل: {{ external_stats.keys_active }} · ملغية: {{ external_stats.keys_revoked }}
+     · أحداث صادرة: {% for status, count in external_stats.events_by_status.items() %}{{ status }}: {{ count }} {% endfor %}
+     · طلبات API: {{ external_stats.api_calls_total }}
+     · شركات موقوفة منصّيًا: {{ external_stats.platform_disabled_companies }}</p>
+  {% if external_stats.per_company %}
+  <table class="data-table">
+    <thead><tr><th>شركة</th><th>أنظمة</th><th>مفاتيح تعمل</th><th>أحداث</th><th>طلبات API</th></tr></thead>
+    <tbody>
+    {% for r in external_stats.per_company %}
+      <tr><td>{{ r.company_name }} (#{{ r.company_id }})</td>
+          <td>{{ r.systems }}</td><td>{{ r.keys_active }}</td>
+          <td>{{ r.events }}</td><td>{{ r.api_calls }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if external_stats.recent_failures %}
+  <p>أحدث أحداث لم تصل:</p>
+  <ul>
+    {% for e in external_stats.recent_failures %}
+    <li>{{ e.event_type }} — شركة #{{ e.company_id }} — {{ e.status }} — محاولات {{ e.attempts }}{% if e.last_error %} — {{ e.last_error }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>
 <div class="card p-6">
   <table class="data-table">
     <thead><tr>
@@ -119,6 +148,13 @@
                 onsubmit="return confirm('{{ 'إعادة سماح بالرد الذكي' if r.company.whatsapp_ai_superadmin_disabled else 'إيقاف الرد الذكي' }} لشركة {{ r.company.name }} من المنصة؟')">
             <button class="btn-secondary text-xs">
               {{ '▶️ إعادة سماح بالرد الذكي' if r.company.whatsapp_ai_superadmin_disabled else '⏸️ إيقاف الرد الذكي منصّيًا' }}
+            </button>
+          </form>
+          {% if r.company.whatsapp_external_superadmin_disabled %}<strong class="text-rose-600">الأنظمة الخارجية موقوفة من المنصة</strong>{% endif %}
+          <form method="POST" action="{{ url_for('superadmin.whatsapp_external_toggle', company_id=r.company.id) }}"
+                onsubmit="return confirm('{{ 'إعادة سماح بالأنظمة الخارجية' if r.company.whatsapp_external_superadmin_disabled else 'إيقاف الأنظمة الخارجية' }} لشركة {{ r.company.name }} من المنصة؟')">
+            <button class="btn-secondary text-xs">
+              {{ '▶️ إعادة سماح بالأنظمة الخارجية' if r.company.whatsapp_external_superadmin_disabled else '⏸️ إيقاف الأنظمة الخارجية منصّيًا' }}
             </button>
           </form>
         </td>

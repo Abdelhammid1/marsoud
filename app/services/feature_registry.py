@@ -233,7 +233,9 @@ _MODULES: tuple = (
            blueprint_prefixes=("settings_whatsapp", "whatsapp_webhook",
                                "whatsapp_inbox",
                                "whatsapp_automation",
-                               "whatsapp_ai"),
+                               "whatsapp_ai",
+                               "whatsapp_external",
+                               "whatsapp_external_api"),
            permission_prefixes=("whatsapp.",)),
     Module("settings", "الإعدادات والنظام", "Settings",
            "المستخدمين والأدوار وإعدادات الشركة وسجل التدقيق",
@@ -454,6 +456,11 @@ _FEATURES: tuple = (
     Feature("whatsapp_ai", "whatsapp", "الرد الذكي لواتساب",
              endpoints=("whatsapp_ai.ai_settings",),
              permissions=("whatsapp.manage",), icon="🤖"),
+    # MARSOUD-WHATSAPP-EXTERNAL-01 — external systems + widget.
+    Feature("whatsapp_external", "whatsapp",
+             "الأنظمة الخارجية والودجت",
+             endpoints=("whatsapp_external.external_settings",),
+             permissions=("whatsapp.manage",), icon="🔌"),
 
     # ─── Workflow (tasks + projects + calendar — under crm module) ─
     Feature("tasks_index", "crm", "المهام",

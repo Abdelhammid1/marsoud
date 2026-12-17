@@ -2326,10 +2326,14 @@ def whatsapp_index():
         superadmin_automation_stats)
     # MARSOUD-WHATSAPP-AI-01 (batch 4)
     from app.services.whatsapp_ai import superadmin_ai_stats
+    # MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5)
+    from app.services.whatsapp_external import (
+        superadmin_external_stats)
     rows = superadmin_overview()
     inbox_stats = superadmin_inbox_stats()
     automation_stats = superadmin_automation_stats()
     ai_stats = superadmin_ai_stats()
+    external_stats = superadmin_external_stats()
     stats = {
         "companies": len(rows),
         "connected": sum(1 for r in rows if r["connected"]),
@@ -2341,7 +2345,8 @@ def whatsapp_index():
     return render_template("admin/whatsapp.html", rows=rows,
                            stats=stats, inbox_stats=inbox_stats,
                            automation_stats=automation_stats,
-                           ai_stats=ai_stats)
+                           ai_stats=ai_stats,
+                           external_stats=external_stats)
 
 
 @bp.route("/whatsapp/<int:company_id>/toggle", methods=["POST"])
@@ -2441,6 +2446,42 @@ def whatsapp_ai_toggle(company_id):
           + ("موقوف من المنصة" if
              company.whatsapp_ai_superadmin_disabled
              else "مسموح"),
+          "success")
+    return redirect(url_for("superadmin.whatsapp_index"))
+
+
+# MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5) — platform external-
+# systems kill switch per company (API keys, outbound webhooks and
+# widget tokens stop; manual inbox reply keeps working).
+@bp.route("/whatsapp/<int:company_id>/external-toggle",
+          methods=["POST"])
+@login_required
+@superadmin_required
+def whatsapp_external_toggle(company_id):
+    from app.models import Company
+    from app.services.whatsapp_foundation import audit
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.whatsapp_index"))
+    company.whatsapp_external_superadmin_disabled = not bool(
+        company.whatsapp_external_superadmin_disabled)
+    audit(company_id,
+          "external_superadmin_disable"
+          if company.whatsapp_external_superadmin_disabled
+          else "external_superadmin_enable",
+          actor_id=current_user.id)
+    db.session.commit()
+    log_platform_action(
+        "whatsapp_external_toggle", target_company_id=company_id,
+        actor_id=current_user.id,
+        details=("disabled" if
+                 company.whatsapp_external_superadmin_disabled
+                 else "enabled"))
+    flash(f"الأنظمة الخارجية لشركة {company.name}: "
+          + ("موقوفة من المنصة" if
+             company.whatsapp_external_superadmin_disabled
+             else "مسموحة"),
           "success")
     return redirect(url_for("superadmin.whatsapp_index"))
 
