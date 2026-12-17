@@ -293,6 +293,8 @@ SUB_ITEM_CATALOG = {
         ("whatsapp_inbox.index", "محادثات واتساب", "💬"),
         # MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3)
         ("whatsapp_automation.automation", "أتمتة واتساب", "⏰"),
+        # MARSOUD-WHATSAPP-AI-01 (batch 4)
+        ("whatsapp_ai.ai_settings", "الرد الذكي لواتساب", "🤖"),
     ],
     "workflow": [
         ("tasks.index", "المهام", "✅"),

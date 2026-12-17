@@ -28,6 +28,12 @@ QUALITY_BADGES = {
     "RED": "badge-red",
     "UNKNOWN": "badge-gray",
 }
+# MARSOUD-WHATSAPP-AI-01 (batch 4)
+AI_MODE_LABELS_AR = {
+    "draft": "مسودة باعتماد موظف (الأأمن — يبدأ بها)",
+    "auto": "إرسال تلقائي داخل مهلة الـ24 ساعة",
+    "off": "موقوف لهذا الرقم",
+}
 LIMIT_TIER_LABELS_AR = {
     "TIER_50": "حتى 50 عميلًا يوميًا",
     "TIER_250": "حتى 250 عميلًا يوميًا",
@@ -103,6 +109,36 @@ class WhatsAppIntegration(db.Model):
                                            nullable=False)
     test_mode = db.Column(db.Boolean, default=False, nullable=False)
     test_phone = db.Column(db.String(32), nullable=True)
+    # MARSOUD-WHATSAPP-AI-01 (batch 4) — smart reply per number.
+    # Starts OFF, and when the company turns it on the default mode
+    # is "draft": the AI proposes, a human approves/edits/rejects.
+    # "auto" sends by itself inside the 24h window only. Reply
+    # boundaries (final price / complaint / ask-for-human / custom
+    # handoff keywords) always transfer to a human instead.
+    ai_enabled = db.Column(db.Boolean, default=False, nullable=False)
+    ai_mode = db.Column(db.String(10), default="draft",
+                        nullable=False)  # draft / auto / off
+    ai_instructions = db.Column(db.Text, nullable=True)
+    ai_tone = db.Column(db.String(200), nullable=True)
+    ai_handoff_keywords = db.Column(db.Text, nullable=True)
+    ai_handoff_on_final_price = db.Column(
+        db.Boolean, default=True, nullable=False)
+    ai_handoff_on_complaint = db.Column(
+        db.Boolean, default=True, nullable=False)
+    ai_escalate_angry = db.Column(db.Boolean, default=True,
+                                  nullable=False)
+    ai_update_lead_stage = db.Column(db.Boolean, default=True,
+                                     nullable=False)
+    # AI work hours; empty = the number's work_start/work_end above.
+    # ai_respect_work_hours=False = AI answers around the clock.
+    ai_respect_work_hours = db.Column(db.Boolean, default=True,
+                                      nullable=False)
+    ai_work_start = db.Column(db.String(5), nullable=True)
+    ai_work_end = db.Column(db.String(5), nullable=True)
+    ai_max_per_conversation = db.Column(db.Integer, default=20,
+                                        nullable=False)
+    ai_max_per_day = db.Column(db.Integer, default=100,
+                               nullable=False)
     messages_sent = db.Column(db.Integer, default=0, nullable=False)
     last_sent_at = db.Column(db.DateTime, nullable=True)
     last_error = db.Column(db.Text, nullable=True)

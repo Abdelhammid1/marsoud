@@ -51,6 +51,28 @@
   </table>
   {% endif %}
 </div>
+{# MARSOUD-WHATSAPP-AI-01 (batch 4): smart-reply usage + tokens #}
+<div class="card p-6 mb-4">
+  <h3>الرد الذكي (كل الشركات)</h3>
+  <p>أرقام مفعّلة: {{ ai_stats.numbers_enabled }}
+     · مسودات/محاولات: {{ ai_stats.drafts_total }}
+     ({% for status, count in ai_stats.by_status.items() %}{{ status }}: {{ count }} {% endfor %})
+     · أُرسل ذكيًا: {{ ai_stats.ai_sent }}
+     · توكنات مستهلكة: {{ ai_stats.tokens_total }}
+     · مدخلات قاعدة معرفة: {{ ai_stats.knowledge_total }}
+     · شركات موقوفة منصّيًا: {{ ai_stats.platform_disabled_companies }}</p>
+  {% if ai_stats.per_company %}
+  <table class="data-table">
+    <thead><tr><th>شركة</th><th>مسودات/محاولات</th><th>توكنات</th></tr></thead>
+    <tbody>
+    {% for r in ai_stats.per_company %}
+      <tr><td>{{ r.company_name }} (#{{ r.company_id }})</td>
+          <td>{{ r.drafts }}</td><td>{{ r.tokens }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
 <div class="card p-6">
   <table class="data-table">
     <thead><tr>
@@ -90,6 +112,13 @@
                 onsubmit="return confirm('{{ 'إعادة سماح بأتمتة واتساب' if r.company.whatsapp_automation_superadmin_disabled else 'إيقاف أتمتة واتساب' }} شركة {{ r.company.name }} من المنصة؟')">
             <button class="btn-secondary text-xs">
               {{ '▶️ إعادة سماح بالأتمتة' if r.company.whatsapp_automation_superadmin_disabled else '⏸️ إيقاف الأتمتة منصّيًا' }}
+            </button>
+          </form>
+          {% if r.company.whatsapp_ai_superadmin_disabled %}<strong class="text-rose-600">الرد الذكي موقوف من المنصة</strong>{% endif %}
+          <form method="POST" action="{{ url_for('superadmin.whatsapp_ai_toggle', company_id=r.company.id) }}"
+                onsubmit="return confirm('{{ 'إعادة سماح بالرد الذكي' if r.company.whatsapp_ai_superadmin_disabled else 'إيقاف الرد الذكي' }} لشركة {{ r.company.name }} من المنصة؟')">
+            <button class="btn-secondary text-xs">
+              {{ '▶️ إعادة سماح بالرد الذكي' if r.company.whatsapp_ai_superadmin_disabled else '⏸️ إيقاف الرد الذكي منصّيًا' }}
             </button>
           </form>
         </td>

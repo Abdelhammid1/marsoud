@@ -99,6 +99,20 @@ class WhatsAppConversation(db.Model):
     welcome_sent_at = db.Column(db.DateTime, nullable=True)
     ooo_sent_at = db.Column(db.DateTime, nullable=True)
     is_blocked = db.Column(db.Boolean, default=False, nullable=False)
+    # MARSOUD-WHATSAPP-AI-01 (batch 4): smart-reply state for THIS
+    # conversation. Any manual staff reply flips it to "handoff"
+    # (AI stops until a human turns it back on); the instant
+    # pause/resume button flips on/paused. Language/intent/
+    # sentiment/next-step are the AI's latest read of the customer.
+    ai_state = db.Column(db.String(12), default="on",
+                         nullable=False, index=True)  # on/paused/handoff
+    ai_paused_reason = db.Column(db.String(200), nullable=True)
+    ai_language = db.Column(db.String(8), nullable=True)
+    ai_intent = db.Column(db.String(40), nullable=True)
+    ai_sentiment = db.Column(db.String(16), nullable=True)
+    ai_next_step = db.Column(db.String(500), nullable=True)
+    ai_reply_count = db.Column(db.Integer, default=0, nullable=False)
+    ai_last_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow,
                            nullable=False)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow,
@@ -134,6 +148,10 @@ class WhatsAppConversation(db.Model):
             if tag and tag not in clean:
                 clean.append(tag)
         self.tags_json = _json.dumps(clean[:20], ensure_ascii=False)
+
+    @property
+    def ai_state_label_ar(self):
+        return AI_STATE_LABELS_AR.get(self.ai_state or "on", "")
 
     @property
     def display_name(self):
@@ -191,6 +209,16 @@ class WhatsAppMessage(db.Model):
     sent_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
                            nullable=True)
     referral_json = db.Column(db.Text, nullable=True)
+    # MARSOUD-WHATSAPP-AI-01 (batch 4): voice transcript / image
+    # understanding / on-demand staff translation. Audio has no
+    # speech provider in Marsoud yet — the transcript column is the
+    # documented hook (services/whatsapp_ai.transcribe_audio);
+    # until it lands, voice notes hand off to a human.
+    ai_transcript = db.Column(db.Text, nullable=True)
+    ai_image_summary = db.Column(db.Text, nullable=True)
+    ai_language = db.Column(db.String(8), nullable=True)
+    ai_translation = db.Column(db.Text, nullable=True)
+    ai_translation_lang = db.Column(db.String(8), nullable=True)
     raw_payload = db.Column(db.Text, nullable=True)
     wa_timestamp = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow,
@@ -742,3 +770,136 @@ class WhatsAppButtonAction(db.Model):
     @property
     def action_label_ar(self):
         return BUTTON_ACTION_LABELS_AR.get(self.action, self.action)
+
+
+# ─── MARSOUD-WHATSAPP-AI-01 (Abdelhamid 2026-12-17) batch 4 ───
+# Smart reply: per-company text knowledge base + AI drafts that a
+# human approves (default) or that auto-send inside the 24h window.
+# Every AI action is a draft row first, so usage/handoff/quota stops
+# are auditable and superadmin can count tokens per company.
+AI_STATE_LABELS_AR = {
+    "on": "الرد الذكي يعمل في هذه المحادثة",
+    "paused": "الرد الذكي موقوف مؤقتًا في هذه المحادثة",
+    "handoff": "المحادثة مع موظف — الرد الذكي متوقف حتى تُعيده",
+}
+AI_DRAFT_STATUS_LABELS_AR = {
+    "draft": "مسودة بانتظار اعتمادك — لم تُرسل للعميل",
+    "sent": "أُرسلت للعميل",
+    "rejected": "رفضها موظف — لم تُرسل",
+    "cancelled": "أُلغيت (ردّ موظف بنفسه أو أُوقف الذكاء)",
+    "handoff": "حوّلت لموظف بدل الرد الذكي",
+    "quota_blocked": "توقف الرد الذكي لنفاد حصة التوكنات",
+    "failed": "تعذّر تجهيز الرد الذكي",
+}
+AI_INTENT_LABELS_AR = {
+    "interest": "مهتم ويسأل",
+    "price_question": "يسأل عن السعر",
+    "price_objection": "اعتراض على السعر",
+    "ready_to_buy": "جاهز للشراء/البدء",
+    "meeting": "يريد موعدًا/اجتماعًا",
+    "support": "يحتاج دعمًا",
+    "complaint": "شكوى",
+    "human_request": "طلب موظفًا",
+    "other": "أخرى",
+}
+AI_SENTIMENT_LABELS_AR = {
+    "positive": "راضٍ",
+    "neutral": "عادي",
+    "negative": "غير راضٍ",
+    "angry": "غاضب — يحتاج تدخل مدير",
+}
+AI_LANGUAGE_LABELS_AR = {
+    "ar": "العربية", "en": "English", "fr": "Français",
+    "es": "Español", "de": "Deutsch", "ur": "اردو",
+}
+
+
+class WhatsAppAiKnowledge(db.Model):
+    """One text knowledge entry the smart reply may quote from.
+
+    Scoped to the company, optionally to one number
+    (integration_id) and to a source_system so a later external
+    system serving its own number gets its own knowledge — the
+    same routing field the integration already carries. Entries
+    from another company/source are never read."""
+    __tablename__ = "whatsapp_ai_knowledge"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    integration_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_integrations.id"),
+        nullable=True, index=True)
+    source_system = db.Column(db.String(40), default="marsoud",
+                              nullable=False, index=True)
+    title = db.Column(db.String(200), nullable=False)
+    body = db.Column(db.Text, nullable=False)
+    is_enabled = db.Column(db.Boolean, default=True, nullable=False,
+                           index=True)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                              nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           onupdate=datetime.utcnow, nullable=False)
+
+
+class WhatsAppAiDraft(db.Model):
+    """One smart-reply attempt for one inbound message (unique per
+    company+inbound message: webhook replay never drafts twice).
+
+    status=draft is the human-approval queue; approving sends it
+    as a WhatsAppMessage with source="ai". handoff/quota_blocked/
+    failed rows carry the reason instead of a body."""
+    __tablename__ = "whatsapp_ai_drafts"
+    __table_args__ = (
+        db.UniqueConstraint("company_id", "inbound_message_id",
+                            name="uq_wa_ai_draft_company_inbound"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=False, index=True)
+    integration_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_integrations.id"),
+        nullable=True, index=True)
+    inbound_message_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_messages.id"),
+        nullable=True, index=True)
+    body = db.Column(db.Text, nullable=True)
+    status = db.Column(db.String(16), default="draft",
+                       nullable=False, index=True)
+    mode = db.Column(db.String(10), default="draft", nullable=False)
+    language = db.Column(db.String(8), nullable=True)
+    intent = db.Column(db.String(40), nullable=True)
+    sentiment = db.Column(db.String(16), nullable=True)
+    next_step = db.Column(db.String(500), nullable=True)
+    handoff_reason = db.Column(db.String(300), nullable=True)
+    provider = db.Column(db.String(20), nullable=True)
+    model = db.Column(db.String(80), nullable=True)
+    input_tokens = db.Column(db.Integer, default=0, nullable=False)
+    output_tokens = db.Column(db.Integer, default=0, nullable=False)
+    total_tokens = db.Column(db.Integer, default=0, nullable=False)
+    sent_message_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_messages.id"),
+        nullable=True)
+    decided_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                              nullable=True)
+    decided_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)
+
+    conversation = db.relationship("WhatsAppConversation")
+
+    @property
+    def status_label_ar(self):
+        return AI_DRAFT_STATUS_LABELS_AR.get(self.status, self.status)
+
+    @property
+    def intent_label_ar(self):
+        return AI_INTENT_LABELS_AR.get(self.intent or "", "")
+
+    @property
+    def sentiment_label_ar(self):
+        return AI_SENTIMENT_LABELS_AR.get(self.sentiment or "", "")

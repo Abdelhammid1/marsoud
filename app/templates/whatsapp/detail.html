@@ -29,6 +29,54 @@
     {% if typing_holder %}<div class="text-xs mt-1">✍️ {{ typing_holder.full_name }} بيرد على المحادثة دي دلوقتي.</div>{% endif %}
   </div>
 
+
+  {# MARSOUD-WHATSAPP-AI-01 (batch 4): AI state, instant switch,
+     pending drafts with approve/edit/reject, intent/next step. #}
+  {% if ai_integration and ai_integration.ai_enabled %}
+  <div class="card p-4 space-y-3">
+    <div class="flex flex-wrap items-center gap-2">
+      <b class="flex-1 min-w-[200px]">🤖 {{ conv.ai_state_label_ar }}</b>
+      {% if can_reply %}
+      <form method="POST" action="{{ url_for('whatsapp_ai.conversation_toggle', conv_id=conv.id) }}" data-ai-ajax>
+        <button class="btn {% if conv.ai_state=='on' %}btn-secondary{% else %}btn-primary{% endif %} min-h-[52px] px-6">
+          {{ '⏸️ إيقاف الذكاء فورًا' if conv.ai_state=='on' else '▶️ تشغيل الذكاء' }}</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if conv.ai_paused_reason %}<p class="text-sm text-slate-600">{{ conv.ai_paused_reason }}</p>{% endif %}
+    {% if conv.ai_intent or conv.ai_next_step %}
+    <p class="text-sm text-slate-600">
+      {% if conv.ai_intent %}نية العميل: <b>{{ conv.ai_intent }}</b>{% endif %}
+      {% if conv.ai_sentiment %}· حالته: <b>{{ conv.ai_sentiment }}</b>{% endif %}
+      {% if conv.ai_language %}· لغته: <b>{{ conv.ai_language }}</b>{% endif %}
+      {% if conv.ai_next_step %}<br>الخطوة التالية المقترحة: {{ conv.ai_next_step }}{% endif %}
+    </p>
+    {% endif %}
+    {% for d in ai_drafts if d.status=='draft' %}
+    <div class="border-2 border-emerald-200 bg-emerald-50 rounded-lg p-3 space-y-2">
+      <b>مسودة رد ذكي بانتظار اعتمادك — لم تُرسل للعميل</b>
+      {% if d.intent_label_ar %}<span class="badge badge-gray">{{ d.intent_label_ar }}</span>{% endif %}
+      {% if d.handoff_reason %}<p class="text-sm text-amber-800">{{ d.handoff_reason }}</p>{% endif %}
+      {% if can_reply %}
+      <form method="POST" action="{{ url_for('whatsapp_ai.draft_approve', conv_id=conv.id, draft_id=d.id) }}" data-ai-ajax class="space-y-2">
+        <textarea name="body" rows="3" class="input w-full">{{ d.body or '' }}</textarea>
+        <div class="flex gap-2 flex-wrap">
+          <button class="btn btn-primary min-h-[52px] px-8">اعتماد وإرسال</button>
+        </div>
+      </form>
+      <form method="POST" action="{{ url_for('whatsapp_ai.draft_reject', conv_id=conv.id, draft_id=d.id) }}" data-ai-ajax>
+        <button class="btn btn-secondary min-h-[52px] px-6">رفض المسودة</button>
+      </form>
+      {% else %}
+      <p class="whitespace-pre-wrap">{{ d.body or '' }}</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+    {% for d in ai_drafts if d.status in ('handoff','quota_blocked','failed') %}
+    <p class="text-sm text-amber-800">⚠️ {{ d.status_label_ar }}{% if d.handoff_reason %} — {{ d.handoff_reason }}{% endif %}</p>
+    {% endfor %}
+  </div>
+  {% endif %}
   <div id="wa-thread" class="card p-4 space-y-3 max-h-[55vh] overflow-y-auto">
     {% for m in messages %}
     <div class="flex {% if m.direction=='out' %}justify-start{% else %}justify-end{% endif %}">
@@ -37,11 +85,19 @@
           <a class="font-semibold underline" href="{{ url_for('whatsapp_inbox.media_download', conv_id=conv.id, message_id=m.id, t=media_token(m.id)) }}">📎 {{ m.media_filename or 'مرفق' }}</a>
         {% endif %}
         {% if m.body %}<div class="whitespace-pre-wrap break-words">{{ m.body }}</div>{% endif %}
+        {% if m.ai_transcript %}<div class="text-sm bg-white/60 rounded p-2 mt-1">🎙️ تفريغ الصوت: {{ m.ai_transcript }}</div>{% endif %}
+        {% if m.ai_image_summary %}<div class="text-sm bg-white/60 rounded p-2 mt-1">🖼️ فهم الصورة: {{ m.ai_image_summary }}</div>{% endif %}
+        {% if m.ai_translation %}<div class="text-sm bg-white/60 rounded p-2 mt-1">🌐 الترجمة: {{ m.ai_translation }}</div>{% endif %}
         {% if m.button_title and m.button_title != m.body %}<div class="text-xs">زر: {{ m.button_title }}</div>{% endif %}
         <div class="text-[11px] text-slate-500 mt-1">
           {{ m.created_at | company_dt('%Y-%m-%d %H:%M') }}
-          {% if m.direction=='out' %}· {{ m.status_label_ar }}{% if m.template_name %} · قالب معتمد{% endif %}{% endif %}
+          {% if m.direction=='out' %}· {{ m.status_label_ar }}{% if m.template_name %} · قالب معتمد{% endif %}{% if m.source=='ai' %} · 🤖 رد ذكي{% endif %}{% endif %}
         </div>
+        {% if m.direction=='in' and m.body and not m.ai_translation %}
+        <form method="POST" action="{{ url_for('whatsapp_ai.translate', conv_id=conv.id, message_id=m.id) }}" data-ai-ajax class="mt-1">
+          <button class="text-xs font-semibold underline min-h-[40px]">🌐 ترجم لي</button>
+        </form>
+        {% endif %}
         {% if m.status=='failed' and m.error_message %}
         <div class="text-xs text-rose-700 mt-1">سبب الفشل: {{ m.error_message }}</div>
         {% endif %}
@@ -232,6 +288,18 @@
   {% endif %}
 </div>
 <script>
+document.querySelectorAll('form[data-ai-ajax]').forEach(function(f){
+  f.addEventListener('submit',function(ev){
+    ev.preventDefault();
+    fetch(f.action,{method:'POST',body:new FormData(f),
+      headers:{'X-Requested-With':'fetch','Accept':'application/json'}})
+    .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})
+    .then(function(res){
+      if(!res.ok||res.d.ok===false){alert(res.d.error||'تعذّر التنفيذ — حاول مجددًا.');return;}
+      location.reload();})
+    .catch(function(){f.submit();});
+  });
+});
 (function(){
   var cd=document.getElementById('wa-countdown');
   if(cd){var left=parseInt(cd.dataset.seconds||'0',10);

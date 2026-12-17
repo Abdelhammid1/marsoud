@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block page_title %}الرد الذكي لواتساب{% endblock %}
+{% block content %}
+{# MARSOUD-WHATSAPP-AI-01 (batch 4) — simple Arabic, one primary
+   save action, advanced folded, guided empty states, responsive. #}
+<div class="max-w-4xl mx-auto space-y-4">
+  <div class="flex items-center justify-between flex-wrap gap-2">
+    <div>
+      <h2 class="text-xl font-bold">🤖 الرد الذكي لواتساب</h2>
+      <p class="text-sm text-slate-500 mt-1">يجهّز ردًا على العميل من تعليماتك وقاعدة معرفتك. يبدأ <b>مسودة باعتمادك</b> — لا شيء يصل للعميل قبل ما توافق — وتقدر تحوّله لإرسال تلقائي لاحقًا.</p>
+    </div>
+    <a href="{{ url_for('whatsapp_inbox.index') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">← محادثات واتساب</a>
+  </div>
+
+  {% if company.whatsapp_ai_superadmin_disabled or company.whatsapp_superadmin_disabled %}
+  <div class="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
+    الرد الذكي موقوف لشركتك من إدارة المنصة حاليًا — إعداداتك محفوظة وستعمل عند إعادة السماح.
+  </div>
+  {% endif %}
+
+  {% if integrations | length > 1 %}
+  <form method="GET" class="card p-4 flex flex-col sm:flex-row gap-3 sm:items-end">
+    <label class="flex-1"><span class="text-sm font-semibold">الرقم الذي تضبطه</span>
+      <select name="integration_id" class="input w-full min-h-[52px]">
+        {% for i in integrations %}<option value="{{ i.id }}" {% if i.id==integration.id %}selected{% endif %}>{{ i.display_label }} ({{ i.source_system }})</option>{% endfor %}
+      </select></label>
+    <button class="btn btn-secondary min-h-[52px] px-6">عرض إعدادات الرقم</button>
+  </form>
+  {% endif %}
+
+  <form method="POST" action="{{ url_for('whatsapp_ai.ai_settings_save') }}" class="card p-4 space-y-4">
+    <input type="hidden" name="integration_id" value="{{ integration.id }}">
+    <label class="flex items-start gap-3 min-h-[52px] cursor-pointer">
+      <input type="checkbox" name="company_ai_enabled" value="1" {% if company.whatsapp_ai_enabled %}checked{% endif %} class="w-6 h-6 mt-1 accent-emerald-600">
+      <span><b>تشغيل الرد الذكي لشركتي كلها</b><br>
+      <span class="text-sm text-slate-500">المفتاح الرئيسي. إيقافه يوقف الذكاء في كل الأرقام والمحادثات فورًا.</span></span>
+    </label>
+    <label class="flex items-start gap-3 min-h-[52px] cursor-pointer">
+      <input type="checkbox" name="ai_enabled" value="1" {% if integration.ai_enabled %}checked{% endif %} class="w-6 h-6 mt-1 accent-emerald-600">
+      <span><b>تشغيله على رقم «{{ integration.display_label }}»</b><br>
+      <span class="text-sm text-slate-500">كل رقم له وضعه وتعليماته وحده.</span></span>
+    </label>
+    <label class="block"><span class="text-sm font-bold">طريقة الرد</span>
+      <select name="ai_mode" class="input w-full min-h-[52px]">
+        {% for key, label in modes.items() %}<option value="{{ key }}" {% if integration.ai_mode==key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <span class="text-xs text-slate-500">التلقائي يرسل داخل مهلة الـ24 ساعة فقط، وأي رد يدوي منك يوقف الذكاء في المحادثة فورًا.</span></label>
+    <label class="block"><span class="text-sm font-bold">تعليماتك للرد الذكي</span>
+      <textarea name="ai_instructions" rows="4" class="input w-full" placeholder="مثال: نحن شركة… خدماتنا… مواعيدنا… لا تَعِد بموعد تسليم قبل تأكيد الفريق.">{{ integration.ai_instructions or '' }}</textarea></label>
+    <label class="block"><span class="text-sm font-bold">نبرة الرد</span>
+      <input type="text" name="ai_tone" value="{{ integration.ai_tone or '' }}" class="input w-full min-h-[52px]" placeholder="مثال: ودودة ومختصرة، بالعامية المصرية الخفيفة"></label>
+
+    <details class="border rounded-lg p-3">
+      <summary class="font-bold cursor-pointer py-2">حدود الرد والتحويل لموظف (متقدم)</summary>
+      <div class="space-y-3 pt-3">
+        <label class="flex items-center gap-3 min-h-[48px] cursor-pointer"><input type="checkbox" name="ai_handoff_on_final_price" value="1" {% if integration.ai_handoff_on_final_price %}checked{% endif %} class="w-5 h-5 accent-emerald-600"><span>طلب سعر نهائي أو خصم → حوّل لموظف (لا وعود مالية من الذكاء)</span></label>
+        <label class="flex items-center gap-3 min-h-[48px] cursor-pointer"><input type="checkbox" name="ai_handoff_on_complaint" value="1" {% if integration.ai_handoff_on_complaint %}checked{% endif %} class="w-5 h-5 accent-emerald-600"><span>شكوى → حوّل لموظف بشري</span></label>
+        <label class="flex items-center gap-3 min-h-[48px] cursor-pointer"><input type="checkbox" name="ai_escalate_angry" value="1" {% if integration.ai_escalate_angry %}checked{% endif %} class="w-5 h-5 accent-emerald-600"><span>عميل غاضب → صعّد لمدير فورًا</span></label>
+        <label class="flex items-center gap-3 min-h-[48px] cursor-pointer"><input type="checkbox" name="ai_update_lead_stage" value="1" {% if integration.ai_update_lead_stage %}checked{% endif %} class="w-5 h-5 accent-emerald-600"><span>نية المحادثة تحدّث مرحلة العميل المحتمل وتقترح خطوة تالية</span></label>
+        <label class="block"><span class="text-sm font-semibold">كلمات تحويل إضافية (افصل بفاصلة)</span>
+          <input type="text" name="ai_handoff_keywords" value="{{ integration.ai_handoff_keywords or '' }}" class="input w-full min-h-[52px]" placeholder="مثال: عقد، محامي، استرداد"></label>
+        <p class="text-xs text-slate-500">طلب العميل موظفًا بشريًا يحوّل دائمًا، مهما كانت الإعدادات.</p>
+      </div>
+    </details>
+
+    <details class="border rounded-lg p-3">
+      <summary class="font-bold cursor-pointer py-2">ساعات العمل وحدود الردود (متقدم)</summary>
+      <div class="space-y-3 pt-3">
+        <label class="flex items-center gap-3 min-h-[48px] cursor-pointer"><input type="checkbox" name="ai_respect_work_hours" value="1" {% if integration.ai_respect_work_hours %}checked{% endif %} class="w-5 h-5 accent-emerald-600"><span>الرد الذكي في ساعات العمل فقط (أوقفها للرد على مدار الساعة)</span></label>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block"><span class="text-sm font-semibold">من</span>
+            <input type="time" name="ai_work_start" value="{{ integration.ai_work_start or integration.work_start }}" class="input w-full min-h-[52px]"></label>
+          <label class="block"><span class="text-sm font-semibold">إلى</span>
+            <input type="time" name="ai_work_end" value="{{ integration.ai_work_end or integration.work_end }}" class="input w-full min-h-[52px]"></label>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label class="block"><span class="text-sm font-semibold">أقصى ردود ذكية في المحادثة الواحدة</span>
+            <input type="number" name="ai_max_per_conversation" min="1" max="500" value="{{ integration.ai_max_per_conversation }}" class="input w-full min-h-[52px]"></label>
+          <label class="block"><span class="text-sm font-semibold">أقصى ردود ذكية يوميًا لهذا الرقم</span>
+            <input type="number" name="ai_max_per_day" min="1" max="10000" value="{{ integration.ai_max_per_day }}" class="input w-full min-h-[52px]"></label>
+        </div>
+        <p class="text-xs text-slate-500">يستهلك الرد الذكي من حصة توكنات شركتك الشهرية؛ عند نفادها يتوقف ويصلك إشعار.</p>
+      </div>
+    </details>
+
+    <button class="btn btn-primary w-full sm:w-auto min-h-[56px] px-10 text-base">حفظ إعدادات الرد الذكي</button>
+  </form>
+
+  <section class="card p-4 space-y-3">
+    <h3 class="font-bold">📚 قاعدة معرفة شركتك</h3>
+    <p class="text-sm text-slate-500">المعلومات التي يجوز للرد الذكي استخدامها (خدمات، أسعار معلنة، سياسات، أسئلة متكررة). لا يخترع غيرها، ولا تراها شركة أخرى.</p>
+    {% for row in knowledge %}
+    <div class="border rounded-lg p-3 space-y-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <b class="flex-1 min-w-[160px]">{{ row.title }}</b>
+        <span class="badge {% if row.is_enabled %}badge-green{% else %}badge-gray{% endif %}">{{ 'تعمل' if row.is_enabled else 'موقوفة' }}</span>
+        <span class="text-xs text-slate-500">{{ 'لهذا الرقم فقط' if row.integration_id else 'لكل أرقام الشركة' }} · مصدر: {{ row.source_system }}</span>
+      </div>
+      <p class="text-sm whitespace-pre-wrap">{{ row.body }}</p>
+      <div class="flex gap-2 flex-wrap">
+        <form method="POST" action="{{ url_for('whatsapp_ai.knowledge_toggle', row_id=row.id) }}" data-ajax>
+          <button class="btn btn-secondary min-h-[48px] px-5">{{ 'إيقاف' if row.is_enabled else 'تشغيل' }}</button>
+        </form>
+        <form method="POST" action="{{ url_for('whatsapp_ai.knowledge_delete', row_id=row.id) }}" data-ajax onsubmit="return confirm('حذف هذه المعلومة من قاعدة المعرفة؟')">
+          <button class="btn btn-secondary min-h-[48px] px-5">حذف</button>
+        </form>
+      </div>
+    </div>
+    {% else %}
+    <p class="text-sm text-slate-600">لا معلومات بعد — أضف أول معلومة تحت، وسيحوّل الرد الذكي أي سؤال لا يعرفه لموظف بدل التخمين.</p>
+    {% endfor %}
+    <form method="POST" action="{{ url_for('whatsapp_ai.knowledge_create') }}" class="space-y-3 border-t pt-3">
+      <input type="hidden" name="integration_id" value="{{ integration.id }}">
+      <label class="block"><span class="text-sm font-bold">عنوان المعلومة</span>
+        <input type="text" name="title" required class="input w-full min-h-[52px]" placeholder="مثال: مواعيد العمل وسياسة الاسترداد"></label>
+      <label class="block"><span class="text-sm font-bold">نص المعلومة</span>
+        <textarea name="body" rows="3" required class="input w-full" placeholder="اكتب المعلومة كما تريد أن تصل للعميل…"></textarea></label>
+      <details>
+        <summary class="text-sm font-semibold cursor-pointer py-2">نطاق المعلومة (متقدم)</summary>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+          <label class="block"><span class="text-sm font-semibold">تخص</span>
+            <select name="scope" class="input w-full min-h-[52px]">
+              <option value="company">كل أرقام الشركة</option>
+              <option value="number">رقم «{{ integration.display_label }}» فقط</option>
+            </select></label>
+          <label class="block"><span class="text-sm font-semibold">مصدر/نظام خارجي لاحقًا</span>
+            <input type="text" name="source_system" value="{{ integration.source_system }}" class="input w-full min-h-[52px]"></label>
+        </div>
+      </details>
+      <button class="btn btn-primary min-h-[52px] px-8">إضافة للقاعدة</button>
+    </form>
+  </section>
+
+  {% if drafts %}
+  <section class="card p-4 space-y-2">
+    <h3 class="font-bold">مسودات بانتظار اعتمادك ({{ drafts | length }})</h3>
+    {% for d in drafts %}
+    <a class="block border rounded-lg p-3 hover:bg-slate-50" href="{{ url_for('whatsapp_inbox.detail', conv_id=d.conversation_id) }}">
+      <b>{{ d.conversation.display_name if d.conversation else '' }}</b>
+      <span class="text-sm text-slate-600">— {{ (d.body or '')[:140] }}</span>
+    </a>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <p class="text-xs text-slate-500">الرسائل الصوتية: التفريغ الصوتي غير مفعّل بعد، فتُحوَّل لموظف يسمعها بنفسه. الصور يفهمها الرد الذكي عند توفر مزود يدعمها، وإلا تُحوَّل لموظف أيضًا — لا تخمين أبدًا.</p>
+</div>
+<script>
+document.querySelectorAll('form[data-ajax]').forEach(function(f){
+  f.addEventListener('submit',function(ev){
+    ev.preventDefault();
+    fetch(f.action,{method:'POST',body:new FormData(f),
+      headers:{'X-Requested-With':'fetch','Accept':'application/json'}})
+    .then(function(r){return r.json();})
+    .then(function(d){if(d.ok){location.reload();}else{alert(d.error||'تعذّر التنفيذ — حاول مجددًا.');}})
+    .catch(function(){f.submit();});
+  });
+});
+</script>
+{% endblock %}

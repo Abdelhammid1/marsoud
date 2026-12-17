@@ -333,6 +333,16 @@ def enqueue_send(conversation, integration, graph_payload,
     db.session.commit()
     if immediate:
         process_queue_item(queue, opener=opener)
+    # MARSOUD-WHATSAPP-AI-01 (batch 4): any manual staff send is a
+    # handoff — smart reply stops in this conversation until a
+    # human turns it back on. AI/system/followup sends don't.
+    if source == "manual" and actor_id:
+        try:
+            from app.services.whatsapp_ai import note_manual_reply
+            note_manual_reply(conversation, actor_id=actor_id)
+        except Exception:
+            db.session.rollback()
+            log.exception("whatsapp ai manual handoff failed")
     return message
 
 
@@ -1059,6 +1069,20 @@ def handle_inbound_automation(conversation, integration, company,
                     "وهيرد عليك أقرب وقت.",
                     source="system", opener=opener)
         return None
+    # MARSOUD-WHATSAPP-AI-01 (batch 4): smart reply takes
+    # precedence over welcome/OOO when the company enabled it
+    # (draft for approval by default, auto inside 24h only).
+    # Returns None when off/blocked → welcome/OOO below still run.
+    if message is not None and not button_id:
+        try:
+            from app.services.whatsapp_ai import on_inbound as _ai
+            draft = _ai(conversation, integration, company, message,
+                        opener=opener, now=now)
+            if draft is not None:
+                return draft
+        except Exception:
+            db.session.rollback()
+            log.exception("whatsapp ai inbound hook failed")
     if integration.welcome_enabled and \
             conversation.welcome_sent_at is None:
         conversation.welcome_sent_at = now

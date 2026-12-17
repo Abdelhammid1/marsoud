@@ -61,6 +61,8 @@ from app.models.whatsapp import (
     # MARSOUD-WHATSAPP-AUTOMATION-01 (batch 3)
     WhatsAppFollowup, WhatsAppAutomationRule,
     WhatsAppAutomationExecution, WhatsAppButtonAction,
+    # MARSOUD-WHATSAPP-AI-01 (batch 4)
+    WhatsAppAiKnowledge, WhatsAppAiDraft,
 )
 from app.models.invoice_integration import InvoiceIntegration
 # MARSOUD-RECURRING-INVOICE-01 (Abdelhamid 2026-07-24).

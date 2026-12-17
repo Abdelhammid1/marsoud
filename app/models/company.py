@@ -157,6 +157,16 @@ class Company(db.Model):
                                           nullable=True)
     whatsapp_payment_template_id = db.Column(db.Integer,
                                              nullable=True)
+    # MARSOUD-WHATSAPP-AI-01 (batch 4) — smart reply: company master
+    # switch (OFF by default: a human approves every draft until the
+    # company opts in per number) + platform kill switch the company
+    # cannot override. Per-number mode/instructions live on
+    # whatsapp_integrations; token quota is the existing company
+    # ai_tokens_month quota enforced inside run_agent_turn.
+    whatsapp_ai_enabled = db.Column(
+        db.Boolean, default=False, nullable=False)
+    whatsapp_ai_superadmin_disabled = db.Column(
+        db.Boolean, default=False, nullable=False)
     client_portal_sections = db.Column(
         db.String(200),
         default="projects,contracts,invoices,quotes,files,support",

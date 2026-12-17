@@ -268,3 +268,31 @@ def insights_persona():
         "system_prompt": INSIGHTS_SYSTEM_PROMPT,
         "model": model,
     }
+
+
+def whatsapp_persona(provider_key=None):
+    """MARSOUD-WHATSAPP-AI-01 (batch 4) — customer smart-reply
+    persona. Tool-less by design (the caller passes tools=[]):
+    it may only use the company's instructions/knowledge in
+    company_context, never financial writes. Provider/model are
+    PlatformSetting-tunable (whatsapp_ai_provider /
+    whatsapp_ai_model); defaults follow the insights agent
+    (DeepSeek flash) with the platform fallback chain."""
+    from app.agent.whatsapp_prompt import WHATSAPP_SYSTEM_PROMPT
+    from app.models.platform_setting import PlatformSetting
+
+    def _setting(key):
+        row = PlatformSetting.query.filter_by(key=key).first()
+        return (row.value or "").strip() if row and row.value else ""
+
+    provider = (provider_key or _setting("whatsapp_ai_provider")
+                or "deepseek").lower()
+    model = _setting("whatsapp_ai_model")
+    if not model:
+        if provider == "anthropic":
+            model = current_app.config.get(
+                "ANTHROPIC_MODEL", "claude-sonnet-4-5")
+        else:
+            model = _setting("insights_model") or "deepseek-v4-flash"
+    return {"key": "whatsapp", "system_prompt": WHATSAPP_SYSTEM_PROMPT,
+            "model": model, "provider": provider}
