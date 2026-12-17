@@ -167,6 +167,15 @@ class Company(db.Model):
         db.Boolean, default=False, nullable=False)
     whatsapp_ai_superadmin_disabled = db.Column(
         db.Boolean, default=False, nullable=False)
+    # MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5) — external systems +
+    # embeddable widget: company master switch + platform kill
+    # switch the company cannot override (API keys, outbound
+    # webhooks and widget tokens all stop; manual inbox keeps
+    # working).
+    whatsapp_external_enabled = db.Column(
+        db.Boolean, default=True, nullable=False)
+    whatsapp_external_superadmin_disabled = db.Column(
+        db.Boolean, default=False, nullable=False)
     client_portal_sections = db.Column(
         db.String(200),
         default="projects,contracts,invoices,quotes,files,support",

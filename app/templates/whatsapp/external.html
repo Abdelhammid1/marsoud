@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block page_title %}الأنظمة الخارجية والودجت{% endblock %}
+{% block content %}
+{# MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5) — simple Arabic, one
+   primary action (register a system), advanced folded, guided
+   empty states, human errors, big touch targets, responsive.
+   Keys/secrets shown exactly once after creation. #}
+<div class="max-w-5xl mx-auto space-y-4">
+  <div class="flex items-center justify-between flex-wrap gap-2">
+    <div>
+      <h2 class="text-xl font-bold">🔌 الأنظمة الخارجية والودجت</h2>
+      <p class="text-sm text-slate-500 mt-1">اربط نظامك الآخر (متجر، حجوزات، CRM…) بواتساب مرصود: يرسل ويقرأ المحادثات بمفتاح خاص، يستقبل ردود العملاء فورًا، وموظفوك يردّون من داخل نظامك نفسه دون فتح مرصود.</p>
+    </div>
+    <a href="{{ url_for('whatsapp_inbox.index') }}" class="btn btn-secondary min-h-[48px] inline-flex items-center">← محادثات واتساب</a>
+  </div>
+
+  {% if company.whatsapp_external_superadmin_disabled or company.whatsapp_superadmin_disabled %}
+  <div class="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
+    تكامل الأنظمة الخارجية موقوف لشركتك من إدارة المنصة حاليًا — إعداداتك ومفاتيحك محفوظة وستعمل عند إعادة السماح. الصندوق اليدوي يعمل كالمعتاد.
+  </div>
+  {% elif not company.whatsapp_external_enabled %}
+  <div class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+    التكامل موقوف عندك — المفاتيح والأحداث والودجت متوقفة حتى تفعّله من الزر تحت.
+  </div>
+  {% endif %}
+
+  {% if new_key %}
+  <div class="rounded-lg border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-950">
+    <b>مفتاح نظام «{{ new_key.system }}» — انسخه الآن، لن يظهر مرة أخرى:</b>
+    <div dir="ltr" class="font-mono break-all bg-white rounded p-3 mt-2 select-all">{{ new_key.key }}</div>
+    <p class="mt-2">نحتفظ ببصمة المفتاح فقط، فلا يمكننا عرضه لك لاحقًا. لو ضاع، دوّره من تحت وسيصدر مفتاح جديد.</p>
+  </div>
+  {% endif %}
+  {% if new_secret %}
+  <div class="rounded-lg border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-950">
+    <b>سر توقيع أحداث نظام «{{ new_secret.system }}» — انسخه الآن، لن يظهر مرة أخرى:</b>
+    <div dir="ltr" class="font-mono break-all bg-white rounded p-3 mt-2 select-all">{{ new_secret.secret }}</div>
+    <p class="mt-2">نظامك يتحقق به أن الأحداث الواصلة إليه من مرصود فعلًا (توقيع HMAC في ترويسة X-Marsoud-Signature).</p>
+  </div>
+  {% endif %}
+
+  <section class="card p-4 space-y-3">
+    <h3 class="font-bold text-lg">تسجيل نظام خارجي جديد</h3>
+    <form method="POST" action="{{ url_for('whatsapp_external.external_system_create') }}" class="space-y-3">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <label class="block"><span class="text-sm font-semibold">اسم النظام</span>
+          <input name="name" required class="input w-full min-h-[52px]" placeholder="مثال: متجر منصتي"></label>
+        <label class="block"><span class="text-sm font-semibold">معرّف المصدر (إنجليزي قصير)</span>
+          <input name="source_key" dir="ltr" class="input w-full min-h-[52px]" placeholder="shop">
+          <span class="text-xs text-slate-500">يربط النظام برقم الواتساب الذي يخدمه، وتظهر محادثاته موسومة باسمه.</span></label>
+      </div>
+      <details class="border rounded-lg p-3">
+        <summary class="font-bold cursor-pointer py-2">إعدادات متقدمة (رابط الأحداث، الرقم، نطاقات الودجت)</summary>
+        <div class="space-y-3 pt-3">
+          <label class="block"><span class="text-sm font-semibold">رابط استقبال الأحداث في نظامك (https)</span>
+            <input name="webhook_url" dir="ltr" class="input w-full min-h-[52px]" placeholder="https://your-system.example/marsoud/whatsapp-events">
+            <span class="text-xs text-slate-500">سنرسل إليه ردود العملاء وضغطات الأزرار وحالات التسليم موقّعة، مع إعادة محاولة عند الفشل.</span></label>
+          <label class="block"><span class="text-sm font-semibold">رقم الواتساب الذي يخدم هذا النظام</span>
+            <select name="integration_id" class="input w-full min-h-[52px]">
+              <option value="">تلقائيًا حسب معرّف المصدر، وإلا الرقم الافتراضي</option>
+              {% for i in integrations %}<option value="{{ i.id }}">{{ i.display_label }} ({{ i.source_system }})</option>{% endfor %}
+            </select></label>
+          <label class="block"><span class="text-sm font-semibold">نطاقات مسموح لها بعرض الودجت (افصل بفاصلة)</span>
+            <input name="allowed_origins" dir="ltr" class="input w-full min-h-[52px]" placeholder="https://your-system.example">
+            <span class="text-xs text-slate-500">الودجت لا يُعرض داخل أي موقع آخر غير هذه النطاقات.</span></label>
+          <label class="block"><span class="text-sm font-semibold">حد طلبات النظام في الدقيقة</span>
+            <input name="rate_limit_per_minute" type="number" value="60" min="1" max="600" class="input w-full min-h-[52px]"></label>
+        </div>
+      </details>
+      <button class="btn btn-primary min-h-[52px] px-6">تسجيل النظام</button>
+    </form>
+  </section>
+
+  {% if not systems %}
+  <div class="card p-6 text-center space-y-2">
+    <p class="font-bold">لسه مفيش أنظمة خارجية مسجلة.</p>
+    <p class="text-sm text-slate-500">سجّل نظامك الأول من فوق، ثم أنشئ له مفتاحًا وأعطه لمطوّرك مع توثيق الـ API — وسيبدأ الإرسال والاستقبال من نظامه.</p>
+  </div>
+  {% endif %}
+
+  {% for system in systems %}
+  <section class="card p-4 space-y-3">
+    <div class="flex items-center justify-between flex-wrap gap-2">
+      <h3 class="font-bold text-lg">{{ system.name }}
+        <span class="badge {{ system.status_badge_class }}">{{ system.status_label_ar }}</span>
+        <span class="text-xs text-slate-500" dir="ltr">{{ system.source_key }}</span></h3>
+      <span class="text-sm text-slate-500">عملاء مرتبطون: {{ identities[system.id] }}</span>
+    </div>
+
+    <div class="space-y-2">
+      <h4 class="font-semibold">مفاتيح هذا النظام</h4>
+      {% for key in keys[system.id] %}
+      <div class="flex items-center justify-between flex-wrap gap-2 border rounded-lg p-3">
+        <div class="text-sm">
+          <b>{{ key.name }}</b>
+          <span dir="ltr" class="font-mono text-slate-500">{{ key.key_prefix }}…</span>
+          <span class="badge {{ 'badge-green' if key.is_active else 'badge-gray' }}">{{ 'يعمل' if key.is_active else 'ملغي/منتهي' }}</span>
+          <div class="text-xs text-slate-500">{{ key.scopes_label_ar }}{% if key.last_used_at %} · آخر استخدام {{ key.last_used_at.strftime('%Y-%m-%d %H:%M') }}{% endif %}</div>
+        </div>
+        {% if key.is_active %}
+        <div class="flex gap-2">
+          <form method="POST" action="{{ url_for('whatsapp_external.external_key_rotate', key_id=key.id) }}"
+                onsubmit="return confirm('تدوير المفتاح يوقف القديم فورًا. متأكد؟')">
+            <button class="btn btn-secondary min-h-[48px] px-4">تدوير</button></form>
+          <form method="POST" action="{{ url_for('whatsapp_external.external_key_revoke', key_id=key.id) }}"
+                onsubmit="return confirm('إلغاء المفتاح نهائيًا؟ نظامك سيتوقف عن العمل به فورًا.')">
+            <button class="btn btn-secondary min-h-[48px] px-4">إلغاء</button></form>
+        </div>
+        {% endif %}
+      </div>
+      {% else %}
+      <p class="text-sm text-slate-500">لا مفاتيح بعد — أنشئ أول مفتاح تحت وأعطه لمطوّر نظامك.</p>
+      {% endfor %}
+      <form method="POST" action="{{ url_for('whatsapp_external.external_key_create', system_id=system.id) }}" class="flex flex-wrap items-end gap-3">
+        <label class="block flex-1 min-w-[180px]"><span class="text-sm font-semibold">اسم المفتاح</span>
+          <input name="name" class="input w-full min-h-[52px]" placeholder="مثال: خادم المتجر"></label>
+        <div class="flex flex-wrap gap-3">
+          {% for scope, label in scopes.items() %}
+          <label class="flex items-center gap-2 min-h-[52px] cursor-pointer">
+            <input type="checkbox" name="scopes" value="{{ scope }}" {% if scope != 'whatsapp:events' %}checked{% endif %} class="w-5 h-5 accent-emerald-600">
+            <span class="text-sm">{{ label }}</span></label>
+          {% endfor %}
+        </div>
+        <button class="btn btn-primary min-h-[52px] px-6">إنشاء مفتاح</button>
+      </form>
+      <p class="text-xs text-slate-500">المفتاح يظهر مرة واحدة فقط عند إنشائه؛ نحتفظ ببصمته المشفرة لا بنصه.</p>
+    </div>
+
+    <details class="border rounded-lg p-3">
+      <summary class="font-bold cursor-pointer py-2">إعدادات النظام وتضمين الودجت (متقدم)</summary>
+      <form method="POST" action="{{ url_for('whatsapp_external.external_system_save', system_id=system.id) }}" class="space-y-3 pt-3">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <label class="block"><span class="text-sm font-semibold">اسم النظام</span>
+            <input name="name" value="{{ system.name }}" class="input w-full min-h-[52px]"></label>
+          <label class="block"><span class="text-sm font-semibold">رقم الواتساب الخادم</span>
+            <select name="integration_id" class="input w-full min-h-[52px]">
+              <option value="">تلقائيًا حسب معرّف المصدر</option>
+              {% for i in integrations %}<option value="{{ i.id }}" {% if i.id == system.integration_id %}selected{% endif %}>{{ i.display_label }} ({{ i.source_system }})</option>{% endfor %}
+            </select></label>
+        </div>
+        <label class="block"><span class="text-sm font-semibold">رابط استقبال الأحداث (https)</span>
+          <input name="webhook_url" dir="ltr" value="{{ system.webhook_url or '' }}" class="input w-full min-h-[52px]"></label>
+        <label class="block"><span class="text-sm font-semibold">نطاقات عرض الودجت</span>
+          <input name="allowed_origins" dir="ltr" value="{{ system.allowed_origins or '' }}" class="input w-full min-h-[52px]" placeholder="https://your-system.example"></label>
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="block"><span class="text-sm font-semibold">حد الطلبات/دقيقة</span>
+            <input name="rate_limit_per_minute" type="number" value="{{ system.rate_limit_per_minute }}" min="1" max="600" class="input w-32 min-h-[52px]"></label>
+          <label class="flex items-center gap-2 min-h-[52px] cursor-pointer">
+            <input type="checkbox" name="is_enabled" value="1" {% if system.is_enabled %}checked{% endif %} class="w-5 h-5 accent-emerald-600">
+            <span>النظام يعمل</span></label>
+          <button class="btn btn-primary min-h-[52px] px-6">حفظ الإعدادات</button>
+        </div>
+      </form>
+      <form method="POST" action="{{ url_for('whatsapp_external.external_rotate_secret', system_id=system.id) }}" class="pt-3"
+            onsubmit="return confirm('تدوير سر التوقيع يوقف القديم فورًا — حدّثه في نظامك. متأكد؟')">
+        <button class="btn btn-secondary min-h-[48px] px-4">تدوير سر توقيع الأحداث</button>
+      </form>
+      <div class="pt-3 text-sm space-y-2">
+        <p><b>للمطوّر:</b> عنوان الـ API هو <span dir="ltr" class="font-mono break-all">{{ api_base }}</span> — التوثيق الكامل في <span dir="ltr" class="font-mono">docs/whatsapp-external-api.md</span>.</p>
+        <p>لتضمين صندوق المحادثات داخل نظامك: اطلب رابط ودجت قصير العمر من <span dir="ltr" class="font-mono">POST {{ api_base }}/widget-token</span> ثم ضعه في iframe:</p>
+        <pre dir="ltr" class="bg-slate-50 rounded p-3 overflow-x-auto text-xs">&lt;iframe src="{{ widget_base }}?token=TOKEN" style="width:100%;height:640px;border:0" title="محادثات واتساب"&gt;&lt;/iframe&gt;</pre>
+      </div>
+    </details>
+  </section>
+  {% endfor %}
+
+  <section class="card p-4 space-y-3">
+    <h3 class="font-bold text-lg">آخر الأحداث المرسلة لأنظمتك</h3>
+    {% if events %}
+    <div class="space-y-2">
+      {% for e in events %}
+      <div class="flex items-center justify-between flex-wrap gap-2 border rounded-lg p-3 text-sm">
+        <div>
+          <b>{{ e.event_type }}</b>
+          <span class="badge {{ 'badge-green' if e.status == 'sent' else 'badge-amber' if e.status in ('pending','failed') else 'badge-gray' }}">{{ e.status_label_ar }}</span>
+          <span class="text-xs text-slate-500">{{ e.system.name if e.system }} · محاولات {{ e.attempts }}{% if e.response_code %} · رد {{ e.response_code }}{% endif %} · {{ e.created_at.strftime('%Y-%m-%d %H:%M') }}</span>
+          {% if e.last_error %}<div class="text-xs text-rose-600">{{ e.last_error }}</div>{% endif %}
+        </div>
+        {% if e.status != 'sent' %}
+        <form method="POST" action="{{ url_for('whatsapp_external.external_event_retry', event_id=e.id) }}">
+          <button class="btn btn-secondary min-h-[48px] px-4">إعادة الإرسال الآن</button></form>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="text-sm text-slate-500">لا أحداث بعد. ستظهر هنا ردود العملاء وضغطات الأزرار وحالات التسليم المرسلة لأنظمتك، بحالة وصول كل حدث.</p>
+    {% endif %}
+  </section>
+
+  <form method="POST" action="{{ url_for('whatsapp_external.external_company_toggle') }}"
+        onsubmit="return confirm('{{ 'تشغيل تكامل الأنظمة الخارجية لشركتك؟' if not company.whatsapp_external_enabled else 'إيقاف التكامل؟ المفاتيح والأحداث والودجت ستتوقف فورًا (الصندوق اليدوي يستمر).' }}')">
+    <button class="btn btn-secondary min-h-[52px] px-6">{{ '▶️ تشغيل التكامل لشركتي' if not company.whatsapp_external_enabled else '⏸️ إيقاف التكامل لشركتي' }}</button>
+  </form>
+</div>
+{% endblock %}

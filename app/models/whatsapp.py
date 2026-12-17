@@ -113,6 +113,14 @@ class WhatsAppConversation(db.Model):
     ai_next_step = db.Column(db.String(500), nullable=True)
     ai_reply_count = db.Column(db.Integer, default=0, nullable=False)
     ai_last_at = db.Column(db.DateTime, nullable=True)
+    # MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5): which external system
+    # this thread belongs to (source tag) + that system's own
+    # customer id, so the thread is findable from both sides.
+    external_system_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_external_systems.id"),
+        nullable=True, index=True)
+    external_customer_id = db.Column(db.String(120), nullable=True,
+                                     index=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow,
                            nullable=False)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow,
@@ -203,9 +211,13 @@ class WhatsAppMessage(db.Model):
     status_at = db.Column(db.DateTime, nullable=True)
     error_code = db.Column(db.String(40), nullable=True)
     error_message = db.Column(db.Text, nullable=True)
-    # manual / ai / followup / system / webhook
+    # manual / ai / followup / system / webhook / external / widget
     source = db.Column(db.String(20), default="webhook",
                        nullable=False)
+    # MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5)
+    external_system_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_external_systems.id"),
+        nullable=True, index=True)
     sent_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
                            nullable=True)
     referral_json = db.Column(db.Text, nullable=True)
@@ -903,3 +915,245 @@ class WhatsAppAiDraft(db.Model):
     @property
     def sentiment_label_ar(self):
         return AI_SENTIMENT_LABELS_AR.get(self.sentiment or "", "")
+
+
+# ─── MARSOUD-WHATSAPP-EXTERNAL-01 (Abdelhamid 2026-12-17) ───────
+# Batch 5: external systems + embeddable widget. A company registers
+# its own other system (CRM/shop/booking…); that system talks to
+# Marsoud with scoped API keys (hash only, shown once), receives
+# HMAC-signed outbound webhooks, links its customer ids to
+# leads/customers/conversations, and embeds the inbox widget with a
+# short-lived signed token so staff reply without opening Marsoud.
+EXT_SCOPE_LABELS_AR = {
+    "whatsapp:read": "قراءة المحادثات",
+    "whatsapp:send": "إرسال رسائل وبدء محادثات",
+    "whatsapp:events": "استقبال أحداث (ردود العملاء وضغطات الأزرار)",
+}
+EXT_EVENT_STATUS_LABELS_AR = {
+    "pending": "بانتظار الإرسال",
+    "sent": "وصل للنظام الخارجي",
+    "failed": "فشل — ستُعاد المحاولة",
+    "dead": "توقف بعد محاولات كثيرة",
+}
+
+
+class WhatsAppExternalSystem(db.Model):
+    """One external system registered by ONE company. ``source_key``
+    is the routing slug: a WhatsApp number whose
+    ``source_system`` equals it serves this system (batch 1 field),
+    unless ``integration_id`` pins a number explicitly."""
+    __tablename__ = "whatsapp_external_systems"
+    __table_args__ = (
+        db.UniqueConstraint("company_id", "source_key",
+                            name="uq_wa_ext_system_company_key"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    name = db.Column(db.String(120), nullable=False)
+    source_key = db.Column(db.String(40), nullable=False, index=True)
+    integration_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_integrations.id"),
+        nullable=True, index=True)
+    webhook_url = db.Column(db.String(500), nullable=True)
+    # Signing secret: encrypted at rest (services/crypto), shown
+    # once at create/rotate, never listed again.
+    webhook_secret_enc = db.Column(db.LargeBinary, nullable=True)
+    # Domains allowed to frame the widget (CSV of origins/hosts).
+    allowed_origins = db.Column(db.Text, nullable=True)
+    is_enabled = db.Column(db.Boolean, default=True, nullable=False,
+                           index=True)
+    rate_limit_per_minute = db.Column(db.Integer, default=60,
+                                      nullable=False)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                              nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           onupdate=datetime.utcnow, nullable=False)
+
+    integration = db.relationship("WhatsAppIntegration",
+                                  foreign_keys=[integration_id])
+
+    def set_webhook_secret(self, plain):
+        from app.services.crypto import encrypt
+        self.webhook_secret_enc = encrypt(plain) or None
+
+    def get_webhook_secret(self):
+        from app.services.crypto import decrypt
+        if self.webhook_secret_enc:
+            return decrypt(self.webhook_secret_enc)
+        return None
+
+    @property
+    def has_webhook_secret(self):
+        return bool(self.webhook_secret_enc)
+
+    @property
+    def status_label_ar(self):
+        return "يعمل" if self.is_enabled else "موقوف"
+
+    @property
+    def status_badge_class(self):
+        return "badge-green" if self.is_enabled else "badge-gray"
+
+    def origins_list(self):
+        out = []
+        for raw in (self.allowed_origins or "").replace(
+                "\n", ",").split(","):
+            item = raw.strip().rstrip("/")
+            if item and item not in out:
+                out.append(item)
+        return out
+
+
+class WhatsAppExternalApiKey(db.Model):
+    """Scoped API key for an external system. Only the SHA-256 hash
+    + a short prefix are stored; the raw key is shown exactly once
+    at creation/rotation."""
+    __tablename__ = "whatsapp_external_api_keys"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    system_id = db.Column(
+        db.Integer,
+        db.ForeignKey("whatsapp_external_systems.id",
+                      ondelete="CASCADE"),
+        nullable=False, index=True)
+    name = db.Column(db.String(120), nullable=False)
+    key_hash = db.Column(db.String(64), nullable=False, unique=True,
+                         index=True)
+    key_prefix = db.Column(db.String(20), nullable=False)
+    scopes = db.Column(db.Text, nullable=False,
+                       default="whatsapp:read")
+    expires_at = db.Column(db.DateTime, nullable=True)
+    last_used_at = db.Column(db.DateTime, nullable=True)
+    revoked_at = db.Column(db.DateTime, nullable=True)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"),
+                              nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)
+
+    system = db.relationship("WhatsAppExternalSystem",
+                             foreign_keys=[system_id])
+
+    @property
+    def is_active(self):
+        if self.revoked_at is not None:
+            return False
+        return self.expires_at is None or \
+            self.expires_at > datetime.utcnow()
+
+    @property
+    def scope_set(self):
+        return {x.strip() for x in (self.scopes or "").split(",")
+                if x.strip()}
+
+    @property
+    def scopes_label_ar(self):
+        return "، ".join(EXT_SCOPE_LABELS_AR.get(s, s)
+                         for s in sorted(self.scope_set))
+
+
+class WhatsAppExternalIdentity(db.Model):
+    """The external system's customer id ⇄ Marsoud lead/customer +
+    conversation. Unique per (system, external_customer_id)."""
+    __tablename__ = "whatsapp_external_identities"
+    __table_args__ = (
+        db.UniqueConstraint("system_id", "external_customer_id",
+                            name="uq_wa_ext_identity_system_customer"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    system_id = db.Column(
+        db.Integer,
+        db.ForeignKey("whatsapp_external_systems.id",
+                      ondelete="CASCADE"),
+        nullable=False, index=True)
+    external_customer_id = db.Column(db.String(120), nullable=False,
+                                     index=True)
+    display_name = db.Column(db.String(150), nullable=True)
+    wa_id = db.Column(db.String(32), nullable=True, index=True)
+    lead_id = db.Column(db.Integer, db.ForeignKey("leads.id"),
+                        nullable=True, index=True)
+    customer_id = db.Column(db.Integer,
+                            db.ForeignKey("customers.id"),
+                            nullable=True, index=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=True, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           onupdate=datetime.utcnow, nullable=False)
+
+    system = db.relationship("WhatsAppExternalSystem",
+                             foreign_keys=[system_id])
+    conversation = db.relationship("WhatsAppConversation",
+                                   foreign_keys=[conversation_id])
+
+
+class WhatsAppExternalEvent(db.Model):
+    """Outbound webhook ledger: one row per event to an external
+    system, HMAC-signed, retried with backoff, dead-lettered."""
+    __tablename__ = "whatsapp_external_events"
+    __table_args__ = (
+        db.UniqueConstraint("system_id", "dedupe_key",
+                            name="uq_wa_ext_event_system_dedupe"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    system_id = db.Column(
+        db.Integer,
+        db.ForeignKey("whatsapp_external_systems.id",
+                      ondelete="CASCADE"),
+        nullable=False, index=True)
+    event_type = db.Column(db.String(40), nullable=False, index=True)
+    payload_json = db.Column(db.Text, nullable=False)
+    dedupe_key = db.Column(db.String(200), nullable=True)
+    conversation_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_conversations.id"),
+        nullable=True, index=True)
+    message_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_messages.id"),
+        nullable=True, index=True)
+    status = db.Column(db.String(16), default="pending",
+                       nullable=False, index=True)
+    attempts = db.Column(db.Integer, default=0, nullable=False)
+    max_attempts = db.Column(db.Integer, default=5, nullable=False)
+    next_attempt_at = db.Column(db.DateTime, nullable=True,
+                                index=True)
+    response_code = db.Column(db.Integer, nullable=True)
+    last_error = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)
+    delivered_at = db.Column(db.DateTime, nullable=True)
+
+    system = db.relationship("WhatsAppExternalSystem",
+                             foreign_keys=[system_id])
+
+    @property
+    def status_label_ar(self):
+        return EXT_EVENT_STATUS_LABELS_AR.get(self.status,
+                                              self.status)
+
+
+class WhatsAppExternalApiCall(db.Model):
+    """One row per external API call: rate-limit source + audit."""
+    __tablename__ = "whatsapp_external_api_calls"
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"),
+                           nullable=False, index=True)
+    system_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_external_systems.id"),
+        nullable=True, index=True)
+    key_id = db.Column(
+        db.Integer, db.ForeignKey("whatsapp_external_api_keys.id"),
+        nullable=True, index=True)
+    action = db.Column(db.String(60), nullable=False, index=True)
+    status_code = db.Column(db.Integer, nullable=False, default=200)
+    detail = db.Column(db.String(300), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow,
+                           nullable=False, index=True)

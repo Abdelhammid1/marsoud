@@ -522,6 +522,15 @@ def _handle_inbound_message(integration, value, msg, contacts):
     except Exception:
         db.session.rollback()
         log.exception("whatsapp inbound automation failed")
+    # MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5): signed outbound
+    # webhook to the external system owning this thread/number
+    # (reply or button click). Never breaks receiving.
+    try:
+        from app.services.whatsapp_external import on_inbound_message
+        on_inbound_message(conv, integration, message)
+    except Exception:
+        db.session.rollback()
+        log.exception("whatsapp external inbound hook failed")
     return stats
 
 
@@ -553,6 +562,15 @@ def _handle_status(integration, status):
             message.error_message = str(
                 err.get("title") or err.get("message") or "")[:500] \
                 or None
+    # MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5): delivery status to
+    # the external system (signed, ledgered). Never breaks it.
+    try:
+        db.session.commit()
+        from app.services.whatsapp_external import on_message_status
+        on_message_status(message, integration)
+    except Exception:
+        db.session.rollback()
+        log.exception("whatsapp external status hook failed")
     return {"statuses": 1}
 
 

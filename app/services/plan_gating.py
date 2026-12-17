@@ -295,6 +295,9 @@ SUB_ITEM_CATALOG = {
         ("whatsapp_automation.automation", "أتمتة واتساب", "⏰"),
         # MARSOUD-WHATSAPP-AI-01 (batch 4)
         ("whatsapp_ai.ai_settings", "الرد الذكي لواتساب", "🤖"),
+        # MARSOUD-WHATSAPP-EXTERNAL-01 (batch 5)
+        ("whatsapp_external.external_settings",
+         "الأنظمة الخارجية والودجت", "🔌"),
     ],
     "workflow": [
         ("tasks.index", "المهام", "✅"),
