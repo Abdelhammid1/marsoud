@@ -31,6 +31,7 @@ import '../features/requests/requests_screen.dart';
 import '../features/schedule/schedule_screen.dart';
 import '../features/splash/splash_screen.dart';
 import '../features/support/support_screen.dart';
+import '../features/whatsapp/whatsapp_screen.dart';
 import '../features/tasks/task_detail_screen.dart';
 import '../features/tasks/task_new_screen.dart';
 import '../features/tasks/tasks_screen.dart';
@@ -100,9 +101,15 @@ final routerProvider = Provider<GoRouter>((ref) {
               customerId: int.parse(state.pathParameters['id']!),
             ),
           ),
+          // MARSOUD-MOBILE-WHATSAPP-01 — real WhatsApp inbox.
           GoRoute(path: '/whatsapp',
-              builder: (_, __) =>
-                  const ModuleScreen(moduleKey: 'whatsapp')),
+              builder: (_, __) => const WhatsAppScreen()),
+          GoRoute(
+            path: '/whatsapp/:id',
+            builder: (context, state) => WhatsAppConversationScreen(
+              conversationId: int.parse(state.pathParameters['id']!),
+            ),
+          ),
           GoRoute(path: '/contracts',
               builder: (_, __) =>
                   const ModuleScreen(moduleKey: 'contracts')),
