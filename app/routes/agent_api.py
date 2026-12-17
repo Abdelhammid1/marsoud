@@ -45,6 +45,12 @@ def _auth():
         return _err(str(e), e.status)
     # Tenant pinning: refuse a mismatched company_id outright.
     cid_arg = request.args.get("company_id", type=int)
+    if not cid_arg and request.method in ("POST", "PATCH", "PUT"):
+        body = request.get_json(silent=True) or {}
+        try:
+            cid_arg = int(body.get("company_id") or 0) or None
+        except (TypeError, ValueError):
+            cid_arg = None
     if cid_arg and cid_arg != tok.company_id:
         audit(tok, request.method, request.path, "tenant_mismatch",
               None, 403, ip=request.remote_addr,
@@ -69,7 +75,7 @@ def scoped(scope, action):
                 return _err(str(e), e.status)
             try:
                 resp = fn(*args, **kwargs)
-            except svc.ContractError as e:
+            except (svc.ContractError, ValueError, KeyError) as e:
                 db.session.rollback()
                 audit(tok, request.method, request.path, action, scope,
                       422, ip=request.remote_addr, detail=str(e))
@@ -157,10 +163,21 @@ def contracts_dashboard():
                       "amount": str(u["amount"]),
                       "currency": u["currency"]}
                      for u in board["upcoming"]],
+        "upcoming_totals": {k: str(v) for k, v in
+                            board["upcoming_totals"].items()},
         "contracts": [{"id": r["contract"].id,
                        "title": r["contract"].title,
                        "responsibility": r["responsibility"]["label"],
                        "overdue_items": r["overdue_items"],
+                       "progress_pct": r["pct"],
+                       "tasks_done": r["done"], "tasks_total": r["total"],
+                       "next_action": r["next_action"]["label"],
+                       "next_payment": (
+                           {"id": r["next_payment"].id,
+                            "title": r["next_payment"].title,
+                            "amount": str(r["next_payment"].amount or 0),
+                            "status": r["next_payment"].status.value}
+                           if r["next_payment"] else None),
                        "delay": r["delay"]} for r in board["rows"]]})
 
 
@@ -173,10 +190,23 @@ def contract_get(contract_id):
     return jsonify({"contract": _contract_json(c)})
 
 
+def _task_visibility():
+    from app.services.permissions import get_user_role, has_permission
+    tok = g.agent_token
+    role = get_user_role(tok.user_id, tok.company_id)
+    full = role in ("owner", "admin") or has_permission(
+        "tasks.view_all", user=tok.user, company=tok.company)
+    pm_ids = [p.id for p in Project.query.filter_by(
+        company_id=tok.company_id, manager_id=tok.user_id).all()]
+    return full, pm_ids
+
 @bp.route("/tasks")
 @scoped("tasks:read", "tasks.list")
 def tasks_list():
-    q = Task.query.filter_by(company_id=g.agent_token.company_id).filter(
+    from app.services.tasks_extras import visible_tasks_query
+    full, pm_ids = _task_visibility()
+    q = visible_tasks_query(g.agent_token.company_id,
+                            g.agent_token.user_id, full, pm_ids).filter(
         Task.archived_at.is_(None))
     status = (request.args.get("status") or "").strip()
     if status:
@@ -298,6 +328,331 @@ def payment_due(contract_id, payment_id):
     return jsonify({"ok": True, "contract": _contract_json(c)})
 
 
+
+# ─── MARSOUD-AGENT-API-02: expanded actions ─────────────────────────
+def _own_sprint(c, sprint_id):
+    if c is None:
+        return None
+    return ContractSprint.query.filter_by(
+        id=sprint_id, contract_id=c.id,
+        company_id=g.agent_token.company_id).first()
+
+
+def _delay_json(c):
+    d = svc.delay_analysis(c)
+    return {"contract_id": c.id, "title": c.title,
+            "totals": d["totals"], "causes_ar": d["causes_ar"],
+            "sprints": [{"seq": r["sprint"].seq,
+                         "title": svc.sprint_name(r["sprint"]),
+                         "us": r["us"], "client": r["client"],
+                         "change_request": r["change_request"],
+                         "rework": r["rework"], "total": r["total"]}
+                        for r in d["rows"]]}
+
+
+@bp.route("/contracts/<int:contract_id>/delay-analysis")
+@scoped("contracts:read", "contracts.delay_analysis")
+def contract_delay(contract_id):
+    c = _own_contract(contract_id)
+    if c is None:
+        return _err("contract not found", 404)
+    return jsonify(_delay_json(c))
+
+
+@bp.route("/contracts/delay-analysis")
+@scoped("contracts:read", "contracts.delay_analysis_all")
+def contracts_delay_all():
+    rows = Contract.query.filter_by(
+        company_id=g.agent_token.company_id).filter(
+        Contract.deleted_at.is_(None)).limit(100).all()
+    return jsonify({"contracts": [_delay_json(c) for c in rows]})
+
+
+@bp.route("/contracts/templates")
+@scoped("contracts:read", "contracts.templates")
+def contract_templates_list():
+    from app.models import ContractTemplate
+    rows = ContractTemplate.query.filter_by(
+        company_id=g.agent_token.company_id, is_active=True).filter(
+        ContractTemplate.deleted_at.is_(None)).limit(100).all()
+    return jsonify({"count": len(rows), "templates": [{
+        "id": t.id, "name": t.name, "description": t.description,
+        "sprints": len((t.payload or {}).get("sprints", [])),
+        "payments": len((t.payload or {}).get("payments", [])),
+    } for t in rows]})
+
+
+@bp.route("/contracts/templates/<int:template_id>/create-contract",
+          methods=["POST"])
+@scoped("contracts:create", "contracts.create_from_template")
+def contract_create_from_template(template_id):
+    body = _confirm_body()
+    from app.models import ContractTemplate
+    from app.services.currency import currency_choices
+    tpl = ContractTemplate.query.filter_by(
+        id=template_id, company_id=g.agent_token.company_id).filter(
+        ContractTemplate.deleted_at.is_(None)).first()
+    if tpl is None:
+        return _err("template not found", 404)
+    customer = Customer.query.filter_by(
+        id=body.get("customer_id"),
+        company_id=g.agent_token.company_id).first()
+    if customer is None:
+        raise svc.ContractError("العميل غير موجود في شركة المفتاح")
+    title = (body.get("title") or "").strip()
+    if not title:
+        raise svc.ContractError("عنوان العقد مطلوب")
+    from decimal import Decimal, InvalidOperation
+    try:
+        value = Decimal(str(body.get("value") or 0))
+    except InvalidOperation:
+        raise svc.ContractError("قيمة العقد غير صحيحة")
+    if value < 0:
+        raise svc.ContractError("قيمة العقد لا تكون سالبة")
+    valid = {code for code, _name in currency_choices()}
+    currency = (body.get("currency") or "").strip().upper()
+    if currency not in valid:
+        raise svc.ContractError("عملة غير مدعومة")
+    from datetime import date as _date
+    try:
+        start = _date.fromisoformat(str(body.get("start_date") or ""))
+    except ValueError:
+        raise svc.ContractError("تاريخ البدء مطلوب بصيغة YYYY-MM-DD")
+    c = svc.create_contract_from_template(
+        tpl, customer=customer, title=title, value=value,
+        currency=currency, start_date=start,
+        actor_id=g.agent_token.user_id)
+    db.session.commit()
+    resp = jsonify({"ok": True, "contract": _contract_json(c)})
+    resp.status_code = 201
+    return resp
+
+
+@bp.route("/contracts/<int:contract_id>/sprints/<int:sprint_id>/reply",
+          methods=["POST"])
+@scoped("contracts:write", "contracts.client_reply")
+def sprint_client_reply(contract_id, sprint_id):
+    body = _confirm_body()
+    c = _own_contract(contract_id)
+    s = _own_sprint(c, sprint_id)
+    if c is None or s is None:
+        return _err("not found", 404)
+    reply_type = (body.get("reply_type") or "").strip()
+    if reply_type not in ("accepted", "issues"):
+        raise svc.ContractError(
+            "reply_type يجب أن يكون accepted أو issues")
+    classification = body.get("classification")
+    if classification is not None and classification not in (
+            "defect", "change_request", "mixed"):
+        raise svc.ContractError("classification غير معروف")
+    try:
+        fix_days = int(body.get("fix_days") or 0)
+    except (TypeError, ValueError):
+        raise svc.ContractError("fix_days رقم صحيح")
+    if fix_days < 0:
+        raise svc.ContractError("fix_days لا يكون سالبًا")
+    issues_text = (body.get("issues_text") or "").strip() or None
+    if reply_type == "issues" and not issues_text:
+        raise svc.ContractError("نص ملاحظات العميل مطلوب عند issues")
+    replied_on = None
+    if body.get("replied_on"):
+        from datetime import date as _date
+        try:
+            replied_on = _date.fromisoformat(str(body["replied_on"]))
+        except ValueError:
+            raise svc.ContractError("replied_on بصيغة YYYY-MM-DD")
+    svc.record_client_reply(
+        c, s, reply_type, replied_on=replied_on,
+        issues_text=issues_text, classification=classification,
+        fix_days=fix_days)
+    db.session.commit()
+    return jsonify({"ok": True, "contract": _contract_json(c)})
+
+
+@bp.route("/contracts/<int:contract_id>/weekly-digest", methods=["POST"])
+@scoped("contracts:write", "contracts.weekly_digest")
+def contract_weekly_digest(contract_id):
+    _confirm_body()
+    c = _own_contract(contract_id)
+    if c is None:
+        return _err("contract not found", 404)
+    logs = svc.weekly_progress_digest(c)
+    db.session.commit()
+    return jsonify({
+        "ok": True,
+        "email_logs": [{"recipient": l.recipient, "status": l.status,
+                        "event_type": l.event_type} for l in logs],
+        "warning": (None if logs else
+                    "لم يُرسل شيء: إشعارات العميل موقفة أو لا مستقبِلين")})
+
+
+
+
+def _own_task(task_id):
+    from app.services.tasks_extras import is_visible_to
+    t = Task.query.filter_by(
+        id=task_id, company_id=g.agent_token.company_id).filter(
+        Task.archived_at.is_(None)).first()
+    if t is None:
+        return None
+    full, pm_ids = _task_visibility()
+    if not is_visible_to(t, g.agent_token.user_id, full, pm_ids):
+        return None
+    return t
+
+
+def _task_json(t):
+    return {"id": t.id, "title": t.title,
+            "description": t.description,
+            "status": t.status.value if t.status else None,
+            "priority": t.priority.value if getattr(
+                t, "priority", None) else None,
+            "project_id": t.project_id,
+            "milestone_id": t.milestone_id,
+            "assigned_to_id": t.assigned_to_id,
+            "created_by_id": t.created_by_id,
+            "start_date": str(t.start_date or ""),
+            "deadline": str(t.deadline or ""),
+            "task_type": getattr(t, "task_type", None)}
+
+
+def _parse_date_field(body, name):
+    raw = body.get(name)
+    if raw in (None, ""):
+        return None
+    from datetime import date as _date
+    try:
+        return _date.fromisoformat(str(raw))
+    except ValueError:
+        raise svc.ContractError(f"{name} بصيغة YYYY-MM-DD")
+
+
+@bp.route("/tasks/<int:task_id>")
+@scoped("tasks:read", "tasks.get")
+def task_get(task_id):
+    t = _own_task(task_id)
+    if t is None:
+        return _err("task not found", 404)
+    return jsonify({"task": _task_json(t)})
+
+
+@bp.route("/tasks", methods=["POST"])
+@scoped("tasks:write", "tasks.create")
+def task_create():
+    body = _confirm_body()
+    from app.models import Milestone, TaskPriority, TASK_TYPES
+    from app.services.tasks_extras import set_assignees, log_activity
+    from app.services.rich_text import sanitize_html
+    tok = g.agent_token
+    title = (body.get("title") or "").strip()
+    if not title:
+        raise svc.ContractError("عنوان المهمة مطلوب")
+    project = None
+    if body.get("project_id"):
+        project = Project.query.filter_by(
+            id=body["project_id"], company_id=tok.company_id).filter(
+            Project.deleted_at.is_(None)).first()
+        if project is None:
+            raise svc.ContractError("المشروع غير موجود في شركة المفتاح")
+    milestone = None
+    if body.get("milestone_id"):
+        if project is None:
+            raise svc.ContractError("المرحلة تحتاج مشروعًا")
+        milestone = Milestone.query.filter_by(
+            id=body["milestone_id"], project_id=project.id).first()
+        if milestone is None:
+            raise svc.ContractError("المرحلة ليست من هذا المشروع")
+    task_type = body.get("task_type") or "task"
+    if task_type not in TASK_TYPES:
+        raise svc.ContractError("task_type غير معروف")
+    try:
+        priority = TaskPriority[(body.get("priority") or "MEDIUM").upper()]
+    except KeyError:
+        raise svc.ContractError("priority غير معروف")
+    assignees = body.get("assignee_ids") or [tok.user_id]
+    if not isinstance(assignees, list) or not assignees:
+        raise svc.ContractError("assignee_ids قائمة غير فارغة")
+    t = Task(company_id=tok.company_id, title=title[:200],
+             description=sanitize_html(body.get("description") or "")
+             or None,
+             project_id=project.id if project else None,
+             milestone_id=milestone.id if milestone else None,
+             assigned_to_id=int(assignees[0]),
+             created_by_id=tok.user_id, priority=priority,
+             start_date=_parse_date_field(body, "start_date"),
+             deadline=_parse_date_field(body, "deadline"),
+             task_type=task_type)
+    db.session.add(t)
+    db.session.flush()
+    set_assignees(t, [int(x) for x in assignees], actor_id=tok.user_id)
+    log_activity(t, "CREATED", after={"title": t.title, "via": "agent"},
+                 user_id=tok.user_id)
+    if project:
+        project.recompute_progress()
+    db.session.commit()
+    resp = jsonify({"ok": True, "task": _task_json(t)})
+    resp.status_code = 201
+    return resp
+
+
+@bp.route("/tasks/<int:task_id>", methods=["PATCH"])
+@scoped("tasks:write", "tasks.update")
+def task_update(task_id):
+    body = _confirm_body()
+    from app.services.tasks_extras import (
+        apply_inline_edit, set_assignees, log_activity)
+    from app.services.rich_text import sanitize_html
+    tok = g.agent_token
+    t = _own_task(task_id)
+    if t is None:
+        return _err("task not found", 404)
+    if "description" in body and t.created_by_id != tok.user_id:
+        raise svc.ContractError(
+            "وصف المهمة يحرره منشئها فقط")
+    apply_inline_edit(
+        t, title=body.get("title"),
+        description=(sanitize_html(body.get("description") or "")
+                     if "description" in body else None),
+        priority=body.get("priority"),
+        deadline=body.get("deadline"), user_id=tok.user_id)
+    if "start_date" in body:
+        t.start_date = _parse_date_field(body, "start_date")
+    if body.get("task_type"):
+        from app.models import TASK_TYPES
+        if body["task_type"] not in TASK_TYPES:
+            raise svc.ContractError("task_type غير معروف")
+        t.task_type = body["task_type"]
+    if body.get("assignee_ids"):
+        set_assignees(t, [int(x) for x in body["assignee_ids"]],
+                      actor_id=tok.user_id)
+    log_activity(t, "UPDATED", after={"via": "agent"},
+                 user_id=tok.user_id)
+    db.session.commit()
+    return jsonify({"ok": True, "task": _task_json(t)})
+
+
+@bp.route("/tasks/<int:task_id>/status", methods=["POST"])
+@scoped("tasks:write", "tasks.status")
+def task_status(task_id):
+    body = _confirm_body()
+    from app.services.tasks_extras import log_activity
+    from app.services.crm import set_task_status
+    t = _own_task(task_id)
+    if t is None:
+        return _err("task not found", 404)
+    status = (body.get("status") or "").strip().upper()
+    if status not in ("TODO", "IN_PROGRESS", "REVIEW", "DONE",
+                      "BLOCKED"):
+        raise svc.ContractError("status غير معروف")
+    log_activity(t, "STATUS_CHANGED",
+                 before={"status": t.status.value if t.status else None},
+                 after={"status": status, "via": "agent"},
+                 user_id=g.agent_token.user_id)
+    set_task_status(t, status, by_user_id=g.agent_token.user_id)
+    db.session.commit()
+    return jsonify({"ok": True, "task": _task_json(t)})
+
+
 @bp.route("/openapi.json")
 @scoped("contracts:read", "openapi")
 def openapi():
@@ -314,8 +669,6 @@ def openapi():
             "get": {"summary": "لوحة العقود", "x-scope": "contracts:read"}},
         "/api/v1/agent/contracts/{id}": {
             "get": {"summary": "عقد واحد", "x-scope": "contracts:read"}},
-        "/api/v1/agent/tasks": {
-            "get": {"summary": "مهام الشركة", "x-scope": "tasks:read"}},
         "/api/v1/agent/projects": {
             "get": {"summary": "مشاريع الشركة",
                     "x-scope": "projects:read"}},
@@ -335,6 +688,34 @@ def openapi():
             "post": {"summary": "استحقاق دفعة يدويًا بحارس "
                                 "(confirm:true + reason عند التجاوز)",
                      "x-scope": "contracts:write"}},
+        "/api/v1/agent/contracts/{id}/delay-analysis": {
+            "get": {"summary": "تحليل تأخير عقد",
+                    "x-scope": "contracts:read"}},
+        "/api/v1/agent/contracts/delay-analysis": {
+            "get": {"summary": "تحليل تأخير كل العقود",
+                    "x-scope": "contracts:read"}},
+        "/api/v1/agent/contracts/templates": {
+            "get": {"summary": "قوالب العقود", "x-scope": "contracts:read"}},
+        "/api/v1/agent/contracts/templates/{tid}/create-contract": {
+            "post": {"summary": "إنشاء عقد مسودة من قالب (confirm:true)",
+                     "x-scope": "contracts:create"}},
+        "/api/v1/agent/contracts/{id}/sprints/{sid}/reply": {
+            "post": {"summary": "تسجيل رد عميل قبول/ملاحظات (confirm:true)",
+                     "x-scope": "contracts:write"}},
+        "/api/v1/agent/contracts/{id}/weekly-digest": {
+            "post": {"summary": "إرسال ملخص تقدم للعميل (confirm:true)",
+                     "x-scope": "contracts:write"}},
+        "/api/v1/agent/tasks/{id}": {
+            "get": {"summary": "مهمة واحدة", "x-scope": "tasks:read"},
+            "patch": {"summary": "تحديث مهمة (confirm:true)",
+                      "x-scope": "tasks:write"}},
+        "/api/v1/agent/tasks": {
+            "get": {"summary": "مهام الشركة", "x-scope": "tasks:read"},
+            "post": {"summary": "إنشاء مهمة (confirm:true)",
+                     "x-scope": "tasks:write"}},
+        "/api/v1/agent/tasks/{id}/status": {
+            "post": {"summary": "تغيير حالة مهمة (confirm:true)",
+                     "x-scope": "tasks:write"}},
     }
     return jsonify({
         "openapi": "3.0.0",

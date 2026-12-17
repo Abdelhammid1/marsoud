@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<title>{{ subject }}</title></head>
+<body style="font-family:Tahoma,Arial,sans-serif;background:#f6f7f9;margin:0;padding:24px;color:#1f2937">
+<div style="max-width:640px;margin:auto;background:#fff;border-radius:12px;padding:24px">
+<h2 style="margin:0 0 4px">{{ subject }}</h2>
+<p style="color:#6b7280;margin:0 0 16px">ملخص داخلي لفريق {{ company.name }} — لا يصل للعميل.</p>
+<p>عقود نشطة: <strong>{{ stats.active }}</strong> · بانتظار العميل: <strong>{{ stats.waiting_client }}</strong> · قيد التنفيذ لدينا: <strong>{{ stats.waiting_us }}</strong> · دفعات مستحقة: <strong>{{ stats.due_payments }}</strong></p>
+{% macro section(title, items) %}
+{% if items %}<h3 style="margin:18px 0 6px">{{ title }}</h3>
+<ul style="margin:0;padding-inline-start:18px">{% for i in items %}<li>{{ i }}</li>{% endfor %}</ul>{% endif %}
+{% endmacro %}
+{{ section("متأخرات تحتاج انتباهًا", overdue) }}
+{{ section("مستحقات اليوم", due_today) }}
+{{ section("مستحقات خلال 7 أيام", due_soon) }}
+{{ section("بانتظار العميل", waiting_client) }}
+{{ section("ما يحتاج قرارًا أو إجراءً", decisions) }}
+{% if progress %}<h3 style="margin:18px 0 6px">تقدم العقود</h3>
+<table style="width:100%;border-collapse:collapse;font-size:14px">
+<tr><th style="text-align:right;border-bottom:1px solid #e5e7eb;padding:6px">العقد</th><th style="border-bottom:1px solid #e5e7eb;padding:6px">الإنجاز</th><th style="text-align:right;border-bottom:1px solid #e5e7eb;padding:6px">المسؤولية الحالية</th></tr>
+{% for p in progress %}<tr><td style="padding:6px;border-bottom:1px solid #f3f4f6">{{ p.title }}</td><td style="padding:6px;border-bottom:1px solid #f3f4f6;text-align:center">{{ p.pct }}% ({{ p.done }}/{{ p.total }})</td><td style="padding:6px;border-bottom:1px solid #f3f4f6">{{ p.responsibility }}</td></tr>{% endfor %}
+</table>{% endif %}
+</div></body></html>

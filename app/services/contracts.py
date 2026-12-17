@@ -1831,3 +1831,191 @@ def create_contract_from_template(template, *, customer, title, value,
               f"أُنشئ عقد «{c.title}» من قالب «{template.name}».")
     db.session.flush()
     return c
+
+
+# ─── MARSOUD-CONTRACTS-DIGEST-01: internal morning digest ────────────
+DIGEST_DEFAULT_ROLES = ("owner", "admin", "ceo", "project_manager")
+
+
+def digest_roles(company):
+    raw = getattr(company, "contract_digest_roles", None) or ""
+    roles = [r.strip() for r in raw.split(",") if r.strip()]
+    return roles or list(DIGEST_DEFAULT_ROLES)
+
+
+def digest_weekdays(company):
+    """Configured weekdays, or company workdays when unset."""
+    raw = (getattr(company, "contract_digest_weekdays", None) or "").strip()
+    if raw:
+        try:
+            return {int(x) for x in raw.split(",") if x.strip() != ""}
+        except ValueError:
+            pass
+    rest = getattr(company, "rest_weekdays", {4, 5}) or {4, 5}
+    return {d for d in range(7) if d not in rest}
+
+
+def digest_recipients(company):
+    """Active company members in the configured roles, with emails.
+    Internal only — never the client."""
+    from app.models import User
+    from app.models.user import user_companies
+    roles = digest_roles(company)
+    if getattr(company, "contract_email_test_mode", False):
+        roles = ["owner"]
+    rows = db.session.execute(
+        user_companies.select().where(
+            user_companies.c.company_id == company.id,
+            user_companies.c.role.in_(tuple(roles)))).fetchall()
+    ids = sorted({r.user_id for r in rows})
+    users = User.query.filter(User.id.in_(ids)).all() if ids else []
+    return [u for u in users
+            if getattr(u, "is_active", True) and (u.email or "").strip()]
+
+
+def build_morning_digest(company, today=None):
+    """Read-only aggregation for the internal digest (no side effects,
+    so preview is stateless)."""
+    today = today or today_in_company_tz(company)
+    board = contract_dashboard(company_id=company.id, today=today)
+    overdue, waiting_client, decisions, progress = [], [], [], []
+    for row in board["rows"]:
+        c = row["contract"]
+        if c.status != ContractStatus.ACTIVE:
+            continue
+        for item in row["overdue_items"]:
+            overdue.append(f"«{c.title}»: {item}")
+        resp = row["responsibility"]
+        if resp["holder"] == "client":
+            waiting_client.append(f"«{c.title}»: {resp['label']}")
+        na = row["next_action"]
+        if na and na.get("label"):
+            decisions.append(f"«{c.title}»: {na['label']}")
+        progress.append({
+            "title": c.title, "pct": row["pct"],
+            "done": row["done"], "total": row["total"],
+            "responsibility": resp["label"]})
+    due_today, due_soon = [], []
+    for u in board["upcoming"]:
+        line = (f"«{u['contract'].title}» — {u['payment'].title}: "
+                f"{money_ar(u['amount'], u['currency'])} "
+                f"({date_ar(u['date'])})")
+        if u["date"] <= today:
+            due_today.append(line)
+        elif u["date"] <= today + timedelta(days=7):
+            due_soon.append(line)
+    return {
+        "company": company, "today": today, "stats": board["stats"],
+        "overdue": overdue, "due_today": due_today,
+        "due_soon": due_soon, "waiting_client": waiting_client,
+        "decisions": decisions, "progress": progress,
+        "has_content": bool(progress),
+    }
+
+
+def render_contract_digest(company, today=None):
+    data = build_morning_digest(company, today=today)
+    test = bool(getattr(company, "contract_email_test_mode", False))
+    subject = (f"{'[تجريبي] ' if test else ''}ملخص العقود الصباحي — "
+               f"{company.name} — {date_ar(data['today'])}")
+    try:
+        html = render_template(
+            "emails/contract_morning_digest.html",
+            subject=subject, money_ar=money_ar, date_ar=date_ar, **data)
+    except Exception:
+        lines = [subject] + data["overdue"] + data["due_today"] \
+            + data["waiting_client"]
+        html = "<br>".join(lines)
+    return subject, html, data
+
+
+def preview_contract_digest(company):
+    subject, html, data = render_contract_digest(company)
+    return {"subject": subject, "html": html,
+            "recipients": [u.email for u in digest_recipients(company)],
+            "has_content": data["has_content"]}
+
+
+def send_test_contract_digest(company, user):
+    """Test-send to the acting user only; no dedupe row, no state."""
+    if not (getattr(user, "email", "") or "").strip():
+        raise ContractError("لا يوجد بريد للمستخدم الحالي")
+    subject, html, _data = render_contract_digest(company)
+    if not subject.startswith("[تجريبي]"):
+        subject = "[تجريبي] " + subject
+    from app.services.email import send_email
+    ok = send_email(user.email, subject, html, company_id=company.id)
+    return {"sent_to": user.email, "subject": subject, "ok": bool(ok)}
+
+
+def process_contract_digests(now_local=None):
+    """Cron entry: one internal digest per enabled company per local
+    day, at/after the configured time on configured weekdays.
+    Dedupe row is reserved first (unique company+date); log-only SMTP
+    never marks a day sent, so a later tick can still deliver."""
+    from app.models import Company, ContractDigestSent
+    from app.services.time import now_in_company_tz
+    from app.services.email import send_email
+    out = {"sent": 0, "skipped": 0, "failed": 0}
+    companies = Company.query.filter(
+        Company.is_active.is_(True),
+        Company.contract_digest_enabled.is_(True)).all()
+    for company in companies:
+        now = now_local or now_in_company_tz(company)
+        today = now.date()
+        if today.weekday() not in digest_weekdays(company):
+            out["skipped"] += 1
+            continue
+        hhmm = (getattr(company, "contract_digest_time", None)
+                or "08:00").strip()
+        try:
+            hh, mm = [int(x) for x in hhmm.split(":")[:2]]
+        except (ValueError, AttributeError):
+            hh, mm = 8, 0
+        if (now.hour, now.minute) < (hh, mm):
+            out["skipped"] += 1
+            continue
+        if ContractDigestSent.query.filter_by(
+                company_id=company.id, digest_date=today).first():
+            out["skipped"] += 1
+            continue
+        data = build_morning_digest(company, today=today)
+        if not data["has_content"]:
+            out["skipped"] += 1
+            continue
+        recipients = digest_recipients(company)
+        if not recipients:
+            out["skipped"] += 1
+            continue
+        if not _smtp_will_send(company.id):
+            # log-only: do not burn the day (same lesson as reminders)
+            out["skipped"] += 1
+            continue
+        row = ContractDigestSent(
+            company_id=company.id, digest_date=today,
+            recipients_count=len(recipients), status="sending")
+        db.session.add(row)
+        try:
+            db.session.flush()
+        except Exception:
+            db.session.rollback()
+            out["skipped"] += 1
+            continue
+        subject, html, _ = render_contract_digest(company, today=today)
+        sent = 0
+        for u in recipients:
+            if send_email(u.email, subject, html,
+                          company_id=company.id):
+                sent += 1
+        if sent == 0:
+            db.session.delete(row)
+            company.contract_digest_last_status = "failed"
+            out["failed"] += 1
+        else:
+            row.status = "sent" if sent == len(recipients) else "partial"
+            row.recipients_count = sent
+            company.contract_digest_last_sent_on = today
+            company.contract_digest_last_status = row.status
+            out["sent"] += 1
+        db.session.commit()
+    return out

@@ -102,7 +102,9 @@ def index():
         date_ar=svc.date_ar,
         templates_count=ContractTemplate.query.filter_by(
             company_id=_cid(), is_active=True)
-        .filter(ContractTemplate.deleted_at.is_(None)).count())
+        .filter(ContractTemplate.deleted_at.is_(None)).count(),
+        digest_company=g.active_company,
+        digest_roles=svc.digest_roles(g.active_company))
 
 
 @bp.route("/new", methods=["GET", "POST"])
@@ -969,6 +971,68 @@ def email_test_mode():
              "ولا تصل للعميل." if company.contract_email_test_mode
              else "موقف — الإيميلات تصل للعميل طبيعيًا."), "success")
     return redirect(request.referrer or url_for("contracts.index"))
+
+
+# ─── MARSOUD-CONTRACTS-DIGEST-01: internal morning digest ───────────
+@bp.route("/digest-settings", methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def digest_settings():
+    if request.form.get("confirm_guard") != "1":
+        flash("تغيير إعدادات الملخص الصباحي يحتاج تأكيدًا صريحًا.",
+              "danger")
+        return redirect(url_for("contracts.index"))
+    company = g.active_company
+    company.contract_digest_enabled = bool(request.form.get("enabled"))
+    hhmm = (request.form.get("time") or "08:00").strip()
+    try:
+        hh, mm = [int(x) for x in hhmm.split(":")[:2]]
+        assert 0 <= hh <= 23 and 0 <= mm <= 59
+        company.contract_digest_time = f"{hh:02d}:{mm:02d}"
+    except (ValueError, AssertionError):
+        flash("وقت الملخص غير صحيح (HH:MM).", "danger")
+        return redirect(url_for("contracts.index"))
+    weekdays = [w for w in request.form.getlist("weekdays")
+                if w.isdigit() and 0 <= int(w) <= 6]
+    company.contract_digest_weekdays = ",".join(weekdays) or None
+    roles = [r for r in request.form.getlist("roles")
+             if r in ("owner", "admin", "ceo", "project_manager",
+                      "sales_manager")]
+    company.contract_digest_roles = ",".join(
+        roles or list(svc.DIGEST_DEFAULT_ROLES))
+    db.session.commit()
+    flash("الملخص الصباحي الداخلي: "
+          + (f"مفعّل الساعة {company.contract_digest_time} "
+             "لأدوار الشركة المختارة — لا يصل للعميل."
+             if company.contract_digest_enabled else "موقف."),
+          "success")
+    return redirect(url_for("contracts.index"))
+
+
+@bp.route("/digest-preview")
+@login_required
+@require_permission("contracts.view")
+def digest_preview():
+    preview = svc.preview_contract_digest(g.active_company)
+    return Response(preview["html"], mimetype="text/html")
+
+
+@bp.route("/digest-test-send", methods=["POST"])
+@login_required
+@require_permission("contracts.manage")
+def digest_test_send():
+    if request.form.get("confirm_guard") != "1":
+        flash("الإرسال التجريبي يحتاج تأكيدًا صريحًا.", "danger")
+        return redirect(url_for("contracts.index"))
+    try:
+        result = svc.send_test_contract_digest(
+            g.active_company, current_user)
+    except svc.ContractError as e:
+        flash(str(e), "danger")
+        return redirect(url_for("contracts.index"))
+    flash(f"أُرسل ملخص تجريبي إلى {result['sent_to']} فقط — "
+          "لم يصل شيء للعميل ولا لبقية الفريق.", "success")
+    return redirect(url_for("contracts.index"))
 
 
 @bp.route("/<hid:contract_id>/minutes/<hid:minute_id>.pdf")

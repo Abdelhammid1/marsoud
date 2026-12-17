@@ -1884,6 +1884,10 @@ def contracts_index():
             ApiToken.revoked_at.is_(None)).count()
         _row["agent_calls"] = AgentApiAuditLog.query.filter_by(
             company_id=_cid_key).count()
+        _row["digest_enabled"] = bool(getattr(
+            _row["company"], "contract_digest_enabled", False))
+        _row["digest_last"] = getattr(
+            _row["company"], "contract_digest_last_sent_on", None)
     # Companies with agent keys/templates but no contracts yet.
     _extra_ids = {t.company_id for t in ApiToken.query.filter(
         ApiToken.company_id.isnot(None)).all()} | {
@@ -1935,6 +1939,8 @@ def contracts_index():
             ApiToken.company_id.isnot(None),
             ApiToken.revoked_at.is_(None)).count(),
         "agent_calls": AgentApiAuditLog.query.count(),
+        "digest_companies": _Company.query.filter(
+            _Company.contract_digest_enabled.is_(True)).count(),
     }
     return render_template("admin/contracts_index.html", stats=stats,
                            rows=sorted(by_company.values(),
@@ -1957,6 +1963,25 @@ def contracts_agent_api_toggle(company_id):
     db.session.commit()
     flash(f"ربط الوكلاء لشركة {company.name}: "
           + ("مفعّل" if company.agent_api_enabled else "موقف فورًا"),
+          "success")
+    return redirect(url_for("superadmin.contracts_index"))
+
+
+@bp.route("/contracts/digest/<int:company_id>/toggle", methods=["POST"])
+@login_required
+@superadmin_required
+def contracts_digest_toggle(company_id):
+    """MARSOUD-CONTRACTS-DIGEST-01 — superadmin digest switch."""
+    from app.models import Company
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.contracts_index"))
+    company.contract_digest_enabled = not bool(
+        getattr(company, "contract_digest_enabled", False))
+    db.session.commit()
+    flash(f"الملخص الصباحي لشركة {company.name}: "
+          + ("مفعّل" if company.contract_digest_enabled else "موقف"),
           "success")
     return redirect(url_for("superadmin.contracts_index"))
 
