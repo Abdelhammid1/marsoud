@@ -49,9 +49,8 @@ class ScheduleScreen extends ConsumerWidget {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'الجدولات المتكررة بتتعمل من نسخة الويب —\n'
-                          'داخل المشروع، اختر "جدولة مهمة متكررة" \n'
-                          'وهتظهر هنا تلقائياً.',
+                          'جدول مهمة متكررة من «مهمة جديدة» — اختر '
+                          '«جدولة أو تكرار» بالأسفل وهتظهر هنا.',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontSize: 12,
@@ -64,7 +63,12 @@ class ScheduleScreen extends ConsumerWidget {
                   ),
                 )
               else
-                for (final s in rows) _ScheduleCard(schedule: s),
+                for (final s in rows)
+                    _ScheduleCard(
+                      schedule: s,
+                      onChanged: () =>
+                          ref.invalidate(_schedulesProvider),
+                    ),
             ],
           ),
         );
@@ -73,15 +77,34 @@ class ScheduleScreen extends ConsumerWidget {
   }
 }
 
-class _ScheduleCard extends StatelessWidget {
+class _ScheduleCard extends ConsumerWidget {
   final Map<String, dynamic> schedule;
-  const _ScheduleCard({required this.schedule});
+  final VoidCallback onChanged;
+  const _ScheduleCard(
+      {required this.schedule, required this.onChanged});
+
+  Future<void> _open(BuildContext context, WidgetRef ref) async {
+    final changed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _ScheduleDetailSheet(schedule: schedule),
+    );
+    if (changed == true) onChanged();
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final active = schedule['active'] == true;
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
-      child: Padding(
+      child: InkWell(
+        onTap: () => _open(context, ref),
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -145,10 +168,165 @@ class _ScheduleCard extends StatelessWidget {
                   style: const TextStyle(
                       fontSize: 11, color: BrandColors.slate500),
                 ),
+                if (hasText(schedule['start_date']))
+                  Text(
+                    'من ${relativeDateAr(schedule['start_date'])}'
+                    '${hasText(schedule['end_date']) ? ' إلى ${relativeDateAr(schedule['end_date'])}' : ''}',
+                    style: const TextStyle(
+                        fontSize: 11, color: BrandColors.slate500),
+                  ),
               ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              active
+                  ? 'اضغط للتفاصيل أو الإيقاف'
+                  : 'موقوفة — اضغط للتفاصيل أو التشغيل',
+              style: const TextStyle(
+                  fontSize: 11,
+                  color: BrandColors.emerald700,
+                  fontWeight: FontWeight.w700),
             ),
           ],
         ),
+        ),
+      ),
+    );
+  }
+}
+
+/// MARSOUD-MOBILE-UX18-01 (item 9) — schedule detail +
+/// pause/resume with confirmation.
+class _ScheduleDetailSheet extends ConsumerStatefulWidget {
+  final Map<String, dynamic> schedule;
+  const _ScheduleDetailSheet({required this.schedule});
+  @override
+  ConsumerState<_ScheduleDetailSheet> createState() =>
+      _ScheduleDetailSheetState();
+}
+
+class _ScheduleDetailSheetState
+    extends ConsumerState<_ScheduleDetailSheet> {
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _toggle() async {
+    final s = widget.schedule;
+    final active = s['active'] == true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: Text(active ? 'إيقاف الجدولة' : 'تشغيل الجدولة'),
+        content: Text(
+          active
+              ? 'إيقاف «${textOr(s['title'], 'الجدولة')}»؟ لن تُنشأ '
+                  'مهام جديدة منها حتى تشغّلها تاني.'
+              : 'تشغيل «${textOr(s['title'], 'الجدولة')}»؟ ستُنشأ '
+                  'المهام في مواعيدها من جديد.',
+          style: const TextStyle(height: 1.7),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('رجوع')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(active ? 'تأكيد الإيقاف' : 'تأكيد التشغيل')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await ref
+          .read(mobileExtrasRepoProvider)
+          .toggleSchedule((s['id'] as num).toInt());
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = arabicErrorMessage(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.schedule;
+    final active = s['active'] == true;
+    Widget row(String label, String value) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: Row(
+            children: [
+              Expanded(
+                  child: Text(label,
+                      style: const TextStyle(
+                          color: BrandColors.slate500,
+                          fontSize: 12.5))),
+              Flexible(
+                  child: Text(value,
+                      textAlign: TextAlign.end,
+                      style: const TextStyle(
+                          color: BrandColors.navy900,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5))),
+            ],
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(textOr(s['title'], 'جدولة مهمة'),
+              style: const TextStyle(
+                  color: BrandColors.navy900,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w900)),
+          if (hasText(s['description'])) ...[
+            const SizedBox(height: 6),
+            Text(textOr(s['description']),
+                style: const TextStyle(height: 1.65)),
+          ],
+          const SizedBox(height: 10),
+          row('الحالة', active ? 'نشطة' : 'موقوفة'),
+          row('التكرار', enumLabelAr(s['recurrence'], 'تكرار')),
+          if (hasText(s['project_name']))
+            row('المشروع', textOr(s['project_name'])),
+          if (hasText(s['start_date']))
+            row('البداية',
+                '${relativeDateAr(s['start_date'])} (${dateAr(s['start_date'])})'),
+          if (hasText(s['end_date']))
+            row('النهاية',
+                '${relativeDateAr(s['end_date'])} (${dateAr(s['end_date'])})'),
+          row('مرات التنفيذ', '${s['generated_count'] ?? 0}'),
+          if (hasText(s['last_generated_date']))
+            row('آخر تنفيذ',
+                relativeDateAr(s['last_generated_date'])),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!,
+                style: const TextStyle(
+                    color: BrandColors.red700,
+                    fontWeight: FontWeight.w700)),
+          ],
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            onPressed: _busy ? null : _toggle,
+            icon: Icon(
+                active ? Icons.pause_circle_outline : Icons.play_circle_outline,
+                size: 17),
+            label: Text(_busy
+                ? 'جاري التنفيذ…'
+                : active
+                    ? 'إيقاف الجدولة'
+                    : 'تشغيل الجدولة'),
+          ),
+        ],
       ),
     );
   }

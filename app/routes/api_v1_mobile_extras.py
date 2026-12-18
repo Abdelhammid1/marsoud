@@ -1369,6 +1369,10 @@ def _calendar_event_brief(ce):
             ce.ends_at.isoformat() if ce.ends_at else None,
         "location": ce.location,
         "lead_id": None,
+        "created_by_id": ce.created_by_id,
+        # MARSOUD-MOBILE-UX18-01 (item 9) — card is live:
+        # creator (or company leadership) can edit/cancel.
+        "can_edit": _can_edit_meeting(ce),
     }
 
 
@@ -1387,6 +1391,8 @@ def _lead_meeting_brief(activity):
         "ends_at": None,
         "location": None,
         "lead_id": activity.lead_id,
+        "created_by_id": activity.created_by_id,
+        "can_edit": False,
     }
 
 
@@ -1504,6 +1510,67 @@ def meetings_create():
     }), 201
 
 
+
+def _can_edit_meeting(ce):
+    if ce.created_by_id == current_user.id:
+        return True
+    from app.services.permissions import get_user_role
+    return get_user_role(current_user.id, ce.company_id) in (
+        "owner", "admin", "ceo")
+
+
+def _meeting_or_error(meeting_id):
+    ce = CalendarEvent.query.filter_by(
+        id=meeting_id, company_id=g.active_company.id,
+        is_deleted=False).first()
+    if ce is None:
+        return None, _err("meeting_not_found", 404)
+    if not _can_edit_meeting(ce):
+        return None, _err("forbidden", 403)
+    return ce, None
+
+
+@meetings_bp.route("/<int:meeting_id>", methods=["PATCH"])
+def meetings_update(meeting_id):
+    """MARSOUD-MOBILE-UX18-01 (item 9) — edit a calendar
+    meeting from mobile (same fields as web calendar edit)."""
+    ce, err = _meeting_or_error(meeting_id)
+    if err:
+        return err
+    body = _body()
+    title = (body.get("title") or ce.title or "").strip()
+    starts_at = _parse_dt(body.get("starts_at")) or ce.starts_at
+    if not title or not starts_at:
+        return _err("title_and_starts_at_required", 400)
+    ends_at = _parse_dt(body.get("ends_at")) if body.get(
+        "ends_at") else ce.ends_at
+    if ends_at and ends_at < starts_at:
+        return _err("ends_before_starts", 400)
+    ce.title = title[:255]
+    ce.starts_at = starts_at
+    ce.ends_at = ends_at
+    if "location" in body:
+        ce.location = (body.get("location") or "").strip()[:500] or None
+    if "description" in body or "notes" in body:
+        ce.description = (body.get("description")
+                          or body.get("notes") or "").strip() or None
+    db.session.commit()
+    return jsonify({"ok": True, "meeting": _calendar_event_brief(ce)})
+
+
+@meetings_bp.route("/<int:meeting_id>/cancel", methods=["POST"])
+def meetings_cancel(meeting_id):
+    """Cancel (soft-delete) a meeting; confirm guard required."""
+    ce, err = _meeting_or_error(meeting_id)
+    if err:
+        return err
+    if _body().get("confirm") is not True:
+        return _err("confirmation_required", 400,
+                    summary=f"إلغاء اجتماع «{ce.title}»")
+    ce.is_deleted = True
+    db.session.commit()
+    return jsonify({"ok": True, "cancelled_id": ce.id})
+
 # ══════════════════════════════════════════════════════════════════════
 #  C. Schedules — /api/v1/my/schedules
 # ══════════════════════════════════════════════════════════════════════
@@ -1529,6 +1596,8 @@ def _schedule_brief(s):
             s.last_generated_date.isoformat()
             if s.last_generated_date else None,
         "project_id": s.project_id,
+        "project_name": (s.project.name
+                         if getattr(s, "project", None) else None),
         "assigned_to_id": s.assigned_to_id,
     }
 
@@ -1583,3 +1652,32 @@ def schedule_detail(schedule_id):
     if not (is_assigned or is_member or has_permission("tasks.view_all")):
         return _err("forbidden", 403)
     return jsonify({"schedule": _schedule_brief(s)})
+
+
+@schedules_bp.route("/<int:schedule_id>/toggle", methods=["POST"])
+def schedule_toggle(schedule_id):
+    """MARSOUD-MOBILE-UX18-01 (item 9) — pause/resume a
+    recurring schedule from mobile. Same visibility guard as
+    the detail read; confirm guard required."""
+    from app.models.task_schedule import task_schedule_assignees
+    s = db.session.get(TaskSchedule, schedule_id)
+    if not s or s.company_id != g.active_company.id:
+        return _err("schedule_not_found", 404)
+    is_assigned = s.assigned_to_id == current_user.id
+    is_member = db.session.execute(
+        task_schedule_assignees.select().where(
+            (task_schedule_assignees.c.task_schedule_id == s.id) &
+            (task_schedule_assignees.c.user_id == current_user.id)
+        )
+    ).first() is not None
+    from app.services.permissions import has_permission
+    if not (is_assigned or is_member
+            or has_permission("tasks.view_all")):
+        return _err("forbidden", 403)
+    if _body().get("confirm") is not True:
+        return _err("confirmation_required", 400,
+                    summary=("إيقاف" if s.active else "تشغيل")
+                    + f" جدولة «{s.title}»")
+    s.active = not s.active
+    db.session.commit()
+    return jsonify({"ok": True, "schedule": _schedule_brief(s)})

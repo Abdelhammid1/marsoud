@@ -374,6 +374,11 @@ class ApiClient {
     return _run(() => _dio.put(path, data: body));
   }
 
+  /// MARSOUD-MOBILE-UX18-01 (item 9) — PATCH for meeting edit.
+  Future<dynamic> patch(String path, {Object? body}) async {
+    return _run(() => _dio.patch(path, data: body));
+  }
+
   Future<dynamic> delete(String path,
       {Object? body, Map<String, dynamic>? query}) async {
     return _run(() =>

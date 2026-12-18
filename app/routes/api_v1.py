@@ -330,10 +330,13 @@ def my_companies():
         c = db.session.get(Company, r.company_id)
         if not c:
             continue
+        from app.services.permissions import ROLE_LABELS_AR
         out.append({
             "id": c.id,
             "name": c.name,
             "role": r.role,
+            "role_label_ar": ROLE_LABELS_AR.get(
+                r.role, "عضو الشركة"),
             "is_active_company_for_request": (g.active_company
                                                 and g.active_company.id == c.id),
         })
@@ -3355,7 +3358,36 @@ def reports_summary():
             Invoice.due_date.isnot(None),
             Invoice.due_date < date.today()).count()
         stmt = income_statement(cid, start_date=start, end_date=end)
+        # MARSOUD-MOBILE-UX18-01 (item 11) — one line per
+        # currency, not base-currency only silence.
+        inv_by_cur = db.session.query(
+            Invoice.currency, func.count(Invoice.id),
+            func.coalesce(func.sum(Invoice.total), 0)).filter(
+            Invoice.company_id == cid,
+            Invoice.issue_date >= start, Invoice.issue_date <= end,
+            Invoice.status.notin_((InvoiceStatus.DRAFT,
+                                   InvoiceStatus.CANCELLED,
+                                   InvoiceStatus.VOIDED))
+        ).group_by(Invoice.currency).all()
+        pay_by_cur = db.session.query(
+            Invoice.currency, func.count(_Payment.id),
+            func.coalesce(func.sum(_Payment.amount), 0)).join(
+            Invoice, _Payment.invoice_id == Invoice.id).filter(
+            _Payment.company_id == cid,
+            _Payment.payment_date >= start,
+            _Payment.payment_date <= end,
+        ).group_by(Invoice.currency).all()
+        _cur = {}
+        for cur, cnt, total in inv_by_cur:
+            _cur.setdefault(cur or "", {})["invoices_count"] = int(cnt)
+            _cur[cur or ""]["invoices_total"] = round(float(total), 2)
+        for cur, cnt, total in pay_by_cur:
+            _cur.setdefault(cur or "", {})["collected_count"] = int(cnt)
+            _cur[cur or ""]["collected_total"] = round(float(total), 2)
         out["sales_collection"] = {
+            "by_currency": [
+                {"currency": cur, **vals}
+                for cur, vals in sorted(_cur.items())],
             "invoices_count": int(inv_agg[0] or 0),
             "invoices_total": round(float(inv_agg[1] or 0), 2),
             "collected_count": int(pay_agg[0] or 0),

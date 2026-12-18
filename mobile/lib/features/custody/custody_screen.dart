@@ -2,6 +2,7 @@
 //
 // Three sections top → bottom: new-request form, my requests, my custodies.
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
@@ -74,7 +75,11 @@ class CustodyScreen extends ConsumerWidget {
                     : Column(
                         children: [
                           for (final c in custodies)
-                            _CustodyRow(c: c),
+                            _CustodyRow(
+                              c: c,
+                              onChanged: () =>
+                                  ref.invalidate(_custodyProvider),
+                            ),
                         ],
                       ),
               ),
@@ -117,7 +122,7 @@ class _NewRequestFormState extends ConsumerState<_NewRequestForm> {
   }
 
   Future<void> _submit() async {
-    final amt = double.tryParse(_amount.text);
+    final amt = parseArabicNumber(_amount.text);
     final purpose = _purpose.text.trim();
     if (amt == null || amt <= 0 || purpose.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -198,7 +203,7 @@ class _NewRequestFormState extends ConsumerState<_NewRequestForm> {
                     child: Text(
                       _neededBy == null
                           ? 'اختر تاريخ'
-                          : '${_neededBy!.year}-${_neededBy!.month.toString().padLeft(2, '0')}-${_neededBy!.day.toString().padLeft(2, '0')}',
+                          : relativeDateAr(_neededBy),
                       style: TextStyle(
                         color: _neededBy == null
                             ? BrandColors.slate400
@@ -314,19 +319,37 @@ class _CustodyRequestRow extends StatelessWidget {
   }
 }
 
-class _CustodyRow extends StatelessWidget {
+class _CustodyRow extends ConsumerWidget {
   final Map<String, dynamic> c;
-  const _CustodyRow({required this.c});
+  final VoidCallback onChanged;
+  const _CustodyRow({required this.c, required this.onChanged});
+
+  Future<void> _open(BuildContext context) async {
+    final changed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) =>
+          _CustodyDetailSheet(custodyId: (c['id'] as num).toInt()),
+    );
+    if (changed == true) onChanged();
+  }
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final purpose = textOr(c['purpose'], '—');
     final issued = (c['amount_issued'] as num?)?.toDouble() ?? 0;
     final settled = (c['amount_settled'] as num?)?.toDouble() ?? 0;
     final pending = (c['amount_pending'] as num?)?.toDouble() ?? 0;
-    final due = (c['settlement_due_date'] as String?)?.substring(0, 10);
+    final due = relativeDateAr(c['settlement_due_date']);
     final status = c['status'];
     final statusVal = status is Map ? status['value'] : status;
-    return Container(
+    return InkWell(
+      onTap: () => _open(context),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -374,18 +397,29 @@ class _CustodyRow extends StatelessWidget {
               ),
             ],
           ),
-          if (due != null) ...[
+          if (due.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
               'موعد التسوية: $due',
               style: const TextStyle(
                 color: BrandColors.slate500,
                 fontSize: 11,
-                fontFamily: 'Rubik',
               ),
             ),
           ],
+          const SizedBox(height: 8),
+          Text(
+            (statusVal == 'ISSUED' ||
+                    statusVal == 'PARTIALLY_SETTLED')
+                ? 'اضغط لتسوية مصروف بصورة إيصال'
+                : 'اضغط لعرض تفاصيل العهدة وبنود تسويتها',
+            style: const TextStyle(
+                color: BrandColors.emerald700,
+                fontSize: 11,
+                fontWeight: FontWeight.w700),
+          ),
         ],
+      ),
       ),
     );
   }
@@ -480,5 +514,336 @@ class _StatusPill extends StatelessWidget {
         b = StatusBadge.draft(label);
     }
     return b;
+  }
+}
+
+
+/// MARSOUD-MOBILE-UX18-01 (item 9) — settle my custody from
+/// mobile: lines so far + add an expense line with a receipt
+/// photo. Confirm-guarded; closing/journal stays with the
+/// accountant on web (first-payment style guard).
+class _CustodyDetailSheet extends ConsumerStatefulWidget {
+  final int custodyId;
+  const _CustodyDetailSheet({required this.custodyId});
+  @override
+  ConsumerState<_CustodyDetailSheet> createState() =>
+      _CustodyDetailSheetState();
+}
+
+class _CustodyDetailSheetState
+    extends ConsumerState<_CustodyDetailSheet> {
+  Map<String, dynamic>? _data;
+  Object? _error;
+  bool _busy = false;
+  bool _changed = false;
+  final _amount = TextEditingController();
+  final _note = TextEditingController();
+  int? _accountId;
+  PlatformFile? _receipt;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await ref
+          .read(myAccountRepoProvider)
+          .custodyDetail(widget.custodyId);
+      if (!mounted) return;
+      setState(() {
+        _data = r;
+        _error = null;
+        final accounts = ((r['expense_accounts'] as List?) ?? const [])
+            .cast<Map<String, dynamic>>();
+        _accountId ??= accounts.isEmpty
+            ? null
+            : (accounts.first['id'] as num).toInt();
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  Future<void> _pickReceipt() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
+    );
+    if (result == null || result.files.isEmpty) return;
+    setState(() => _receipt = result.files.first);
+  }
+
+  Future<void> _submit(Map<String, dynamic> custody) async {
+    final amount = parseArabicNumber(_amount.text);
+    if (amount == null || amount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('اكتب مبلغ المصروف (يقبل أرقامًا عربية).')));
+      return;
+    }
+    if (_accountId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('اختر حساب المصروف.')));
+      return;
+    }
+    final accounts = ((_data?['expense_accounts'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>();
+    final accountName = accounts
+        .where((a) => (a['id'] as num?)?.toInt() == _accountId)
+        .map((a) => textOr(a['name'], 'حساب مصروف'))
+        .firstOrNull;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('تأكيد بند التسوية'),
+        content: Text(
+          'إضافة مصروف ${moneyAr(amount, custody['currency'])} '
+          'على حساب «${accountName ?? 'حساب مصروف'}»'
+          '${_receipt != null ? ' مع صورة الإيصال «${_receipt!.name}»' : ' بدون صورة إيصال'}؟\n'
+          'البند يُحفظ الآن، والقيد المحاسبي يُرحّل عند إقفال '
+          'التسوية من المحاسب.',
+          style: const TextStyle(height: 1.7),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('رجوع')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تأكيد الحفظ')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final r = await ref
+          .read(myAccountRepoProvider)
+          .addCustodySettlementLine(
+            widget.custodyId,
+            amount: amount,
+            expenseAccountId: _accountId!,
+            receiptNote: _note.text.trim(),
+          );
+      final lineId = (r['line_id'] as num?)?.toInt();
+      var receiptFailed = false;
+      if (_receipt?.path != null && lineId != null) {
+        try {
+          await ref.read(myAccountRepoProvider).uploadCustodyReceipt(
+                widget.custodyId,
+                lineId,
+                filePath: _receipt!.path!,
+                filename: _receipt!.name,
+              );
+        } catch (_) {
+          receiptFailed = true;
+        }
+      }
+      if (!mounted) return;
+      _amount.clear();
+      _note.clear();
+      setState(() {
+        _receipt = null;
+        _busy = false;
+        _changed = true;
+        _data = r;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(receiptFailed
+              ? 'حُفظ بند التسوية، وتعذّر رفع صورة الإيصال — جرّب تاني من نفس الشاشة.'
+              : 'تم حفظ بند التسوية.')));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(arabicErrorMessage(e)),
+          backgroundColor: Colors.red.shade600));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final custody =
+        ((_data?['custody'] as Map?)?.cast<String, dynamic>()) ??
+            const <String, dynamic>{};
+    final lines = ((_data?['settlement_lines'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>();
+    final accounts = ((_data?['expense_accounts'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>();
+    final status = custody['status'];
+    final statusVal = status is Map ? status['value'] : status;
+    final open =
+        statusVal == 'ISSUED' || statusVal == 'PARTIALLY_SETTLED';
+    return SizedBox(
+      height: MediaQuery.of(context).size.height * 0.88,
+      child: Padding(
+        padding: EdgeInsets.only(
+            bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                children: [
+                  if (_error != null)
+                    Text(arabicErrorMessage(_error!),
+                        style: const TextStyle(
+                            color: BrandColors.red700))
+                  else if (_data == null)
+                    const Center(child: CircularProgressIndicator())
+                  else ...[
+                    Text(textOr(custody['purpose'], 'عهدة نقدية'),
+                        style: const TextStyle(
+                            color: BrandColors.navy900,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 6),
+                    Text(
+                      'مصروف ${moneyAr(custody['amount_issued'], custody['currency'])} · '
+                      'مُنفَق ${moneyAr(custody['amount_settled'], custody['currency'])} · '
+                      'متبقّي ${moneyAr(custody['amount_pending'], custody['currency'])}'
+                      '${hasText(custody['settlement_due_date']) ? ' · التسوية ${relativeDateAr(custody['settlement_due_date'])}' : ''}',
+                      style: const TextStyle(
+                          color: BrandColors.slate500,
+                          fontSize: 12.5,
+                          height: 1.6),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('بنود التسوية',
+                        style: TextStyle(
+                            color: BrandColors.navy900,
+                            fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 8),
+                    if (lines.isEmpty)
+                      const Text(
+                          'لا بنود بعد — أضف أول مصروف بصورة إيصال بالأسفل.',
+                          style: TextStyle(
+                              color: BrandColors.slate500,
+                              fontSize: 12.5))
+                    else
+                      for (final line in lines)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: BrandColors.slate50,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                                color: BrandColors.slate200),
+                          ),
+                          child: Text(
+                            '${moneyAr(line['amount'], custody['currency'])} · '
+                            '${textOr(line['expense_account_name'], 'حساب مصروف')}'
+                            '${hasText(line['receipt_note']) ? '\n${textOr(line['receipt_note'])}' : ''}'
+                            '${hasText(line['created_at']) ? ' · ${relativeDateTimeAr(line['created_at'])}' : ''}',
+                            style: const TextStyle(height: 1.6),
+                          ),
+                        ),
+                    if (open) ...[
+                      const SizedBox(height: 14),
+                      const Text('تسوية مصروف جديد',
+                          style: TextStyle(
+                              color: BrandColors.navy900,
+                              fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _amount,
+                        keyboardType:
+                            const TextInputType.numberWithOptions(
+                                decimal: true),
+                        decoration: InputDecoration(
+                          labelText:
+                              'المبلغ (${currencyNameAr(custody['currency'])})',
+                          hintText: 'مثال: ١٥٠ أو 150',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<int>(
+                        isExpanded: true,
+                        initialValue: _accountId,
+                        decoration: const InputDecoration(
+                            labelText: 'حساب المصروف'),
+                        items: [
+                          for (final a in accounts)
+                            DropdownMenuItem<int>(
+                              value: (a['id'] as num).toInt(),
+                              child: Text(textOr(a['name'],
+                                  'حساب مصروف')),
+                            ),
+                        ],
+                        onChanged: (v) =>
+                            setState(() => _accountId = v),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _note,
+                        decoration: const InputDecoration(
+                            labelText: 'ملاحظة الإيصال (اختياري)'),
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _pickReceipt,
+                        icon: const Icon(Icons.receipt_long_outlined),
+                        label: Text(_receipt == null
+                            ? 'صورة الإيصال (اختياري)'
+                            : 'الإيصال: ${_receipt!.name}'),
+                      ),
+                    ] else ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                          'العهدة مقفلة أو ملغاة — البنود للاطلاع فقط.',
+                          style: TextStyle(
+                              color: BrandColors.slate500,
+                              fontSize: 12.5)),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+            if (open && _data != null)
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(
+                      top: BorderSide(color: BrandColors.slate200)),
+                ),
+                child: FilledButton.icon(
+                  onPressed: _busy ? null : () => _submit(custody),
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.check, size: 17),
+                  label: Text(
+                      _busy ? 'جاري الحفظ…' : 'مراجعة وحفظ بند التسوية'),
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+                child: OutlinedButton(
+                  onPressed: () =>
+                      Navigator.of(context).pop(_changed),
+                  child: const Text('إغلاق'),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }

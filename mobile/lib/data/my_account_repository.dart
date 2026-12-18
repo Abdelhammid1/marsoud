@@ -123,6 +123,44 @@ class MyAccountRepository {
     });
   }
 
+  // MARSOUD-MOBILE-UX18-01 (item 9) — settle my custody from
+  // mobile: detail + lines + expense accounts, add a line
+  // (confirm-guarded), attach the receipt photo.
+  Future<Map<String, dynamic>> custodyDetail(int custodyId) async =>
+      (await _api.get('/api/v1/my/custody/$custodyId'))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> addCustodySettlementLine(
+    int custodyId, {
+    required num amount,
+    required int expenseAccountId,
+    String? receiptNote,
+  }) async =>
+      (await _api.post(
+        '/api/v1/my/custody/$custodyId/settlement-lines',
+        body: {
+          'amount': amount,
+          'expense_account_id': expenseAccountId,
+          if (receiptNote != null && receiptNote.isNotEmpty)
+            'receipt_note': receiptNote,
+          'confirm': true,
+        },
+      )) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> uploadCustodyReceipt(
+    int custodyId,
+    int lineId, {
+    required String filePath,
+    required String filename,
+  }) async =>
+      (await _api.postFile(
+        '/api/v1/my/custody/$custodyId/settlement-lines/'
+        '$lineId/receipt',
+        field: 'file',
+        filePath: filePath,
+        filename: filename,
+      )) as Map<String, dynamic>;
+
   // ─── Item custody ──────────────────────────────────────────────
   Future<Map<String, dynamic>> items() async =>
       (await _api.get('/api/v1/my/items')) as Map<String, dynamic>;
