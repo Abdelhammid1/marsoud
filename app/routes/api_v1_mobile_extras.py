@@ -413,13 +413,19 @@ def leads_list():
             q = q.filter(Lead.status == LeadStatus[status_arg])
         except KeyError:
             pass
+    # MARSOUD-MOBILE-UX18-01 (2026-12-18, item 4) —
+    # limit/offset/total, no silent stop at 50.
     try:
-        limit = min(200, max(1, int(request.args.get("limit", 50))))
+        limit = min(100, max(1, int(request.args.get("limit", 50))))
+        offset = max(0, int(request.args.get("offset", 0)))
     except (TypeError, ValueError):
-        limit = 50
-    rows = q.order_by(Lead.created_at.desc()).limit(limit).all()
+        limit, offset = 50, 0
+    total = q.count()
+    rows = (q.order_by(Lead.created_at.desc(), Lead.id.desc())
+            .offset(offset).limit(limit).all())
     return jsonify({
-        "count": len(rows),
+        "count": len(rows), "total": total,
+        "limit": limit, "offset": offset,
         "leads": [_lead_brief(l) for l in rows],
     })
 

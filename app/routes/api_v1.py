@@ -362,7 +362,14 @@ def my_tasks_global():
     from app.models import Task, TaskStatus, task_assignees as _ta, Company
     status_arg = (request.args.get("status") or "").strip()
     include_archived = request.args.get("include_archived", "0") == "1"
-    limit = min(int(request.args.get("limit", 100) or 100), 200)
+    # MARSOUD-MOBILE-UX18-01 (2026-12-18, items 2+4) — instant
+    # search (q) + limit/offset/total so the list never stops
+    # silently at a cap.
+    try:
+        limit = min(max(int(request.args.get("limit", 50)), 1), 100)
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        return _err("limit/offset must be integers", 400)
 
     # Build the OR(primary, multi-assignee) base, no company filter.
     sub = db.session.query(_ta.c.task_id).filter(
@@ -391,8 +398,13 @@ def my_tasks_global():
             q = q.filter(Task.status == TaskStatus[status_arg])
         except KeyError:
             return _err(f"unknown status: {status_arg}", 400)
-    tasks = q.order_by(Task.deadline.asc().nullslast(),
-                        Task.created_at.desc()).limit(limit).all()
+    q_arg = (request.args.get("q") or "").strip()
+    if q_arg:
+        q = q.filter(Task.title.ilike(f"%{q_arg}%"))
+    total = q.count()
+    tasks = (q.order_by(Task.deadline.asc().nullslast(),
+                        Task.created_at.desc())
+             .offset(offset).limit(limit).all())
     # Resolve every distinct company in one go for the response payload.
     cid_set = {t.company_id for t in tasks}
     companies = {c.id: c for c in
@@ -419,7 +431,8 @@ def my_tasks_global():
             "archived_at": _iso(t.archived_at),
         }
     return jsonify({
-        "count": len(tasks),
+        "count": len(tasks), "total": total,
+        "limit": limit, "offset": offset,
         "tasks": [_row(t) for t in tasks],
     })
 
@@ -2705,41 +2718,46 @@ def _approvals_access_map():
     return out
 
 
-def _pending_approvals(type_key):
-    """Pending rows of one type, company-scoped, oldest first
-    (the manager's queue: what waited longest comes first)."""
+def _pending_approvals_query(type_key):
+    """MARSOUD-MOBILE-UX18-01 (item 4) — pending query (not rows)
+    so counts are SQL COUNT and the list can page with
+    limit/offset instead of loading every pending row."""
     cid = g.active_company.id
     if type_key == "leave":
         from app.models import LeaveRequest, LeaveRequestStatus
         return (LeaveRequest.query.filter_by(
             company_id=cid, status=LeaveRequestStatus.PENDING)
-            .order_by(LeaveRequest.created_at.asc()).all())
+            .order_by(LeaveRequest.created_at.asc()))
     if type_key == "permission":
         from app.models import LatePermissionRequest, PermissionStatus
         return (LatePermissionRequest.query.filter_by(
             company_id=cid, status=PermissionStatus.PENDING)
-            .order_by(LatePermissionRequest.created_at.asc()).all())
+            .order_by(LatePermissionRequest.created_at.asc()))
     if type_key == "advance":
         from app.models import AdvanceRequest, AdvanceRequestStatus
         return (AdvanceRequest.query.filter_by(
             company_id=cid, status=AdvanceRequestStatus.PENDING)
-            .order_by(AdvanceRequest.created_at.asc()).all())
+            .order_by(AdvanceRequest.created_at.asc()))
     if type_key == "cash_custody":
         from app.models import CashCustodyRequest, CustodyRequestStatus
         return (CashCustodyRequest.query.filter_by(
             company_id=cid, status=CustodyRequestStatus.PENDING)
-            .order_by(CashCustodyRequest.created_at.asc()).all())
+            .order_by(CashCustodyRequest.created_at.asc()))
     if type_key == "item_custody":
         from app.models import (ItemCustodyRequest,
                                 ItemCustodyRequestStatus)
         return (ItemCustodyRequest.query.filter_by(
             company_id=cid, status=ItemCustodyRequestStatus.PENDING)
-            .order_by(ItemCustodyRequest.created_at.asc()).all())
+            .order_by(ItemCustodyRequest.created_at.asc()))
     from app.models import PurchaseOrder, PurchaseOrderStatus
     return (PurchaseOrder.query.filter_by(
         company_id=cid, status=PurchaseOrderStatus.REQUESTED)
         .filter(PurchaseOrder.deleted_at.is_(None))
-        .order_by(PurchaseOrder.created_at.asc()).all())
+        .order_by(PurchaseOrder.created_at.asc()))
+
+
+def _pending_approvals(type_key):
+    return _pending_approvals_query(type_key).all()
 
 
 def _approval_row(type_key, req_id):
@@ -2919,15 +2937,26 @@ def approvals_list():
     if type_filter != "all" and type_filter not in _APPROVAL_TYPES:
         return _err("unknown type", 400)
     q = (request.args.get("q") or "").strip()
+    # MARSOUD-MOBILE-UX18-01 (item 4) — SQL COUNT per type +
+    # limit/offset/total. Briefs are built only for the page
+    # (search still scans briefs of allowed types, then pages).
+    try:
+        limit = min(max(int(request.args.get("limit", 50)), 1), 100)
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        return _err("limit/offset must be integers", 400)
     counts = {}
     items = []
     for key in _APPROVAL_TYPES:
         if not access[key]["allowed"]:
             counts[key] = 0
             continue
-        rows = _pending_approvals(key)
-        counts[key] = len(rows)
+        query = _pending_approvals_query(key)
+        counts[key] = query.count()
         if type_filter in ("all", key):
+            rows = query.all() if q else \
+                query.offset(offset).limit(limit).all() \
+                if type_filter == key else query.all()
             items.extend(_approval_brief(key, r) for r in rows)
     if q:
         items = [i for i in items
@@ -2935,11 +2964,17 @@ def approvals_list():
                  or q in (i["subtitle"] or "")
                  or q in (i["requester_name"] or "")]
     items.sort(key=lambda i: i["created_at"] or "")
+    if q or type_filter == "all":
+        total = len(items)
+        items = items[offset:offset + limit]
+    else:
+        total = counts.get(type_filter, 0)
     for key in access:
         access[key]["count"] = counts[key]
     return jsonify({
         "count": len(items),
-        "total": sum(counts.values()),
+        "total": total,
+        "limit": limit, "offset": offset,
         "counts": counts,
         "types": access,
         "currency": g.active_company.base_currency,
@@ -3286,35 +3321,49 @@ def reports_summary():
     }
     if access["financial"]["allowed"]:
         from app.services.reports import income_statement, aging_report
-        invoices = _period_invoices(start, end)
-        payments = _period_payments(start, end)
+        # MARSOUD-MOBILE-UX18-01 (item 4) — SQL aggregates, not
+        # .all() + Python sums.
+        from app.models import Payment as _Payment
+        inv_agg = db.session.query(
+            func.count(Invoice.id),
+            func.coalesce(func.sum(Invoice.total), 0)).filter(
+            Invoice.company_id == cid,
+            Invoice.issue_date >= start, Invoice.issue_date <= end,
+            Invoice.status.notin_((InvoiceStatus.DRAFT,
+                                   InvoiceStatus.CANCELLED,
+                                   InvoiceStatus.VOIDED))).one()
+        pay_agg = db.session.query(
+            func.count(_Payment.id),
+            func.coalesce(func.sum(_Payment.amount), 0)).filter(
+            _Payment.company_id == cid,
+            _Payment.payment_date >= start,
+            _Payment.payment_date <= end).one()
         # aging_report is the web receivables truth, drafts
         # included in "current" exactly as on web — mobile does
         # not fork the definition.
         aging = aging_report(cid)
         totals = aging["totals"]
-        overdue_invoices = [
-            i for i in Invoice.query.filter_by(company_id=cid).all()
-            if i.status not in (InvoiceStatus.PAID,
-                                InvoiceStatus.CANCELLED,
-                                InvoiceStatus.REFUNDED,
-                                InvoiceStatus.VOIDED,
-                                InvoiceStatus.WRITTEN_OFF,
-                                InvoiceStatus.DRAFT)
-            and float(i.balance or 0) > 0.01
-            and i.due_date and i.due_date < date.today()]
+        overdue_count = Invoice.query.filter(
+            Invoice.company_id == cid,
+            Invoice.status.notin_((InvoiceStatus.PAID,
+                                   InvoiceStatus.CANCELLED,
+                                   InvoiceStatus.REFUNDED,
+                                   InvoiceStatus.VOIDED,
+                                   InvoiceStatus.WRITTEN_OFF,
+                                   InvoiceStatus.DRAFT)),
+            Invoice.total - Invoice.paid_amount > 0.01,
+            Invoice.due_date.isnot(None),
+            Invoice.due_date < date.today()).count()
         stmt = income_statement(cid, start_date=start, end_date=end)
         out["sales_collection"] = {
-            "invoices_count": len(invoices),
-            "invoices_total": round(sum(
-                float(i.total or 0) for i in invoices), 2),
-            "collected_count": len(payments),
-            "collected_total": round(sum(
-                float(p.amount or 0) for p in payments), 2),
+            "invoices_count": int(inv_agg[0] or 0),
+            "invoices_total": round(float(inv_agg[1] or 0), 2),
+            "collected_count": int(pay_agg[0] or 0),
+            "collected_total": round(float(pay_agg[1] or 0), 2),
             "outstanding_total": round(totals["total"], 2),
             "overdue_total": round(
                 totals["total"] - totals["current"], 2),
-            "overdue_count": len(overdue_invoices),
+            "overdue_count": overdue_count,
         }
         out["income"] = {
             "revenue": round(stmt["total_revenue"], 2),
@@ -3358,33 +3407,39 @@ def reports_summary():
         }
     if access["leads"]["allowed"]:
         from app.models import Lead, LeadStatus
-        created = _scoped_leads_query().filter(
+        _created_q = _scoped_leads_query().filter(
             Lead.created_at >= datetime.combine(start, datetime.min.time()),
             Lead.created_at < datetime.combine(
-                end + timedelta(days=1), datetime.min.time())).all()
+                end + timedelta(days=1), datetime.min.time()))
+        created_count = _created_q.count()
         converted = _scoped_leads_query().filter(
             Lead.converted_at.isnot(None),
             Lead.converted_at >= datetime.combine(
                 start, datetime.min.time()),
             Lead.converted_at < datetime.combine(
                 end + timedelta(days=1), datetime.min.time())).count()
-        by_status = {}
-        for lead in created:
-            by_status[lead.status.value] = \
-                by_status.get(lead.status.value, 0) + 1
-        open_leads = [l for l in _scoped_leads_query().all()
-                      if l.is_open]
+        by_status = {
+            st.value: n for st, n in db.session.query(
+                Lead.status, func.count(Lead.id)).filter(
+                Lead.id.in_(_created_q.with_entities(Lead.id))
+            ).group_by(Lead.status).all() if st}
+        _open_q = _scoped_leads_query().filter(Lead.status.notin_((
+            LeadStatus.WON, LeadStatus.LOST,
+            LeadStatus.NO_RESPONSE, LeadStatus.UNQUALIFIED)))
+        open_agg = db.session.query(
+            func.count(Lead.id),
+            func.coalesce(func.sum(Lead.expected_value), 0)).filter(
+            Lead.id.in_(_open_q.with_entities(Lead.id))).one()
         out["leads"] = {
-            "created_count": len(created),
+            "created_count": created_count,
             "won_count": by_status.get(LeadStatus.WON.value, 0),
             "lost_count": by_status.get(LeadStatus.LOST.value, 0),
             "converted_count": converted,
             "conversion_rate_pct": (
-                round(converted * 100.0 / len(created), 1)
-                if created else 0.0),
-            "open_count": len(open_leads),
-            "open_expected_value": round(sum(
-                float(l.expected_value or 0) for l in open_leads), 2),
+                round(converted * 100.0 / created_count, 1)
+                if created_count else 0.0),
+            "open_count": int(open_agg[0] or 0),
+            "open_expected_value": round(float(open_agg[1] or 0), 2),
             "by_status": [{
                 "status": s.value, "label_ar": s.label_ar,
                 "count": by_status.get(s.value, 0),
@@ -3447,6 +3502,13 @@ def reports_items(section):
                     reason=access[gate]["reason"])
     cid = g.active_company.id
     kind = (request.args.get("kind") or "").strip()
+    # MARSOUD-MOBILE-UX18-01 (item 4) — limit/offset/total; the
+    # old silent [:100] is gone (total says what exists).
+    try:
+        limit = min(max(int(request.args.get("limit", 50)), 1), 100)
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        return _err("limit/offset must be integers", 400)
     items = []
     if section == "invoices":
         rows = _period_invoices(start, end)
@@ -3472,7 +3534,7 @@ def reports_items(section):
             "amount": float(i.total or 0),
             "date": i.issue_date.isoformat() if i.issue_date else None,
             "route": f"/invoices/{i.id}",
-        } for i in rows[:100]]
+        } for i in rows]
     elif section == "payments":
         items = [{
             "id": p.id,
@@ -3486,7 +3548,7 @@ def reports_items(section):
                      if p.payment_date else None),
             "route": (f"/invoices/{p.invoice_id}"
                       if p.invoice_id else None),
-        } for p in _period_payments(start, end)[:100]]
+        } for p in _period_payments(start, end)]
     elif section == "receivables":
         from app.services.reports import aging_report
         aging = aging_report(cid)
@@ -3500,7 +3562,7 @@ def reports_items(section):
             "date": None,
             "route": f"/customers/{r['customer_id']}",
         } for r in sorted(aging["rows"],
-                          key=lambda r: -r["total"])[:100]]
+                          key=lambda r: -r["total"])]
     elif section == "income":
         from app.services.reports import income_statement
         stmt = income_statement(cid, start_date=start, end_date=end)
@@ -3527,13 +3589,16 @@ def reports_items(section):
             "amount": e["amount"],
             "date": e["date"].isoformat() if e["date"] else None,
             "route": None,
-        } for e in forecast["events"][:100]]
+        } for e in forecast["events"]]
     elif section == "leads":
         from app.models import Lead, LeadStatus
         q = _scoped_leads_query()
         if kind == "open":
-            rows = [l for l in q.order_by(
-                        Lead.created_at.desc()).all() if l.is_open]
+            rows = q.filter(Lead.status.notin_((
+                LeadStatus.WON, LeadStatus.LOST,
+                LeadStatus.NO_RESPONSE,
+                LeadStatus.UNQUALIFIED))).order_by(
+                Lead.created_at.desc()).all()
         elif kind in ("won", "lost", "converted"):
             if kind == "converted":
                 q = q.filter(
@@ -3570,7 +3635,7 @@ def reports_items(section):
             "date": (l.created_at.date().isoformat()
                      if l.created_at else None),
             "route": f"/leads/{l.id}",
-        } for l in rows[:100]]
+        } for l in rows]
     else:  # tasks
         q = _scoped_tasks_query().filter(Task.archived_at.is_(None))
         if kind == "completed":
@@ -3593,7 +3658,7 @@ def reports_items(section):
         else:  # open
             q = q.filter(Task.status != TaskStatus.DONE)
         rows = q.order_by(Task.deadline.asc().nullslast(),
-                          Task.created_at.desc()).limit(100).all()
+                          Task.created_at.desc()).all()
         items = [{
             "id": t.id,
             "title": t.title,
@@ -3605,13 +3670,237 @@ def reports_items(section):
             "date": (t.deadline.isoformat() if t.deadline else None),
             "route": f"/tasks/{t.id}",
         } for t in rows]
+    total = len(items)
+    items = items[offset:offset + limit]
     return jsonify({
         "section": section,
         "kind": kind or None,
-        "count": len(items),
+        "count": len(items), "total": total,
+        "limit": limit, "offset": offset,
         "currency": g.active_company.base_currency,
         "period": {"from": start.isoformat(), "to": end.isoformat()},
         "items": items,
+    })
+
+
+# ─── Global search + «يومي» (mobile UX 18, items 2+3) ──────────
+# MARSOUD-MOBILE-UX18-01 (Abdelhamid 2026-12-18) — one grouped
+# search (tasks/leads/customers/projects/invoices) and one
+# my-day summary with REAL SQL counts, instead of the dashboard
+# guessing from capped lists. Every group reuses the exact same
+# company scope + visibility + can_access gate as its own list
+# screen, so search/my-day can never surface a row the user
+# could not open. Company-scoped for every tenant; no new
+# permission (each surface's existing gate decides), so plan /
+# feature-flag / override rules apply unchanged and there is
+# nothing extra for superadmin to manage beyond those gates.
+
+def _search_item(type_key, label_ar, row_id, title, subtitle, route):
+    return {"type": type_key, "type_label_ar": label_ar,
+            "id": row_id, "title": title,
+            "subtitle": subtitle, "route": route}
+
+
+@bp.route("/search", methods=["GET"])
+def global_search():
+    q = (request.args.get("q") or "").strip()
+    try:
+        per = min(max(int(request.args.get("limit_per", 8)), 1), 20)
+    except (TypeError, ValueError):
+        return _err("limit_per must be an integer", 400)
+    groups = []
+    if len(q) < 2:
+        return jsonify({"q": q, "groups": groups, "total": 0})
+    like = f"%{q}%"
+    from app.services.access import can_access
+
+    def allowed(endpoint):
+        ok, _reason = can_access(endpoint, current_user,
+                                 g.active_company)
+        return bool(ok)
+
+    # Tasks — same visibility as the tasks list.
+    if allowed("tasks.index"):
+        base = _scoped_tasks_query().filter(
+            Task.archived_at.is_(None), Task.title.ilike(like))
+        rows = base.order_by(Task.deadline.asc().nullslast(),
+                             Task.created_at.desc()).limit(per).all()
+        groups.append({
+            "type": "tasks", "label_ar": "المهام",
+            "total": base.count(),
+            "items": [_search_item(
+                "task", "مهمة", t.id, t.title,
+                (t.project.name if t.project else None)
+                or (t.status.label_ar if t.status else None),
+                f"/tasks/{t.id}") for t in rows]})
+    # Leads — same own/all scope as the leads list.
+    if allowed("leads.index"):
+        from app.models import Lead
+        base = _scoped_leads_query().filter(or_(
+            Lead.client_name.ilike(like), Lead.phone.ilike(like),
+            Lead.email.ilike(like),
+            Lead.whatsapp_username.ilike(
+                "%" + q.lstrip("@") + "%")))
+        rows = base.order_by(Lead.created_at.desc()).limit(per).all()
+        groups.append({
+            "type": "leads", "label_ar": "العملاء المحتملون",
+            "total": base.count(),
+            "items": [_search_item(
+                "lead", "عميل محتمل", l.id, l.client_name,
+                l.status.label_ar if l.status else None,
+                f"/leads/{l.id}") for l in rows]})
+    # Customers / invoices — same gate helpers as their lists.
+    if _customers_access_or_error() is None:
+        base = Customer.query.filter(
+            Customer.company_id == g.active_company.id,
+            Customer.is_active.is_(True), or_(
+                Customer.name.ilike(like),
+                Customer.contact_person.ilike(like),
+                Customer.email.ilike(like),
+                Customer.phone.ilike(like)))
+        rows = base.order_by(Customer.name.asc()).limit(per).all()
+        groups.append({
+            "type": "customers", "label_ar": "العملاء",
+            "total": base.count(),
+            "items": [_search_item(
+                "customer", "عميل", c.id, c.name,
+                c.contact_person or c.phone,
+                f"/customers/{c.id}") for c in rows]})
+    if has_permission("projects.view"):
+        base = Project.query.filter(
+            Project.company_id == g.active_company.id,
+            Project.name.ilike(like))
+        rows = base.order_by(Project.created_at.desc()).limit(per).all()
+        groups.append({
+            "type": "projects", "label_ar": "المشاريع",
+            "total": base.count(),
+            "items": [_search_item(
+                "project", "مشروع", p.id, p.name,
+                p.customer.name if p.customer else None,
+                f"/projects/{p.id}") for p in rows]})
+    if _invoices_access_or_error() is None:
+        base = Invoice.query.filter(
+            Invoice.company_id == g.active_company.id).outerjoin(
+            Customer, Invoice.customer_id == Customer.id).filter(or_(
+                Invoice.number.ilike(like),
+                Customer.name.ilike(like)))
+        rows = base.order_by(Invoice.id.desc()).limit(per).all()
+        groups.append({
+            "type": "invoices", "label_ar": "الفواتير",
+            "total": base.count(),
+            "items": [_search_item(
+                "invoice", "فاتورة", i.id,
+                f"فاتورة {i.number}",
+                i.customer.name if i.customer else None,
+                f"/invoices/{i.id}") for i in rows]})
+    groups = [gr for gr in groups if gr["total"] > 0]
+    return jsonify({"q": q, "groups": groups,
+                    "total": sum(gr["total"] for gr in groups)})
+
+
+@bp.route("/me/my-day", methods=["GET"])
+def my_day():
+    """«يومي»: overdue tasks, due-today tasks, lead follow-ups
+    (missed + today) and approvals waiting — real counts from
+    one endpoint, each row opens its real place."""
+    from app.services.time import today_in_company_tz
+    today = today_in_company_tz(g.active_company)
+    day_start = datetime.combine(today, datetime.min.time())
+    day_end = day_start + timedelta(days=1)
+
+    # My open tasks in the active company (primary or member).
+    sub = db.session.query(task_assignees.c.task_id).filter(
+        task_assignees.c.user_id == current_user.id)
+    mine = Task.query.filter(
+        Task.company_id == g.active_company.id,
+        Task.archived_at.is_(None),
+        Task.status != TaskStatus.DONE,
+        or_(Task.assigned_to_id == current_user.id,
+            Task.id.in_(sub)))
+    overdue_q = mine.filter(Task.deadline.isnot(None),
+                            Task.deadline < today)
+    due_today_q = mine.filter(Task.deadline == today)
+
+    def task_rows(query):
+        return [{
+            "id": t.id, "title": t.title,
+            "subtitle": t.project.name if t.project else None,
+            "deadline": t.deadline.isoformat() if t.deadline else None,
+            "days_overdue": (today - t.deadline).days
+            if t.deadline and t.deadline < today else 0,
+            "route": f"/tasks/{t.id}",
+        } for t in query.order_by(
+            Task.deadline.asc(), Task.id.asc()).limit(5).all()]
+
+    # Lead follow-ups: next_meeting is the follow-up moment.
+    from app.models import Lead, LeadStatus
+    from app.services.access import can_access
+    leads_ok, _r = can_access("leads.index", current_user,
+                              g.active_company)
+    follow_missed_q = follow_today_q = None
+    if leads_ok:
+        open_leads = _scoped_leads_query().filter(
+            Lead.status.notin_((LeadStatus.WON, LeadStatus.LOST,
+                                LeadStatus.NO_RESPONSE,
+                                LeadStatus.UNQUALIFIED)),
+            Lead.next_meeting.isnot(None))
+        follow_missed_q = open_leads.filter(
+            Lead.next_meeting < day_start)
+        follow_today_q = open_leads.filter(
+            Lead.next_meeting >= day_start,
+            Lead.next_meeting < day_end)
+
+    def lead_rows(query):
+        if query is None:
+            return []
+        return [{
+            "id": l.id, "title": l.client_name,
+            "subtitle": l.status.label_ar if l.status else None,
+            "next_meeting": _iso(l.next_meeting),
+            "route": f"/leads/{l.id}",
+        } for l in query.order_by(
+            Lead.next_meeting.asc(), Lead.id.asc()).limit(5).all()]
+
+    # Approvals waiting on me (only types I may decide).
+    access = _approvals_access_map()
+    appr_counts = {}
+    appr_items = []
+    for key in _APPROVAL_TYPES:
+        if not access[key]["allowed"]:
+            continue
+        query = _pending_approvals_query(key)
+        appr_counts[key] = query.count()
+        for row in query.limit(3).all():
+            brief = _approval_brief(key, row)
+            appr_items.append({
+                "type": key, "id": row.id,
+                "title": brief.get("title"),
+                "subtitle": brief.get("type_label_ar"),
+                "created_at": brief.get("created_at"),
+                "route": f"/approvals/{key}/{row.id}"})
+    appr_items.sort(key=lambda i: i["created_at"] or "")
+
+    sections = [
+        {"key": "overdue_tasks", "label_ar": "مهام متأخرة",
+         "count": overdue_q.count(), "route": "/tasks",
+         "items": task_rows(overdue_q)},
+        {"key": "due_today_tasks", "label_ar": "مهام مستحقة اليوم",
+         "count": due_today_q.count(), "route": "/tasks",
+         "items": task_rows(due_today_q)},
+        {"key": "followups_missed", "label_ar": "متابعات فاتت",
+         "count": follow_missed_q.count() if follow_missed_q else 0,
+         "route": "/leads", "items": lead_rows(follow_missed_q)},
+        {"key": "followups_today", "label_ar": "متابعات اليوم",
+         "count": follow_today_q.count() if follow_today_q else 0,
+         "route": "/leads", "items": lead_rows(follow_today_q)},
+        {"key": "approvals_waiting", "label_ar": "موافقات تنتظرك",
+         "count": sum(appr_counts.values()), "route": "/approvals",
+         "items": appr_items[:5]},
+    ]
+    return jsonify({
+        "date": today.isoformat(),
+        "total_attention": sum(s["count"] for s in sections),
+        "sections": sections,
     })
 
 
@@ -4386,8 +4675,11 @@ def projects_list():
         return _err("projects.view permission required", 403)
     q = (request.args.get("q") or "").strip()
     status_arg = (request.args.get("status") or "").strip()
-    limit = min(int(request.args.get("limit", 20) or 20), 100)
-
+    try:
+        limit = min(max(int(request.args.get("limit", 50)), 1), 100)
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        return _err("limit/offset must be integers", 400)
     query = Project.query.filter(Project.company_id == g.active_company.id)
     if q:
         query = query.filter(Project.name.ilike(f"%{q}%"))
@@ -4396,9 +4688,13 @@ def projects_list():
             query = query.filter(Project.status == ProjectStatus[status_arg])
         except KeyError:
             return _err(f"unknown status: {status_arg}", 400)
-    projects = query.order_by(Project.created_at.desc()).limit(limit).all()
+    total = query.count()
+    projects = (query.order_by(Project.created_at.desc(),
+                               Project.id.desc())
+                .offset(offset).limit(limit).all())
     return jsonify({
-        "count": len(projects),
+        "count": len(projects), "total": total,
+        "limit": limit, "offset": offset,
         "projects": [_project_full(p) for p in projects],
     })
 
