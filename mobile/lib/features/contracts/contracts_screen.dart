@@ -417,12 +417,18 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
                   ? 'صلاحيتك أو باقة شركتك لا تشمل العقود. '
                       'اطلب تفعيلها من مدير الشركة.'
                   : _errorText(_error,
-                      'تعذّر تحميل العقود. اسحب للأسفل للمحاولة مرة أخرى.'),
-              child: ModuleCard(
-                icon: Icons.folder_outlined,
-                title: 'المشاريع',
-                subtitle: 'تابع مشاريع الشركة ومهامها',
-                onTap: () => context.go('/projects'),
+                      'تعذّر تحميل العقود.'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+    ModuleCard(
+                    icon: Icons.folder_outlined,
+                    title: 'المشاريع',
+                    subtitle: 'تابع مشاريع الشركة ومهامها',
+                    onTap: () => context.go('/projects'),
+                  ),
+                  RetryButton(onRetry: _load),
+                ],
               ),
             )
           else ...[
@@ -483,11 +489,28 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
                     : 'أنشئ أول عقد من الويب (العقود وتشغيل المشاريع) '
                         'بعميل وسبرنتات ودفعات، وبعد تفعيله تظهر هنا '
                         'متابعة التسليم والقبول والدفعات.',
-                child: ModuleCard(
-                  icon: Icons.people_outline,
-                  title: 'العملاء',
-                  subtitle: 'عملاء شركتك الذين تُبنى عقودهم',
-                  onTap: () => context.go('/customers'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_q.isNotEmpty || _filter != 'all') ...[
+                      FilledButton.icon(
+                        onPressed: () {
+                          _q = '';
+                          _filter = 'all';
+                          _load();
+                        },
+                        icon: const Icon(Icons.clear_all),
+                        label: const Text('عرض كل العقود'),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    ModuleCard(
+                      icon: Icons.people_outline,
+                      title: 'العملاء',
+                      subtitle: 'عملاء شركتك الذين تُبنى عقودهم',
+                      onTap: () => context.go('/customers'),
+                    ),
+                  ],
                 ),
               )
             else ...[

@@ -413,9 +413,12 @@ class MyAccountRepository {
           body: {'confirm': true})) as Map<String, dynamic>;
 
   // ─── Notifications ─────────────────────────────────────────────
-  Future<Map<String, dynamic>> notifications({int limit = 50}) async =>
-      (await _api.get('/api/v1/notifications', query: {'limit': limit}))
-          as Map<String, dynamic>;
+  Future<Map<String, dynamic>> notifications(
+          {int limit = 50, bool unreadOnly = false}) async =>
+      (await _api.get('/api/v1/notifications', query: {
+        'limit': limit,
+        if (unreadOnly) 'unread_only': 1,
+      })) as Map<String, dynamic>;
 
   Future<int> unreadCount() async {
     final r = await _api.get('/api/v1/notifications/unread-count')
@@ -426,6 +429,22 @@ class MyAccountRepository {
   Future<void> markRead(int notifId) async {
     await _api.post('/api/v1/notifications/$notifId/read');
   }
+
+  /// Item 13 — «تحديد الكل كمقروء».
+  Future<void> markAllRead() async {
+    await _api.post('/api/v1/notifications/read-all');
+  }
+
+  /// Item 18 — «طلباتي وحالتها» + leave balances.
+  Future<Map<String, dynamic>> myRequests() async =>
+      (await _api.get('/api/v1/my/requests'))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> cancelMyRequest(
+          String type, int id) async =>
+      (await _api.postOnlineOnly(
+          '/api/v1/my/requests/$type/$id/cancel',
+          body: {'confirm': true})) as Map<String, dynamic>;
 }
 
 final myAccountRepoProvider = Provider<MyAccountRepository>((ref) {

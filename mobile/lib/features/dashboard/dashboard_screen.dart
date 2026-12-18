@@ -15,6 +15,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
 import '../../data/auth_state.dart';
+import '../../data/capabilities.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
@@ -42,6 +43,10 @@ class DashboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(authProvider).valueOrNull;
+    // Item 14 — home hides modules/actions the role+plan
+    // cannot open (server access map), same as drawer/More.
+    final caps = ref.watch(capabilitiesProvider).valueOrNull;
+    bool can(String k) => caps?.can(k) ?? false;
     final myDayAsync = ref.watch(_myDayProvider);
     final meetingsAsync = ref.watch(_meetingsSummary);
     final unreadAsync = ref.watch(unreadCountProvider);
@@ -142,6 +147,7 @@ class DashboardScreen extends ConsumerWidget {
                 accent: BrandColors.emerald600,
                 onTap: () => context.go('/tasks'),
               ),
+              if (can('leads'))
               _KpiTile(
                 icon: Icons.track_changes_outlined,
                 label: 'متابعات اليوم',
@@ -151,6 +157,7 @@ class DashboardScreen extends ConsumerWidget {
                 accent: BrandColors.blue600,
                 onTap: () => context.go('/leads'),
               ),
+              if (can('approvals'))
               _KpiTile(
                 icon: Icons.calendar_month_outlined,
                 label: 'موافقات تنتظرك',
@@ -183,6 +190,7 @@ class DashboardScreen extends ConsumerWidget {
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             children: [
+              if (can('leads') || can('customers') || can('whatsapp'))
               _ModuleTile(
                 icon: Icons.people_outline,
                 title: 'علاقات العملاء CRM',
@@ -190,6 +198,7 @@ class DashboardScreen extends ConsumerWidget {
                 accent: BrandColors.blue600,
                 onTap: () => context.go('/crm'),
               ),
+              if (can('whatsapp'))
               _ModuleTile(
                 icon: Icons.chat_bubble_outline,
                 title: 'واتساب الأعمال',
@@ -197,6 +206,7 @@ class DashboardScreen extends ConsumerWidget {
                 accent: BrandColors.emerald600,
                 onTap: () => context.go('/whatsapp'),
               ),
+              if (can('contracts'))
               _ModuleTile(
                 icon: Icons.description_outlined,
                 title: 'العقود والمشاريع',
@@ -204,6 +214,7 @@ class DashboardScreen extends ConsumerWidget {
                 accent: BrandColors.navy700,
                 onTap: () => context.go('/contracts'),
               ),
+              if (can('invoices'))
               _ModuleTile(
                 icon: Icons.receipt_long_outlined,
                 title: 'الفواتير والتحصيل',
@@ -232,6 +243,7 @@ class DashboardScreen extends ConsumerWidget {
                 label: 'مهمة جديدة',
                 onTap: () => context.push('/tasks/new'),
               ),
+              if (can('leads'))
               _QuickAction(
                 icon: Icons.track_changes_outlined,
                 label: 'عميل محتمل جديد',

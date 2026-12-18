@@ -15,6 +15,7 @@ import '../../data/auth_state.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 import '../../widgets/ux_helpers.dart';
 
 final _stagesProvider =
@@ -106,10 +107,12 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
           final data = leadsAsync.valueOrNull ?? _lastData;
           if (data == null) {
             if (leadsAsync.hasError) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(arabicErrorMessage(leadsAsync.error!)),
+              return Padding(
+                padding: const EdgeInsets.all(16),
+                child: ErrorCard(
+                  error: leadsAsync.error,
+                  onRetry: () =>
+                      ref.invalidate(_leadsProvider(_key)),
                 ),
               );
             }
@@ -155,9 +158,28 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                   const SizedBox(height: 8),
                   if (leads.isEmpty)
                     SectionCard(
-                      child: const EmptyState(
+                      child: EmptyState(
                         icon: Icons.person_search,
-                        message: 'ما فيش عملاء محتملين حالياً.',
+                        message: _q.isNotEmpty
+                            ? 'لا نتائج لبحثك «$_q».'
+                            : 'ما فيش عملاء محتملين حالياً. '
+                                'أضف أول عميل محتمل وابدأ متابعته.',
+                        actionLabel: _q.isNotEmpty
+                            ? 'مسح البحث'
+                            : 'عميل محتمل جديد',
+                        actionIcon: _q.isNotEmpty
+                            ? Icons.close
+                            : Icons.person_add_alt_1,
+                        onAction: () {
+                          if (_q.isNotEmpty) {
+                            setState(() {
+                              _q = '';
+                              _extra.clear();
+                            });
+                          } else {
+                            _openCreateSheet(context);
+                          }
+                        },
                       ),
                     )
                   else

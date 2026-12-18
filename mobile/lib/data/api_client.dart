@@ -374,6 +374,24 @@ class ApiClient {
     return _run(() => _dio.put(path, data: body));
   }
 
+  /// MARSOUD-MOBILE-UX18-01 (item 18) — PUT that must never
+  /// queue offline (draft-invoice edit), same refusal as
+  /// [postOnlineOnly].
+  Future<dynamic> putOnlineOnly(String path,
+      {Object? body}) async {
+    try {
+      final v = await put(path, body: body);
+      _onOnline?.call();
+      return v;
+    } on ApiException catch (e) {
+      if (e.status == 0) {
+        _onOffline?.call();
+        throw ApiException(0, kOfflineForbiddenAr);
+      }
+      rethrow;
+    }
+  }
+
   /// MARSOUD-MOBILE-UX18-01 (item 9) — PATCH for meeting edit.
   Future<dynamic> patch(String path, {Object? body}) async {
     return _run(() => _dio.patch(path, data: body));

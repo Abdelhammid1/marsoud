@@ -36,6 +36,7 @@ import '../../data/api_client.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../utils/rich_text.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 import 'lead_actions_panel.dart';
 
 final _leadProvider = FutureProvider.autoDispose
@@ -58,10 +59,12 @@ class LeadDetailScreen extends ConsumerWidget {
     final async = ref.watch(_leadProvider(leadId));
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(arabicErrorMessage(e)),
+      error: (e, _) => Padding(
+        padding: const EdgeInsets.all(16),
+        // Item 15 — every error gets «حاول مرة أخرى».
+        child: ErrorCard(
+          error: e,
+          onRetry: () => ref.invalidate(_leadProvider(leadId)),
         ),
       ),
       data: (data) {

@@ -18,12 +18,14 @@ class ApprovalsReportsRepository {
 
   Future<Map<String, dynamic>> approvals({
     String type = 'all',
+    String state = 'pending',
     String? q,
     int limit = 50,
     int offset = 0,
   }) async {
     final v = await _api.get('/api/v1/approvals', query: {
       'type': type,
+      'state': state,
       'limit': limit,
       'offset': offset,
       if (q != null && q.trim().isNotEmpty) 'q': q.trim(),

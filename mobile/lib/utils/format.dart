@@ -252,3 +252,37 @@ String roleLabelAr(Object? value) {
   };
   return labels[key] ?? 'عضو الشركة';
 }
+
+/// MARSOUD-MOBILE-UX18-01 (item 16, 2026-12-18) — request age
+/// badge: «منذ ساعة» / «منذ 3 أيام» / «منذ أسبوعين», plain
+/// Arabic, never a raw timestamp. Server timestamps are UTC
+/// naive; parse as UTC then compare in local time.
+String ageAr(Object? value) {
+  if (value == null) return '';
+  var s = '$value'.trim();
+  if (s.isEmpty) return '';
+  if (!s.endsWith('Z') && !s.contains('+')) s = '${s}Z';
+  final dt = DateTime.tryParse(s)?.toLocal();
+  if (dt == null) return '';
+  final diff = DateTime.now().difference(dt);
+  if (diff.isNegative || diff.inMinutes < 2) return 'الآن';
+  if (diff.inMinutes < 60) {
+    final m = diff.inMinutes;
+    return 'منذ $m ${m == 1 ? 'دقيقة' : 'دقائق'}';
+  }
+  if (diff.inHours < 24) {
+    final h = diff.inHours;
+    return h == 1
+        ? 'منذ ساعة'
+        : h == 2
+            ? 'منذ ساعتين'
+            : 'منذ $h ساعات';
+  }
+  final d = diff.inDays;
+  if (d == 1) return 'منذ يوم';
+  if (d == 2) return 'منذ يومين';
+  if (d < 7) return 'منذ $d أيام';
+  if (d < 14) return 'منذ أسبوع';
+  if (d < 30) return 'منذ ${d ~/ 7} أسابيع';
+  return 'منذ ${dateAr(dt)}';
+}

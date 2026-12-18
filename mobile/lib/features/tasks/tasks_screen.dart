@@ -14,6 +14,7 @@ import '../../data/auth_state.dart';
 import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 import '../../widgets/ux_helpers.dart';
 
 // MARSOUD-MOBILE-UX18-01 (items 1+2+4+6) — family by search
@@ -133,10 +134,12 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         final data = async.valueOrNull ?? _lastData;
         if (data == null) {
           if (async.hasError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(arabicErrorMessage(async.error!)),
+            return Padding(
+              padding: const EdgeInsets.all(16),
+              child: ErrorCard(
+                error: async.error,
+                onRetry: () =>
+                    ref.invalidate(_tasksProvider(_q)),
               ),
             );
           }
@@ -216,9 +219,32 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               const SizedBox(height: 12),
               if (tasks.isEmpty)
                 SectionCard(
-                  child: const EmptyState(
+                  child: EmptyState(
                     icon: Icons.task_alt,
-                    message: 'ما فيش مهام مسندة لك حالياً.',
+                    message: _q.isNotEmpty
+                        ? 'لا نتائج لبحثك «$_q» في مهامك.'
+                        : 'ما فيش مهام مسندة لك حالياً. '
+                            'ابدأ أول مهمة، أو من قالب جاهز '
+                            'داخل نموذج المهمة.',
+                    actionLabel: _q.isNotEmpty
+                        ? 'مسح البحث'
+                        : 'مهمة جديدة',
+                    actionIcon: _q.isNotEmpty
+                        ? Icons.close
+                        : Icons.add_task_outlined,
+                    onAction: () async {
+                      if (_q.isNotEmpty) {
+                        setState(() {
+                          _q = '';
+                          _extra.clear();
+                        });
+                      } else {
+                        await context.push('/tasks/new');
+                        if (mounted) {
+                          ref.invalidate(_tasksProvider(_q));
+                        }
+                      }
+                    },
                   ),
                 )
               else if (_activeFilter != null &&
@@ -226,7 +252,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 SectionCard(
                   child: EmptyState(
                     icon: Icons.filter_alt_off,
-                    message: 'مافيش مهام في «${_statusLabel(_activeFilter!)}».',
+                    message:
+                        'مافيش مهام في «${_statusLabel(_activeFilter!)}» — '
+                        'بقية مهامك موجودة في الحالات الأخرى.',
+                    actionLabel: 'عرض كل المهام',
+                    actionIcon: Icons.list_alt_outlined,
+                    onAction: () =>
+                        setState(() => _activeFilter = null),
                   ),
                 )
               else

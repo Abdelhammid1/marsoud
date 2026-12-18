@@ -12,6 +12,7 @@ import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 
 class DailyReportDetailScreen extends ConsumerStatefulWidget {
   final int reportId;
@@ -121,10 +122,15 @@ class _DailyReportDetailScreenState
           return const Center(child: CircularProgressIndicator());
         }
         if (snap.hasError) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(arabicErrorMessage(snap.error!)),
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: ErrorCard(
+              error: snap.error,
+              onRetry: () => setState(() {
+                _future = ref
+                    .read(myAccountRepoProvider)
+                    .dailyReport(widget.reportId);
+              }),
             ),
           );
         }

@@ -13,7 +13,9 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../utils/format.dart';
 import '../../data/api_client.dart';
+import '../../data/auth_state.dart';
 import '../../data/invoices_repository.dart';
+import '../../data/pdf_share.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
@@ -381,26 +383,61 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
               subtitle: _error is ApiException &&
                       (_error as ApiException).status == 403
                   ? 'صلاحيتك أو باقة شركتك لا تشمل الفواتير. اطلب تفعيلها من مدير الشركة.'
-                  : 'تعذّر تحميل الفواتير. اسحب للأسفل للمحاولة مرة أخرى.',
-              child: ModuleCard(
-                icon: Icons.people_outline,
-                title: 'العملاء',
-                subtitle: 'أرصدة عملائك الحالية',
-                onTap: () => context.go('/customers'),
+                  : 'تعذّر تحميل الفواتير.',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+    ModuleCard(
+                    icon: Icons.people_outline,
+                    title: 'العملاء',
+                    subtitle: 'أرصدة عملائك الحالية',
+                    onTap: () => context.go('/customers'),
+                  ),
+                  RetryButton(onRetry: _load),
+                ],
               ),
             )
           else if (rows.isEmpty)
             SectionCard(
               icon: Icons.receipt_long_outlined,
               title: 'لا توجد فواتير هنا بعد',
-              subtitle: _filter == 'all'
-                  ? 'أنشئ أول فاتورة من زر «فاتورة جديدة» وتابع تحصيلها من هنا.'
-                  : 'لا توجد فواتير بهذه الحالة الآن. جرّب فلترًا آخر.',
-              child: ModuleCard(
-                icon: Icons.people_outline,
-                title: 'العملاء',
-                subtitle: 'عملاء شركتك وأرصدتهم',
-                onTap: () => context.go('/customers'),
+              subtitle: _q.isNotEmpty
+                  ? 'لا نتائج لبحثك «$_q» في الفواتير.'
+                  : _filter == 'all'
+                      ? 'أنشئ أول فاتورة وتابع تحصيلها من هنا.'
+                      : 'لا توجد فواتير بهذه الحالة الآن — '
+                          'بقية فواتيرك موجودة في «الكل».',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () {
+                      if (_q.isNotEmpty || _filter != 'all') {
+                        setState(() {
+                          _q = '';
+                          _filter = 'all';
+                          _extra.clear();
+                        });
+                        _load();
+                      } else {
+                        context.push('/invoices/new');
+                      }
+                    },
+                    icon: Icon(_q.isNotEmpty || _filter != 'all'
+                        ? Icons.filter_alt_off_outlined
+                        : Icons.add),
+                    label: Text(_q.isNotEmpty || _filter != 'all'
+                        ? 'عرض كل الفواتير'
+                        : 'فاتورة جديدة'),
+                  ),
+                  const SizedBox(height: 10),
+                  ModuleCard(
+                    icon: Icons.people_outline,
+                    title: 'العملاء',
+                    subtitle: 'عملاء شركتك وأرصدتهم',
+                    onTap: () => context.go('/customers'),
+                  ),
+                ],
               ),
             )
           else ...[
@@ -853,6 +890,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
             subtitle: 'كل فواتير الشركة',
             onTap: () => context.go('/invoices'),
           ),
+          RetryButton(onRetry: _load),
         ],
       );
     }
@@ -940,8 +978,49 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
               loading: _paying,
               onPressed: _paying ? null : _sendDraft,
             ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _paying
+                  ? null
+                  : () async {
+                      await context
+                          .push('/invoices/${inv['id']}/edit');
+                      if (mounted) _load();
+                    },
+              icon: const Icon(Icons.edit_outlined),
+              label: const Text('تعديل المسودة'),
+              style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(50)),
+            ),
             const SizedBox(height: 12),
           ],
+          // Item 18 — invoice PDF via the system share sheet
+          // (guarded; nothing is sent automatically).
+          OutlinedButton.icon(
+            onPressed: () async {
+              final ok = await confirmSharePdf(context,
+                  title: 'مشاركة PDF الفاتورة',
+                  summary:
+                      'هنجهّز PDF الفاتورة ${inv['number'] ?? ''} '
+                      'ونفتح مشاركة الجهاز. لن يُرسل شيء '
+                      'تلقائيًا — إنت تختار لمن تبعته.');
+              if (!ok || !mounted) return;
+              await sharePdfFromApi(
+                context,
+                ref.read(apiClientProvider),
+                path: '/api/v1/invoices/${inv['id']}/pdf',
+                filename:
+                    'invoice-${inv['number'] ?? inv['id']}.pdf',
+                shareText:
+                    'فاتورة ${inv['number'] ?? ''} من مرصود',
+              );
+            },
+            icon: const Icon(Icons.picture_as_pdf_outlined),
+            label: const Text('مشاركة PDF الفاتورة'),
+            style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(50)),
+          ),
+          const SizedBox(height: 12),
           if (inv['can_record_payment'] == true)
             GradientButton(
               label: _paying

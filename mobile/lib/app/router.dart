@@ -150,6 +150,13 @@ final routerProvider = Provider<GoRouter>((ref) {
                   state.uri.queryParameters['customer_id'] ?? ''),
             ),
           ),
+          // Item 18 — edit a DRAFT invoice (same form).
+          GoRoute(
+            path: '/invoices/:id/edit',
+            builder: (context, state) => InvoiceNewScreen(
+              editInvoiceId: _routeId(state),
+            ),
+          ),
           GoRoute(
             path: '/invoices/:id',
             builder: (context, state) => InvoiceDetailScreen(

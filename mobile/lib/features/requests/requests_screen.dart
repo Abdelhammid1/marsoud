@@ -11,10 +11,18 @@ import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 
 final _accountProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
   return ref.watch(myAccountRepoProvider).account();
+});
+
+// Item 18 — my requests with their live status + leave
+// balances (GET /api/v1/my/requests).
+final _myRequestsProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
+  return ref.watch(myAccountRepoProvider).myRequests();
 });
 
 class RequestsScreen extends ConsumerStatefulWidget {
@@ -36,10 +44,12 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
     final acct = ref.watch(_accountProvider);
     return acct.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(arabicErrorMessage(e)),
+      error: (e, _) => Padding(
+        padding: const EdgeInsets.all(16),
+        // Item 15 — every error gets «حاول مرة أخرى».
+        child: ErrorCard(
+          error: e,
+          onRetry: () => ref.invalidate(_accountProvider),
         ),
       ),
       data: (data) {
@@ -50,7 +60,10 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
             const [];
         return RefreshIndicator(
           color: BrandColors.emerald600,
-          onRefresh: () async => ref.invalidate(_accountProvider),
+          onRefresh: () async {
+            ref.invalidate(_accountProvider);
+            ref.invalidate(_myRequestsProvider);
+          },
           child: ListView(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
             children: [
@@ -87,6 +100,8 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
                 const _PermissionRequestCard()
               else
                 const _AdvanceRequestCard(),
+              const SizedBox(height: 16),
+              const _MyRequestsSection(),
             ],
           ),
         );
@@ -190,6 +205,7 @@ class _LeaveRequestCardState extends ConsumerState<_LeaveRequestCard> {
           );
       messenger.showSnackBar(const SnackBar(
           content: Text('تم إرسال طلب الإجازة.')));
+      ref.invalidate(_myRequestsProvider);
       _reason.clear();
       setState(() { _typeId = null; _start = null; _end = null; });
     } on ApiException catch (e) {
@@ -287,6 +303,7 @@ class _PermissionRequestCardState
           );
       messenger.showSnackBar(const SnackBar(
           content: Text('تم إرسال طلب الاستئذان.')));
+      ref.invalidate(_myRequestsProvider);
       _reason.clear();
       setState(() { _date = null; });
     } on ApiException catch (e) {
@@ -368,6 +385,7 @@ class _AdvanceRequestCardState extends ConsumerState<_AdvanceRequestCard> {
           );
       messenger.showSnackBar(const SnackBar(
           content: Text('تم إرسال طلب السلفة.')));
+      ref.invalidate(_myRequestsProvider);
       _amount.clear();
       _reason.clear();
     } on ApiException catch (e) {
@@ -375,6 +393,264 @@ class _AdvanceRequestCardState extends ConsumerState<_AdvanceRequestCard> {
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
+  }
+}
+
+// ═════ Item 18 — my requests status ════════════════════════════
+class _MyRequestsSection extends ConsumerWidget {
+  const _MyRequestsSection();
+
+  ({Color bg, Color fg, IconData icon}) _statusStyle(String st) =>
+      switch (st) {
+        'APPROVED' => (
+            bg: BrandColors.emerald50,
+            fg: BrandColors.emerald700,
+            icon: Icons.check_circle_outline
+          ),
+        'REJECTED' => (
+            bg: BrandColors.red50,
+            fg: BrandColors.red700,
+            icon: Icons.cancel_outlined
+          ),
+        'CANCELLED' => (
+            bg: BrandColors.slate100,
+            fg: BrandColors.slate500,
+            icon: Icons.remove_circle_outline
+          ),
+        _ => (
+            bg: BrandColors.amber50,
+            fg: BrandColors.amber700,
+            icon: Icons.hourglass_top_outlined
+          ),
+      };
+
+  Future<void> _cancel(
+      BuildContext context, WidgetRef ref, Map<String, dynamic> r) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('إلغاء الطلب؟'),
+        content: Text(
+            'هيتلغي «${r['title']}» ولن يصل للمدير. '
+            'تقدر تقدّم طلب جديد في أي وقت.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('تراجع')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('إلغاء الطلب')),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    try {
+      await ref.read(myAccountRepoProvider).cancelMyRequest(
+          (r['type'] ?? '').toString(),
+          (r['id'] as num).toInt());
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('أُلغي الطلب.')));
+      ref.invalidate(_myRequestsProvider);
+    } on ApiException catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.userMessage)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(_myRequestsProvider);
+    return async.when(
+      loading: () => const SectionCard(
+        icon: Icons.fact_check_outlined,
+        title: 'طلباتي وحالتها',
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      ),
+      error: (e, _) => ErrorCard(
+        error: e,
+        onRetry: () => ref.invalidate(_myRequestsProvider),
+      ),
+      data: (data) {
+        final requests =
+            ((data['requests'] as List?) ?? const [])
+                .cast<Map<String, dynamic>>();
+        final balances =
+            ((data['leave_balances'] as List?) ?? const [])
+                .cast<Map<String, dynamic>>();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (balances.isNotEmpty) ...[
+              SectionCard(
+                icon: Icons.beach_access_outlined,
+                title: 'رصيد إجازتي',
+                subtitle: 'المتبقي لك هذا العام لكل نوع إجازة.',
+                child: Column(
+                  children: [
+                    for (final b in balances)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                                child: Text(
+                                    textOr(b['leave_type_name'],
+                                        'إجازة'),
+                                    style: const TextStyle(
+                                        fontSize: 13,
+                                        color:
+                                            BrandColors.slate700))),
+                            Text(
+                              'متبقي ${numberAr(b['remaining'])} '
+                              'من ${numberAr(b['granted'])} يوم',
+                              style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: BrandColors.navy900),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            SectionCard(
+              icon: Icons.fact_check_outlined,
+              title: 'طلباتي وحالتها',
+              subtitle: requests.isEmpty
+                  ? null
+                  : 'آخر طلباتك وحالة كل طلب لحظة بلحظة.',
+              child: requests.isEmpty
+                  ? const EmptyState(
+                      icon: Icons.inbox_outlined,
+                      message:
+                          'لسه ما قدّمتش طلبات. اختر نوع الطلب '
+                          'من فوق وعبّي البيانات، وحالته هتظهر '
+                          'هنا فور إرساله.',
+                    )
+                  : Column(
+                      children: [
+                        for (final r in requests) ...[
+                          Builder(builder: (context) {
+                            final st = _statusStyle(
+                                (r['status'] ?? '').toString());
+                            return Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: BrandColors.slate50,
+                                borderRadius:
+                                    BorderRadius.circular(14),
+                                border: Border.all(
+                                    color: BrandColors.slate200),
+                              ),
+                              child: Column(
+                                crossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          textOr(r['title']),
+                                          style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight:
+                                                  FontWeight.w800,
+                                              color: BrandColors
+                                                  .navy900),
+                                        ),
+                                      ),
+                                      Container(
+                                        padding:
+                                            const EdgeInsets.symmetric(
+                                                horizontal: 9,
+                                                vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: st.bg,
+                                          borderRadius:
+                                              BorderRadius.circular(
+                                                  99),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize:
+                                              MainAxisSize.min,
+                                          children: [
+                                            Icon(st.icon,
+                                                size: 13,
+                                                color: st.fg),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                                textOr(r[
+                                                    'status_label_ar']),
+                                                style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight:
+                                                        FontWeight
+                                                            .w800,
+                                                    color: st.fg)),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    [
+                                      textOr(r['subtitle']),
+                                      if (ageAr(r['created_at'])
+                                          .isNotEmpty)
+                                        'قُدّم ${ageAr(r['created_at'])}',
+                                      if (textOr(r['review_note'])
+                                          .isNotEmpty)
+                                        'ملاحظة المدير: ${r['review_note']}',
+                                    ]
+                                        .where((x) => x.isNotEmpty)
+                                        .join(' · '),
+                                    style: const TextStyle(
+                                        fontSize: 12,
+                                        color: BrandColors.slate500,
+                                        height: 1.6),
+                                  ),
+                                  if (r['can_cancel'] == true)
+                                    Align(
+                                      alignment:
+                                          AlignmentDirectional
+                                              .centerEnd,
+                                      child: TextButton.icon(
+                                        onPressed: () => _cancel(
+                                            context, ref, r),
+                                        icon: const Icon(
+                                            Icons.close,
+                                            size: 16),
+                                        label: const Text(
+                                            'إلغاء الطلب'),
+                                        style: TextButton.styleFrom(
+                                            foregroundColor:
+                                                BrandColors.red700),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            );
+                          }),
+                          const SizedBox(height: 8),
+                        ],
+                      ],
+                    ),
+            ),
+          ],
+        );
+      },
+    );
   }
 }
 

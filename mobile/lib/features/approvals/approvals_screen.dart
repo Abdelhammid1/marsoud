@@ -78,6 +78,9 @@ class ApprovalsScreen extends ConsumerStatefulWidget {
 
 class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
   String _type = 'all';
+  // Item 16 — «بانتظار قرارك» inbox vs «حسمتها» history.
+  String _state = 'pending';
+  final Set<String> _decidedLocally = {};
   String _q = '';
   bool _loading = true;
   bool _hasData = false;
@@ -101,7 +104,7 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
     try {
       final data = await ref
           .read(approvalsReportsRepoProvider)
-          .approvals(type: _type, q: _q);
+          .approvals(type: _type, state: _state, q: _q);
       if (!mounted) return;
       setState(() {
         _data = data;
@@ -123,7 +126,7 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
     try {
       final data = await ref
           .read(approvalsReportsRepoProvider)
-          .approvals(type: _type, q: _q, offset: shown);
+          .approvals(type: _type, state: _state, q: _q, offset: shown);
       if (!mounted) return;
       setState(() => _extra.addAll(_maps(data['approvals'])));
     } catch (e) {
@@ -140,8 +143,14 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
   @override
   Widget build(BuildContext context) {
     final types = _map(_data['types']);
-    final items = [..._maps(_data['approvals']), ..._extra];
-    final total = (_data['total'] as num?)?.toInt() ?? 0;
+    // Item 16 — a decided request leaves the inbox locally at
+    // once (no reload, no lost scroll position).
+    final items = [..._maps(_data['approvals']), ..._extra]
+        .where((i) =>
+            !_decidedLocally.contains('${i['type']}/${i['id']}'))
+        .toList();
+    final total = ((_data['total'] as num?)?.toInt() ?? 0) -
+        (_state == 'pending' ? _decidedLocally.length : 0);
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
@@ -151,6 +160,25 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
           RefreshingBar(visible: _loading && _hasData),
           _title('الموافقات',
               'كل ما ينتظر قرارك فعلًا حسب صلاحيتك: إجازات واستئذان وسلف وعهد وطلبات شراء.'),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(
+                  value: 'pending',
+                  icon: Icon(Icons.hourglass_top_outlined),
+                  label: Text('بانتظار قرارك')),
+              ButtonSegment(
+                  value: 'decided',
+                  icon: Icon(Icons.task_alt_outlined),
+                  label: Text('حسمتها')),
+            ],
+            selected: {_state},
+            onSelectionChanged: (v) {
+              _state = v.first;
+              _decidedLocally.clear();
+              _load();
+            },
+          ),
+          const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -168,14 +196,19 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('$total طلب بانتظار قرارك',
+                      Text(
+                          _state == 'decided'
+                              ? '$total قرار حسمته'
+                              : '$total طلب بانتظار قرارك',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 17,
                             fontWeight: FontWeight.w900,
                           )),
-                      const Text(
-                          'الأقدم أولًا — افتح أي طلب لترى تفاصيله وتقرر.',
+                      Text(
+                          _state == 'decided'
+                              ? 'الأحدث أولًا — سجل قراراتك للمراجعة.'
+                              : 'الأقدم أولًا — افتح أي طلب لترى تفاصيله وتقرر.',
                           style: TextStyle(
                             color: Colors.white70,
                             fontSize: 12,
@@ -234,21 +267,41 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
               subtitle: _error is ApiException &&
                       (_error as ApiException).status == 403
                   ? 'صلاحيتك أو باقة شركتك لا تشمل اعتماد الطلبات. طلباتك الشخصية من «طلباتي»، واطلب تفعيل الصلاحية من مدير الشركة إن كنت تعتمد طلبات فريقك.'
-                  : 'تعذّر تحميل الموافقات. اسحب للأسفل للمحاولة مرة أخرى.',
-              child: ModuleCard(
-                icon: Icons.mail_outline,
-                title: 'طلباتي',
-                subtitle: 'إجازة وإذن وسلفة — طلباتك أنت',
-                onTap: () => context.go('/requests'),
+                  : 'تعذّر تحميل الموافقات.',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+    ModuleCard(
+                    icon: Icons.mail_outline,
+                    title: 'طلباتي',
+                    subtitle: 'إجازة وإذن وسلفة — طلباتك أنت',
+                    onTap: () => context.go('/requests'),
+                  ),
+                  RetryButton(onRetry: _load),
+                ],
               ),
             )
           else if (items.isEmpty)
-            const SectionCard(
+            SectionCard(
               icon: Icons.task_alt_outlined,
-              title: 'لا شيء ينتظر قرارك',
-              subtitle:
-                  'صندوقك فارغ الآن. عندما يقدّم موظف طلب إجازة أو سلفة أو عهدة، أو يصلك طلب شراء للاعتماد، سيظهر هنا فورًا.',
-              child: SizedBox.shrink(),
+              title: _state == 'decided'
+                  ? 'لسه ما حسمتش طلبات'
+                  : 'لا شيء ينتظر قرارك',
+              subtitle: _state == 'decided'
+                  ? 'قراراتك على طلبات الإجازة والسلف والعهد '
+                      'وطلبات الشراء هتظهر هنا للمراجعة.'
+                  : 'صندوقك فارغ الآن. عندما يقدّم موظف طلب إجازة أو سلفة أو عهدة، أو يصلك طلب شراء للاعتماد، سيظهر هنا فورًا.',
+              child: _state == 'decided'
+                  ? FilledButton.icon(
+                      onPressed: () {
+                        _state = 'pending';
+                        _load();
+                      },
+                      icon: const Icon(
+                          Icons.hourglass_top_outlined),
+                      label: const Text('بانتظار قرارك'),
+                    )
+                  : const SizedBox.shrink(),
             )
           else
             for (final item in items) ...[
@@ -259,14 +312,26 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
                   (item['type_label_ar'] ?? '').toString(),
                   (item['subtitle'] ?? '').toString(),
                   if (item['is_own_request'] == true) 'طلبك أنت',
+                  // Item 16 — age badge in plain Arabic.
+                  if (_state == 'pending')
+                    ageAr(item['created_at'])
+                  else ...[
+                    (item['status_label_ar'] ?? '').toString(),
+                    ageAr(item['reviewed_at']),
+                  ],
                 ].where((s) => s.isNotEmpty).join(' · '),
                 badge: item['amount'] == null
                     ? null
                     : _money(item['amount'], item['currency']),
                 onTap: () async {
-                  await context.push(
+                  final decided = await context.push<bool>(
                       '/approvals/${item['type']}/${item['id']}');
-                  if (mounted) _load();
+                  if (!mounted) return;
+                  if (decided == true &&
+                      _state == 'pending') {
+                    setState(() => _decidedLocally
+                        .add('${item['type']}/${item['id']}'));
+                  }
                 },
               ),
               const SizedBox(height: 10),
@@ -305,6 +370,7 @@ class _ApprovalDetailState
   bool _busy = false;
   Object? _error;
   Map<String, dynamic> _approval = const {};
+  Map<String, dynamic>? _next;
   int _months = 1;
   int? _paymentMethodId;
   final _amountCtrl = TextEditingController();
@@ -333,6 +399,9 @@ class _ApprovalDetailState
       final methods = _maps(approval['payment_methods']);
       setState(() {
         _approval = approval;
+        _next = data['next'] == null
+            ? null
+            : _map(data['next']);
         _loading = false;
         _paymentMethodId = methods.isEmpty
             ? null
@@ -460,10 +529,50 @@ class _ApprovalDetailState
                     : null,
           );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text((result['message'] ?? 'تم.').toString())),
+      final next = result['next'] == null
+          ? null
+          : _map(result['next']);
+      final message =
+          (result['message'] ?? 'تم.').toString();
+      if (next == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message)),
+        );
+        context.pop(true);
+        return;
+      }
+      // Item 16 — sequential approvals: go straight to the
+      // next waiting request without bouncing to the list.
+      final goNext = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: const Text('تم القرار'),
+          content: Text(
+            '$message\n\nالتالي بانتظار قرارك: '
+            '${next['type_label_ar']} — ${next['title']}',
+            style: const TextStyle(height: 1.7),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('رجوع للقائمة'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.skip_next_outlined),
+              label: const Text('التالي'),
+            ),
+          ],
+        ),
       );
-      context.pop();
+      if (!mounted) return;
+      if (goNext == true) {
+        context.replace(
+            '/approvals/${next['type']}/${next['id']}');
+      } else {
+        context.pop(true);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -493,6 +602,7 @@ class _ApprovalDetailState
             subtitle: 'كل ما ينتظر قرارك',
             onTap: () => context.go('/approvals'),
           ),
+          RetryButton(onRetry: _load),
         ],
       );
     }
@@ -506,8 +616,35 @@ class _ApprovalDetailState
         _title(
           (_approval['title'] ?? 'طلب').toString(),
           '${_approval['type_label_ar']} · ${_approval['status_label_ar']}'
-          '${_approval['is_own_request'] == true ? ' · هذا طلبك أنت' : ''}',
+          '${_approval['is_own_request'] == true ? ' · هذا طلبك أنت' : ''}'
+          '${ageAr(_approval['created_at']).isNotEmpty ? ' · قُدّم ${ageAr(_approval['created_at'])}' : ''}',
         ),
+        if (((_approval['context_ar'] as List?) ?? const [])
+            .isNotEmpty) ...[
+          SectionCard(
+            icon: Icons.person_search_outlined,
+            title: 'سياق صاحب الطلب',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final line
+                    in ((_approval['context_ar'] as List?) ??
+                        const []))
+                  Padding(
+                    padding:
+                        const EdgeInsets.symmetric(vertical: 3),
+                    child: Text('• $line',
+                        style: const TextStyle(
+                          color: BrandColors.slate700,
+                          fontSize: 13,
+                          height: 1.6,
+                        )),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
         SectionCard(
           icon: _typeIcon(widget.type),
           title: 'تفاصيل الطلب',
@@ -667,11 +804,32 @@ class _ApprovalDetailState
           ),
         ] else ...[
           const SizedBox(height: 14),
-          const SectionCard(
+          SectionCard(
             icon: Icons.task_alt_outlined,
             title: 'هذا الطلب محسوم',
-            subtitle: 'لا يحتاج قرارًا آخر؛ يظهر هنا للمراجعة فقط.',
-            child: SizedBox.shrink(),
+            subtitle: [
+              'لا يحتاج قرارًا آخر؛ يظهر هنا للمراجعة فقط.',
+              if (hasText(_approval['reviewed_by_name']))
+                'حسمه ${_approval['reviewed_by_name']}'
+                    '${ageAr(_approval['reviewed_at']).isNotEmpty ? ' ${ageAr(_approval['reviewed_at'])}' : ''}.',
+              if (hasText(_approval['review_note']))
+                'السبب/الملاحظة: ${_approval['review_note']}',
+            ].join(' '),
+            child: const SizedBox.shrink(),
+          ),
+        ],
+        if (_next != null) ...[
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: _busy
+                ? null
+                : () => context.replace(
+                    '/approvals/${_next!['type']}/${_next!['id']}'),
+            icon: const Icon(Icons.skip_next_outlined),
+            label: Text(
+                'التالي: ${_next!['type_label_ar']} — ${_next!['title']}'),
+            style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(50)),
           ),
         ],
               ],

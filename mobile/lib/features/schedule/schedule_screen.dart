@@ -2,12 +2,14 @@
 // TaskSchedule rows I own or am a member of.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 
 final _schedulesProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
@@ -21,10 +23,12 @@ class ScheduleScreen extends ConsumerWidget {
     final async = ref.watch(_schedulesProvider);
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(arabicErrorMessage(e)),
+      error: (e, _) => Padding(
+        padding: const EdgeInsets.all(16),
+        // Item 15 — every error gets «حاول مرة أخرى».
+        child: ErrorCard(
+          error: e,
+          onRetry: () => ref.invalidate(_schedulesProvider),
         ),
       ),
       data: (data) {
@@ -43,20 +47,16 @@ class ScheduleScreen extends ConsumerWidget {
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Column(
                       children: [
-                        const EmptyState(
+                        EmptyState(
                           icon: Icons.schedule,
-                          message: 'ما فيش جدولات متكررة عندك.',
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'جدول مهمة متكررة من «مهمة جديدة» — اختر '
-                          '«جدولة أو تكرار» بالأسفل وهتظهر هنا.',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: BrandColors.slate500,
-                            height: 1.5,
-                          ),
+                          message: 'ما فيش جدولات متكررة عندك. '
+                              'جدول مهمة متكررة من «مهمة جديدة» '
+                              '— اختر «جدولة أو تكرار» بالأسفل '
+                              'وهتظهر هنا.',
+                          actionLabel: 'مهمة جديدة',
+                          actionIcon: Icons.add_task_outlined,
+                          onAction: () =>
+                              context.push('/tasks/new'),
                         ),
                       ],
                     ),

@@ -11,6 +11,7 @@ import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 
 final _custodyProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
     (ref) => ref.watch(myAccountRepoProvider).custody());
@@ -22,11 +23,14 @@ class CustodyScreen extends ConsumerWidget {
     final async = ref.watch(_custodyProvider);
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(arabicErrorMessage(e)),
-          )),
+      error: (e, _) => Padding(
+        padding: const EdgeInsets.all(16),
+        // Item 15 — every error gets «حاول مرة أخرى».
+        child: ErrorCard(
+          error: e,
+          onRetry: () => ref.invalidate(_custodyProvider),
+        ),
+      ),
       data: (data) {
         final custodies = (data['custodies'] as List?)
                 ?.cast<Map<String, dynamic>>() ??
@@ -54,7 +58,7 @@ class CustodyScreen extends ConsumerWidget {
                 child: requests.isEmpty
                     ? const EmptyState(
                         icon: Icons.mail_outline,
-                        message: 'لا يوجد طلبات.',
+                        message: 'لسه ما طلبتش عهدة. عبّي نموذج «طلب عهدة جديدة» بالأعلى وحالة طلبك هتظهر هنا.',
                       )
                     : Column(
                         children: [
@@ -70,7 +74,7 @@ class CustodyScreen extends ConsumerWidget {
                 child: custodies.isEmpty
                     ? const EmptyState(
                         icon: Icons.folder_open,
-                        message: 'لا يوجد عهد بعد.',
+                        message: 'لا عهد عليك بعد. بعد اعتماد طلبك هتظهر العهدة هنا لتسوية مصروفاتها بالإيصالات.',
                       )
                     : Column(
                         children: [
@@ -755,9 +759,7 @@ class _CustodyDetailSheetState
                 padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
                 children: [
                   if (_error != null)
-                    Text(arabicErrorMessage(_error!),
-                        style: const TextStyle(
-                            color: BrandColors.red700))
+                    ErrorCard(error: _error, onRetry: _load)
                   else if (_data == null)
                     const Center(child: CircularProgressIndicator())
                   else ...[

@@ -353,11 +353,28 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
               ? 'عندما يراسلك عميل على رقم الشركة ستظهر محادثته '
                   'هنا، مربوطة بالليد أو العميل إن وُجد.'
               : 'لا محادثات بهذا الفلتر الآن. جرّب فلترًا آخر.',
-      child: ModuleCard(
-        icon: Icons.track_changes_outlined,
-        title: 'العملاء المحتملون',
-        subtitle: 'متابعات وأنشطة الليدز',
-        onTap: () => context.go('/leads'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_q.isNotEmpty || _filter != 'all') ...[
+            FilledButton.icon(
+              onPressed: () {
+                _q = '';
+                _filter = 'all';
+                _load();
+              },
+              icon: const Icon(Icons.clear_all),
+              label: const Text('عرض كل المحادثات'),
+            ),
+            const SizedBox(height: 10),
+          ],
+          ModuleCard(
+            icon: Icons.track_changes_outlined,
+            title: 'العملاء المحتملون',
+            subtitle: 'متابعات وأنشطة الليدز',
+            onTap: () => context.go('/leads'),
+          ),
+        ],
       ),
     );
   }
@@ -440,12 +457,18 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
                   ? 'صلاحيتك أو باقة شركتك لا تشمل واتساب الأعمال. '
                       'اطلب تفعيلها من مدير الشركة.'
                   : _errorText(_error,
-                      'تعذّر تحميل المحادثات. اسحب للأسفل للمحاولة مرة أخرى.'),
-              child: ModuleCard(
-                icon: Icons.people_outline,
-                title: 'العملاء',
-                subtitle: 'بيانات عملائك الحالية',
-                onTap: () => context.go('/customers'),
+                      'تعذّر تحميل المحادثات.'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+    ModuleCard(
+                    icon: Icons.people_outline,
+                    title: 'العملاء',
+                    subtitle: 'بيانات عملائك الحالية',
+                    onTap: () => context.go('/customers'),
+                  ),
+                  RetryButton(onRetry: _load),
+                ],
               ),
             )
           else if (rows.isEmpty)
@@ -1196,11 +1219,17 @@ class _WhatsAppConversationState
                 ? 'صلاحيتك أو باقة شركتك لا تشمل واتساب الأعمال.'
                 : _errorText(_error,
                     'قد تكون المحادثة مسندة لموظف آخر أو خارج شركتك.'),
-            child: ModuleCard(
-              icon: Icons.chat_bubble_outline,
-              title: 'كل المحادثات',
-              subtitle: 'العودة إلى صندوق واتساب',
-              onTap: () => context.go('/whatsapp'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ModuleCard(
+                  icon: Icons.chat_bubble_outline,
+                  title: 'كل المحادثات',
+                  subtitle: 'العودة إلى صندوق واتساب',
+                  onTap: () => context.go('/whatsapp'),
+                ),
+                RetryButton(onRetry: _load),
+              ],
             ),
           ),
                   ],

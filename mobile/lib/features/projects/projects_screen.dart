@@ -8,6 +8,7 @@ import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 import '../../widgets/ux_helpers.dart';
 
 // MARSOUD-MOBILE-UX18-01 (items 1+2+4) — instant search,
@@ -57,10 +58,12 @@ class _ProjectsState extends ConsumerState<ProjectsScreen> {
     final data = async.valueOrNull ?? _lastData;
     if (data == null) {
       if (async.hasError) {
-        return Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(arabicErrorMessage(async.error!)),
+        return Padding(
+          padding: const EdgeInsets.all(16),
+          child: ErrorCard(
+            error: async.error,
+            onRetry: () =>
+                ref.invalidate(_projectsProvider(_q)),
           ),
         );
       }
@@ -98,9 +101,29 @@ class _ProjectsState extends ConsumerState<ProjectsScreen> {
                 subtitle:
                     'كل مشاريع الشركة النشطة. اضغط أي واحد لتشوف مهامه.',
                 child: projects.isEmpty
-                    ? const EmptyState(
+                    ? EmptyState(
                         icon: Icons.folder_open,
-                        message: 'لا يوجد مشاريع.',
+                        message: _q.isNotEmpty
+                            ? 'لا نتائج لبحثك «$_q» في المشاريع.'
+                            : 'لا يوجد مشاريع بعد. المشاريع '
+                                'تُنشأ من العقود أو من الويب، '
+                                'ومهامها تظهر هنا.',
+                        actionLabel: _q.isNotEmpty
+                            ? 'مسح البحث'
+                            : 'عقود الشركة',
+                        actionIcon: _q.isNotEmpty
+                            ? Icons.close
+                            : Icons.description_outlined,
+                        onAction: () {
+                          if (_q.isNotEmpty) {
+                            setState(() {
+                              _q = '';
+                              _extra.clear();
+                            });
+                          } else {
+                            context.go('/contracts');
+                          }
+                        },
                       )
                     : Column(
                         children: [

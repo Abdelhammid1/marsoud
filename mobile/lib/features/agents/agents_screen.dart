@@ -9,6 +9,8 @@
 // the daily write cap and 24h expiry). The floating «ابن الشركة»
 // button can be hidden with × and restored from his own screen —
 // the same per-user server preference as web.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -18,6 +20,7 @@ import '../../data/agents_repository.dart';
 import '../../data/api_client.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 Map<String, dynamic> _map(Object? v) =>
     (v as Map?)?.cast<String, dynamic>() ?? const {};
@@ -251,9 +254,9 @@ class _AgentsState extends ConsumerState<AgentsScreen> {
                 icon: Icons.lock_outline,
                 title: 'تعذّر تحميل الوكلاء',
                 subtitle:
-                    'اسحب للأسفل للمحاولة مرة أخرى. إن استمرت المشكلة '
-                    'فقد لا تشمل صلاحيتك أو باقتك وكلاء الذكاء.',
-                child: const SizedBox.shrink(),
+                    'إن استمرت المشكلة فقد لا تشمل صلاحيتك '
+                    'أو باقتك وكلاء الذكاء.',
+                child: RetryButton(onRetry: _load),
               )
             else ...[
               Container(
@@ -440,6 +443,10 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
   final _scroll = ScrollController();
   bool _loading = true;
   bool _sending = false;
+  // Item 17 — staged progress instead of a bare spinner for
+  // up to ~2 minutes: honest «what he is doing» steps.
+  int _stage = 0;
+  Timer? _stageTimer;
   Object? _error;
   Map<String, dynamic> _agent = const {};
   List<Map<String, dynamic>> _conversations = const [];
@@ -457,9 +464,48 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
 
   @override
   void dispose() {
+    _stageTimer?.cancel();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  List<String> get _stages => switch (_key) {
+        'accountant' => const [
+            'فهيم أفندي يقرأ سؤالك…',
+            'يراجع فواتيرك وحساباتك…',
+            'يتحقق من الأرقام…',
+            'يجهّز الرد…',
+          ],
+        'insights' => const [
+            'عبدالغفور البرعي يقرأ سؤالك…',
+            'يحلّل أرقام شركتك…',
+            'يقارن الفترات…',
+            'يجهّز الخلاصة…',
+          ],
+        _ => const [
+            'ابن الشركة يقرأ سؤالك…',
+            'يبحث في شاشات مرصود…',
+            'يراجع إعداد شركتك…',
+            'يجهّز الرد…',
+          ],
+      };
+
+  void _startStages() {
+    _stage = 0;
+    _stageTimer?.cancel();
+    _stageTimer =
+        Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!mounted) return;
+      if (_stage < _stages.length - 1) {
+        setState(() => _stage++);
+      }
+    });
+  }
+
+  void _stopStages() {
+    _stageTimer?.cancel();
+    _stageTimer = null;
   }
 
   Future<void> _load() async {
@@ -536,6 +582,7 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
         {'role': 'user', 'content': text, 'screen_links': const []},
       ];
     });
+    _startStages();
     _input.clear();
     _scrollToEnd();
     try {
@@ -546,6 +593,7 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
             currentPath: '/agents/$_key',
           );
       if (!mounted) return;
+      _stopStages();
       setState(() {
         _conversationId =
             _map(data['conversation'])['id']?.toString();
@@ -556,6 +604,8 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
       _scrollToEnd();
     } on ApiException catch (e) {
       if (!mounted) return;
+      _stopStages();
+      _markLastFailed(text);
       setState(() => _sending = false);
       final message = e.status == 429
           ? 'حصة الذكاء انتهت هذا الشهر — تتجدد مع الشهر '
@@ -563,13 +613,37 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
           : e.userMessage;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
-      _load();
     } catch (_) {
       if (!mounted) return;
+      _stopStages();
+      _markLastFailed(text);
       setState(() => _sending = false);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('تعذّر إرسال الرسالة، حاول مرة أخرى.')));
     }
+  }
+
+  // Item 17 — a failed message stays visible AS failed with
+  // tap-to-retry, never pretending it was sent.
+  void _markLastFailed(String text) {
+    final msgs = [..._messages];
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i]['role'] == 'user' &&
+          msgs[i]['content'] == text &&
+          msgs[i]['failed'] != true) {
+        msgs[i] = {...msgs[i], 'failed': true};
+        break;
+      }
+    }
+    setState(() => _messages = msgs);
+  }
+
+  void _retryFailed(Map<String, dynamic> m) {
+    if (_sending) return;
+    setState(() {
+      _messages = _messages.where((x) => x != m).toList();
+    });
+    _send((m['content'] ?? '').toString());
   }
 
   Future<void> _confirmProposal(Map<String, dynamic> proposal) async {
@@ -650,10 +724,12 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('تم تنفيذ الاقتراح بنجاح.')));
-      _load();
-      if (_conversationId != null) {
-        _openConversation(_conversationId!);
-      }
+      // Item 17 — local update, no two reload round-trips.
+      setState(() {
+        _proposals = _proposals
+            .where((x) => '${x['id']}' != '${proposal['id']}')
+            .toList();
+      });
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -669,7 +745,11 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('أُلغي الاقتراح.')));
-      _load();
+      setState(() {
+        _proposals = _proposals
+            .where((x) => '${x['id']}' != '${proposal['id']}')
+            .toList();
+      });
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -831,23 +911,63 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
                             const SizedBox(height: 10),
                           ],
                           if (_sending)
-                            const Padding(
-                              padding: EdgeInsets.symmetric(
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
                                   vertical: 8),
-                              child: Row(
+                              child: Column(
+                                crossAxisAlignment:
+                                    CrossAxisAlignment.start,
                                 children: [
-                                  SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2),
+                                  Row(
+                                    children: [
+                                      const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child:
+                                            CircularProgressIndicator(
+                                                strokeWidth: 2),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: AnimatedSwitcher(
+                                          duration: const Duration(
+                                              milliseconds: 300),
+                                          child: Text(
+                                            _stages[_stage],
+                                            key: ValueKey(_stage),
+                                            style: const TextStyle(
+                                                color: BrandColors
+                                                    .slate500,
+                                                fontSize: 12.5,
+                                                fontWeight:
+                                                    FontWeight.w700),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  SizedBox(width: 10),
-                                  Text('الوكيل بيجهّز الرد...',
-                                      style: TextStyle(
-                                          color:
-                                              BrandColors.slate500,
-                                          fontSize: 12.5)),
+                                  const SizedBox(height: 8),
+                                  ClipRRect(
+                                    borderRadius:
+                                        BorderRadius.circular(99),
+                                    child: LinearProgressIndicator(
+                                      value: (_stage + 1) /
+                                          _stages.length,
+                                      minHeight: 5,
+                                      color:
+                                          BrandColors.emerald600,
+                                      backgroundColor:
+                                          BrandColors.emerald50,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'الردود العميقة قد تأخذ دقيقة — '
+                                    'تقدر تسيب الشاشة وترجع.',
+                                    style: TextStyle(
+                                        color: BrandColors.slate400,
+                                        fontSize: 11),
+                                  ),
                                 ],
                               ),
                             ),
@@ -895,6 +1015,7 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
 
   Widget _bubble(Map<String, dynamic> m) {
     final mine = m['role'] == 'user';
+    final failed = m['failed'] == true;
     final links = _maps(m['screen_links']);
     return Align(
       alignment:
@@ -904,11 +1025,18 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
             maxWidth: MediaQuery.of(context).size.width * 0.85),
         padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: mine ? BrandColors.emerald600 : Colors.white,
+          color: failed
+              ? BrandColors.red50
+              : mine
+                  ? BrandColors.emerald600
+                  : Colors.white,
           borderRadius: BorderRadius.circular(18),
-          border: mine
-              ? null
-              : Border.all(color: BrandColors.slate200),
+          border: failed
+              ? Border.all(
+                  color: BrandColors.red700.withValues(alpha: 0.4))
+              : mine
+                  ? null
+                  : Border.all(color: BrandColors.slate200),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -916,11 +1044,39 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
             SelectableText(
               textOr(m['content'], ''),
               style: TextStyle(
-                color: mine ? Colors.white : BrandColors.slate900,
+                color: failed
+                    ? BrandColors.slate900
+                    : mine
+                        ? Colors.white
+                        : BrandColors.slate900,
                 fontSize: 13.5,
                 height: 1.7,
               ),
             ),
+            if (failed) ...[
+              const SizedBox(height: 8),
+              InkWell(
+                onTap: () => _retryFailed(m),
+                borderRadius: BorderRadius.circular(8),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.error_outline,
+                          size: 16, color: BrandColors.red700),
+                      SizedBox(width: 6),
+                      Text('لم تُرسل — اضغط للإعادة',
+                          style: TextStyle(
+                            color: BrandColors.red700,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          )),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             if (links.isNotEmpty) ...[
               const SizedBox(height: 10),
               Wrap(

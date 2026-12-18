@@ -12,6 +12,7 @@ import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/gradient_button.dart';
+import '../../widgets/error_card.dart';
 
 final _attendanceProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>(
@@ -196,10 +197,12 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     final async = ref.watch(_attendanceProvider);
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(arabicErrorMessage(e)),
+      error: (e, _) => Padding(
+        padding: const EdgeInsets.all(16),
+        // Item 15 — every error gets «حاول مرة أخرى».
+        child: ErrorCard(
+          error: e,
+          onRetry: () => ref.invalidate(_attendanceProvider),
         ),
       ),
       data: (data) {

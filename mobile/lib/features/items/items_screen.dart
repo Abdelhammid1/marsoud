@@ -8,6 +8,7 @@ import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 
 final _itemsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
     (ref) => ref.watch(myAccountRepoProvider).items());
@@ -19,11 +20,14 @@ class ItemsScreen extends ConsumerWidget {
     final async = ref.watch(_itemsProvider);
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(arabicErrorMessage(e)),
-          )),
+      error: (e, _) => Padding(
+        padding: const EdgeInsets.all(16),
+        // Item 15 — every error gets «حاول مرة أخرى».
+        child: ErrorCard(
+          error: e,
+          onRetry: () => ref.invalidate(_itemsProvider),
+        ),
+      ),
       data: (data) {
         final custodies = (data['custodies'] as List?)
                 ?.cast<Map<String, dynamic>>() ??
@@ -46,7 +50,7 @@ class ItemsScreen extends ConsumerWidget {
                 child: available.isEmpty
                     ? const EmptyState(
                         icon: Icons.inventory_2_outlined,
-                        message: 'مافيش عناصر متاحة للطلب حالياً.',
+                        message: 'مافيش عناصر متاحة للطلب حالياً. لما الإدارة تضيف عناصر للمخزون هتقدر تطلبها من هنا.',
                       )
                     : _NewItemForm(
                         available: available,
@@ -60,7 +64,7 @@ class ItemsScreen extends ConsumerWidget {
                 child: requests.isEmpty
                     ? const EmptyState(
                         icon: Icons.mail_outline,
-                        message: 'لا يوجد طلبات.',
+                        message: 'لسه ما طلبتش عناصر. اختر عنصرًا من الأعلى وحالة طلبك هتظهر هنا.',
                       )
                     : Column(
                         children: [
@@ -76,7 +80,7 @@ class ItemsScreen extends ConsumerWidget {
                 child: custodies.isEmpty
                     ? const EmptyState(
                         icon: Icons.folder_open,
-                        message: 'لا يوجد عهد بعد. اطلب عنصر من الأعلى.',
+                        message: 'لا عهد عناصر عليك بعد. بعد اعتماد طلبك هيظهر العنصر هنا حتى ترجّعه.',
                       )
                     : Column(
                         children: [

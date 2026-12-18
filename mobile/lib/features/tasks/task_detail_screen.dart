@@ -11,6 +11,7 @@ import '../../utils/rich_text.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/mention_field.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 
 class TaskDetailScreen extends ConsumerStatefulWidget {
   final int taskId;
@@ -170,7 +171,13 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
           return const Center(child: CircularProgressIndicator());
         }
         if (snap.hasError) {
-          return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text(arabicErrorMessage(snap.error!), textAlign: TextAlign.center)));
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: ErrorCard(
+              error: snap.error,
+              onRetry: () => setState(_reload),
+            ),
+          );
         }
         final t = snap.data!['task'] as Map<String, dynamic>;
         final status = t['status']?.toString() ?? 'TODO';

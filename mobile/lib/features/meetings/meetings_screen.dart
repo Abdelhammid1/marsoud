@@ -9,6 +9,7 @@ import '../../data/api_client.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 import 'package:go_router/go_router.dart';
 
 final _meetingsProvider =
@@ -31,12 +32,14 @@ class MeetingsScreen extends ConsumerWidget {
       ),
       body: async.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(arabicErrorMessage(e)),
-          ),
+        error: (e, _) => Padding(
+        padding: const EdgeInsets.all(16),
+        // Item 15 — every error gets «حاول مرة أخرى».
+        child: ErrorCard(
+          error: e,
+          onRetry: () => ref.invalidate(_meetingsProvider),
         ),
+      ),
         data: (data) {
           final meetings = (data['meetings'] as List?)
                   ?.cast<Map<String, dynamic>>() ??
@@ -53,20 +56,11 @@ class MeetingsScreen extends ConsumerWidget {
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Column(
                         children: [
-                          const EmptyState(
+                          EmptyState(
                             icon: Icons.event_note,
                             message:
-                                'ما فيش اجتماعات قادمة خلال 30 يوم.',
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'اضغط على "اجتماع جديد" أسفل الشاشة\nلإضافة أول اجتماع.',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: BrandColors.slate500,
-                              height: 1.5,
-                            ),
+                                'ما فيش اجتماعات قادمة خلال 30 يوم. '
+                                'أضف أول اجتماع من الزر أسفل الشاشة.',
                           ),
                         ],
                       ),

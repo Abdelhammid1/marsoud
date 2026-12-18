@@ -202,11 +202,17 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
         icon: Icons.lock_outline,
         title: title,
         subtitle: sub,
-        child: ModuleCard(
-          icon: icon,
-          title: cardTitle,
-          subtitle: cardSub,
-          onTap: () => context.go(route),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ModuleCard(
+              icon: icon,
+              title: cardTitle,
+              subtitle: cardSub,
+              onTap: () => context.go(route),
+            ),
+            RetryButton(onRetry: _load),
+          ],
         ),
       );
 
@@ -273,7 +279,7 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
               _error is ApiException &&
                       (_error as ApiException).status == 403
                   ? 'صلاحيتك أو باقة شركتك لا تشمل التقارير. اطلب تفعيلها من مدير الشركة.'
-                  : 'تعذّر تحميل التقارير. اسحب للأسفل للمحاولة مرة أخرى.',
+                  : 'تعذّر تحميل التقارير.',
               '/dashboard',
               'الرئيسية',
               'مؤشرات يومك الحالية',
@@ -586,12 +592,18 @@ class _ReportItemsState extends ConsumerState<ReportItemsScreen> {
               icon: Icons.lock_outline,
               title: 'هذه القائمة غير متاحة لحسابك',
               subtitle:
-                  'صلاحيتك أو باقة شركتك لا تشمل هذا التقرير. اسحب للأسفل للمحاولة مرة أخرى.',
-              child: ModuleCard(
-                icon: Icons.bar_chart_outlined,
-                title: 'رجوع إلى التقارير',
-                subtitle: 'مؤشرات الفترة المتاحة لك',
-                onTap: () => context.go('/reports'),
+                  'صلاحيتك أو باقة شركتك لا تشمل هذا التقرير.',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+    ModuleCard(
+                    icon: Icons.bar_chart_outlined,
+                    title: 'رجوع إلى التقارير',
+                    subtitle: 'مؤشرات الفترة المتاحة لك',
+                    onTap: () => context.go('/reports'),
+                  ),
+                  RetryButton(onRetry: _load),
+                ],
               ),
             )
           else if (items.isEmpty)

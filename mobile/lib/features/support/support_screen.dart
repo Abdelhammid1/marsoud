@@ -10,6 +10,7 @@ import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 
 final _ticketsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
     (ref) => ref.watch(myAccountRepoProvider).supportTickets());
@@ -21,10 +22,12 @@ class SupportScreen extends ConsumerWidget {
     final async = ref.watch(_ticketsProvider);
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(arabicErrorMessage(e)),
+      error: (e, _) => Padding(
+        padding: const EdgeInsets.all(16),
+        // Item 15 — every error gets «حاول مرة أخرى».
+        child: ErrorCard(
+          error: e,
+          onRetry: () => ref.invalidate(_ticketsProvider),
         ),
       ),
       data: (data) {
@@ -61,9 +64,26 @@ class SupportScreen extends ConsumerWidget {
                 icon: Icons.assignment_outlined,
                 title: 'تذاكري',
                 child: items.isEmpty
-                    ? const EmptyState(
+                    ? EmptyState(
                         icon: Icons.support_agent,
-                        message: 'لا يوجد تذاكر مفتوحة.',
+                        message: 'لا يوجد تذاكر مفتوحة. '
+                            'لو عندك مشكلة أو سؤال، افتح تذكرة '
+                            'وفريق الدعم هيرد عليك هنا.',
+                        actionLabel: 'فتح تذكرة جديدة',
+                        actionIcon: Icons.add,
+                        onAction: () async {
+                          final created =
+                              await showModalBottomSheet<bool>(
+                            context: context,
+                            isScrollControlled: true,
+                            backgroundColor: Colors.transparent,
+                            builder: (_) =>
+                                const _NewTicketSheet(),
+                          );
+                          if (created == true) {
+                            ref.invalidate(_ticketsProvider);
+                          }
+                        },
                       )
                     : Column(
                         children: [
@@ -478,9 +498,7 @@ class _TicketDetailSheetState
                 padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
                 children: [
                   if (_error != null)
-                    Text(arabicErrorMessage(_error!),
-                        style: const TextStyle(
-                            color: BrandColors.red700))
+                    ErrorCard(error: _error, onRetry: _load)
                   else if (t == null)
                     const Center(child: CircularProgressIndicator())
                   else ...[

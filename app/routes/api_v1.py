@@ -465,6 +465,14 @@ def me():
         "invoices": "invoices.index",
         "projects": "projects.index",
         "tasks": "tasks.index",
+        # MARSOUD-MOBILE-UX18-01 (item 14, 2026-12-18) — honest
+        # navigation: drawer / home / «المزيد» hide what the
+        # role+plan cannot open instead of showing everything
+        # and letting the employee hit an error.
+        "treasury": "treasury.index",
+        "inventory": "inventory.index",
+        "hr": "hr.index",
+        "settings": "users.index",
     }
     access = {}
     for key, endpoint in _mobile_endpoints.items():
@@ -495,6 +503,39 @@ def me():
         "reason": None if any(v["allowed"] for v in _rep.values())
         else "permission",
     }
+    # Item 14 — hr.index is role-gated by @hr_required (no
+    # permission stamp for can_access to read) and settings is
+    # users.view; apply those gates on top of plan access.
+    if role not in ("owner", "admin", "hr_manager") \
+            and not getattr(current_user, "is_superadmin", False):
+        access["hr"] = {"allowed": False, "reason": "permission"}
+    if not has_permission("users.view"):
+        access["settings"] = {"allowed": False,
+                              "reason": "permission"}
+    # Item 14 — «المزيد» badges: real waiting counts, only for
+    # surfaces this user may open.
+    badges = {}
+    try:
+        from app.models import Notification
+        badges["notifications"] = Notification.query.filter_by(
+            user_id=current_user.id,
+            company_id=g.active_company.id,
+        ).filter(Notification.read_at.is_(None)).count()
+    except Exception:
+        badges["notifications"] = 0
+    if access["approvals"]["allowed"]:
+        badges["approvals"] = sum(
+            _pending_approvals_query(k).count()
+            for k in _APPROVAL_TYPES if _appr[k]["allowed"])
+    if access["whatsapp"]["allowed"]:
+        try:
+            from app.models.whatsapp import WhatsAppConversation
+            badges["whatsapp"] = WhatsAppConversation.query.filter(
+                WhatsAppConversation.company_id
+                == g.active_company.id,
+                WhatsAppConversation.unread_count > 0).count()
+        except Exception:
+            badges["whatsapp"] = 0
     return jsonify({
         "user": _user_brief(current_user),
         "company": {"id": g.active_company.id,
@@ -503,6 +544,7 @@ def me():
         "role": role,
         "permissions": perms,
         "access": access,
+        "badges": badges,
         "subscription": {
             "plan_code":    ps["plan_code"],
             "plan_name_ar": ps["plan_name_ar"],
@@ -1268,16 +1310,41 @@ def invoice_detail(invoice_id):
     if not inv:
         return _err("invoice not found", 404)
     data = _invoice_brief(inv)
+    # Item 18 — full draft-edit prefill (same form as create):
+    # internal notes, reminders, discounts, item product/unit/
+    # serials/cost-center and any stored custom installment plan.
+    _pending_plan = None
+    if inv.pending_plan_json:
+        try:
+            _pending_plan = json.loads(inv.pending_plan_json)
+        except (ValueError, TypeError):
+            _pending_plan = None
     data.update({
         "notes": inv.notes,
+        "internal_notes": inv.internal_notes,
+        "send_reminders": bool(inv.send_reminders),
         "tax_rate": float(inv.tax_rate or 0),
+        "invoice_discount_type": (
+            inv.invoice_discount_type.value
+            if inv.invoice_discount_type else "NONE"),
+        "invoice_discount_value":
+            float(inv.invoice_discount_value or 0),
         "invoice_discount_amount":
             float(inv.invoice_discount_amount or 0),
+        "pending_plan": _pending_plan,
+        "can_edit": inv.status == InvoiceStatus.DRAFT,
         "items": [{
             "id": it.id,
+            "product_id": it.product_id,
+            "unit_id": it.unit_id,
+            "cost_center_id": it.cost_center_id,
             "description": it.description,
             "quantity": float(it.quantity or 0),
             "unit_price": float(it.unit_price or 0),
+            "discount_type": (it.discount_type.value
+                              if it.discount_type else "NONE"),
+            "discount_value": float(it.discount_value or 0),
+            "serial_numbers": it.serial_numbers_text,
             "line_total": float(it.line_total or 0),
         } for it in inv.items],
         "payments": [{
@@ -1306,6 +1373,82 @@ def invoice_detail(invoice_id):
         "base_currency": g.active_company.base_currency,
     })
     return jsonify({"invoice": data})
+
+
+@bp.route("/invoices/<int:invoice_id>", methods=["PUT"])
+def invoice_edit_draft(invoice_id):
+    """MARSOUD-MOBILE-UX18-01 (item 18, 2026-12-18) — edit a
+    DRAFT invoice from mobile with the same form/population
+    path as web edit (invoices.create, DRAFT only, currency
+    frozen exactly like web). A sent invoice is refused — the
+    ledger path is never bypassed. Nothing is sent/emailed."""
+    denied = _invoices_access_or_error(write=True)
+    if denied:
+        return denied
+    inv = Invoice.query.filter_by(
+        id=invoice_id, company_id=g.active_company.id).first()
+    if not inv:
+        return _err("invoice not found", 404)
+    if inv.status != InvoiceStatus.DRAFT:
+        return _err(
+            "لا يمكن تعديل فاتورة بعد إرسالها — التعديل للمسودة فقط",
+            422, code="not_draft",
+            invoice_status=inv.status.value if inv.status else None)
+    body = request.get_json(silent=True) or {}
+    try:
+        customer_id = int(body.get("customer_id") or 0)
+    except (TypeError, ValueError):
+        customer_id = 0
+    customer = Customer.query.filter_by(
+        id=customer_id, company_id=g.active_company.id,
+        is_active=True).first()
+    if not customer:
+        return _err("اختر عميلًا صحيحًا أولًا", 400)
+    items = [it for it in (body.get("items") or [])
+             if (it or {}).get("description")]
+    if not items:
+        return _err("أضف بندًا واحدًا على الأقل للفاتورة", 400)
+    body["items"] = items
+    from app.routes.invoices import (
+        _populate_invoice_from_form, _persist_quote_plan)
+    try:
+        form = _JsonForm(body)
+        _populate_invoice_from_form(inv, form)
+        # Stored custom plan: replace when the form carries one,
+        # clear when installments were switched off, keep the
+        # old plan untouched only if the client sent no
+        # installment fields at all AND the total still matches
+        # is unknowable — safest is: explicit mode in body wins.
+        if "installment_mode" in body:
+            if (body.get("installment_mode") or "") == "custom" \
+                    and body.get("use_installments", True):
+                _persist_quote_plan(inv, form)
+            elif not body.get("use_installments", True):
+                inv.pending_plan_json = None
+        db.session.commit()
+    except Exception as e:  # noqa: BLE001
+        db.session.rollback()
+        return _err(str(e) or "تعذّر حفظ تعديلات المسودة", 400)
+    return jsonify({"ok": True, "invoice": _invoice_brief(inv)})
+
+
+@bp.route("/invoices/<int:invoice_id>/pdf", methods=["GET"])
+def invoice_pdf(invoice_id):
+    """Item 18 — invoice PDF for share/save from the app, same
+    generator as web preview; company-scoped, read access."""
+    denied = _invoices_access_or_error()
+    if denied:
+        return denied
+    inv = Invoice.query.filter_by(
+        id=invoice_id, company_id=g.active_company.id).first()
+    if not inv:
+        return _err("invoice not found", 404)
+    from app.services.export import export_invoice_pdf
+    buf = export_invoice_pdf(inv)
+    return send_file(
+        buf, mimetype="application/pdf",
+        download_name=f"invoice-{inv.number}.pdf",
+        as_attachment=False)
 
 
 @bp.route("/invoices/<int:invoice_id>/payments", methods=["POST"])
@@ -2815,6 +2958,9 @@ def _approval_brief(type_key, row, detail=False):
         "amount": None,
         "is_own_request": False,
         "can_decide": status in ("PENDING", "REQUESTED"),
+        # Item 16 — age badge + «حسمتها» ordering.
+        "reviewed_at": _iso(getattr(row, "reviewed_at", None)
+                            or getattr(row, "approved_at", None)),
     }
     rows = []
     from app.services.currency import currency_name_ar
@@ -2920,6 +3066,22 @@ def _approval_brief(type_key, row, detail=False):
             } for i in row.items]
     if detail:
         brief["detail_rows"] = rows
+        # MARSOUD-MOBILE-UX18-01 (item 16, 2026-12-18) —
+        # decision context + who decided, so the manager does
+        # not decide blind or reopen the web for history.
+        brief["context_ar"] = _approval_context_ar(
+            type_key, row, money_text)
+        reviewer = getattr(row, "reviewer", None) or getattr(
+            row, "approved_by", None)
+        brief["reviewed_by_name"] = (
+            reviewer.full_name if reviewer else None)
+        brief["reviewed_at"] = _iso(
+            getattr(row, "reviewed_at", None)
+            or getattr(row, "approved_at", None)
+            or getattr(row, "updated_at", None)
+            if status not in ("PENDING", "REQUESTED") else None)
+        brief["review_note"] = getattr(row, "review_note", None) \
+            or getattr(row, "rejected_reason", None)
         if type_key in ("advance", "cash_custody"):
             brief["payment_methods"] = [{
                 "id": pm.id,
@@ -2930,6 +3092,182 @@ def _approval_brief(type_key, row, detail=False):
                 .order_by(PaymentMethod.is_default.desc(),
                           PaymentMethod.name).all()]
     return brief
+
+
+def _approval_context_ar(type_key, row, money_text):
+    """Item 16 — one plain-Arabic context line per type, from
+    real company-scoped data (leave balance, prior advances,
+    open custodies, vendor orders). Never invents a number."""
+    cid = g.active_company.id
+    try:
+        if type_key == "leave":
+            from app.models import LeaveBalance
+            bal = LeaveBalance.query.filter_by(
+                employee_id=row.employee_id,
+                leave_type_id=row.leave_type_id,
+                year=row.start_date.year).first()
+            if bal is None:
+                return ["لا يوجد رصيد مسجل لهذا النوع هذه السنة."]
+            return [
+                f"رصيد {row.leave_type.name} المتبقي: "
+                f"{bal.remaining_days:g} يوم "
+                f"(المستخدم {float(bal.used_days or 0):g} من "
+                f"{float(bal.balance_days or 0):g}) — هذا الطلب "
+                f"{float(row.days_count or 0):g} يوم."]
+        if type_key == "permission":
+            from app.models import LatePermissionRequest, \
+                PermissionStatus
+            n = LatePermissionRequest.query.filter(
+                LatePermissionRequest.company_id == cid,
+                LatePermissionRequest.employee_id
+                == row.employee_id,
+                LatePermissionRequest.status
+                == PermissionStatus.APPROVED,
+                func.extract("year",
+                             LatePermissionRequest.request_date)
+                == row.request_date.year,
+                func.extract("month",
+                             LatePermissionRequest.request_date)
+                == row.request_date.month,
+            ).count()
+            return [f"استئذانات معتمدة له هذا الشهر: {n}."]
+        if type_key == "advance":
+            from app.models import AdvanceRequest, \
+                AdvanceRequestStatus, EmployeeAdvance, AdvanceStatus
+            prev = AdvanceRequest.query.filter(
+                AdvanceRequest.company_id == cid,
+                AdvanceRequest.employee_id == row.employee_id,
+                AdvanceRequest.id != row.id,
+                AdvanceRequest.status
+                == AdvanceRequestStatus.APPROVED).count()
+            active = EmployeeAdvance.query.filter_by(
+                company_id=cid, employee_id=row.employee_id,
+                status=AdvanceStatus.ACTIVE).first()
+            lines = [f"سلف سابقة معتمدة: {prev}."]
+            if active is not None:
+                lines.append(
+                    "عليه سلفة نشطة متبقٍّ منها "
+                    f"{money_text(float(active.remaining or 0))} "
+                    f"(قسط شهري "
+                    f"{money_text(float(active.monthly_installment or 0))}).")
+            else:
+                lines.append("لا توجد سلفة نشطة عليه الآن.")
+            return lines
+        if type_key == "cash_custody":
+            from app.models import CashCustody, CustodyStatus
+            q = CashCustody.query.filter(
+                CashCustody.company_id == cid,
+                CashCustody.status.in_(
+                    [CustodyStatus.ISSUED,
+                     CustodyStatus.PARTIALLY_SETTLED]))
+            if row.employee_id:
+                q = q.filter(
+                    CashCustody.employee_id == row.employee_id)
+            elif row.department_id:
+                q = q.filter(
+                    CashCustody.department_id == row.department_id)
+            open_rows = q.all()
+            total = sum(float(c.amount_issued or 0)
+                        for c in open_rows)
+            return [
+                f"عهد نقدية مفتوحة لدى {row.holder_name}: "
+                f"{len(open_rows)}"
+                + (f" بإجمالي مصروف {money_text(total)}."
+                   if open_rows else ".")]
+        if type_key == "item_custody":
+            from app.models import ItemCustody, ItemCustodyStatus
+            q = ItemCustody.query.filter(
+                ItemCustody.company_id == cid,
+                ItemCustody.status == ItemCustodyStatus.ACTIVE)
+            if row.employee_id:
+                q = q.filter(
+                    ItemCustody.employee_id == row.employee_id)
+            elif row.department_id:
+                q = q.filter(
+                    ItemCustody.department_id == row.department_id)
+            return [
+                f"عهد عينية نشطة لدى {row.holder_name}: "
+                f"{q.count()}."]
+        # purchase_order
+        from app.models import PurchaseOrder, PurchaseOrderStatus
+        open_pos = PurchaseOrder.query.filter(
+            PurchaseOrder.company_id == cid,
+            PurchaseOrder.vendor_id == row.vendor_id,
+            PurchaseOrder.id != row.id,
+            PurchaseOrder.deleted_at.is_(None),
+            PurchaseOrder.status.in_(
+                [PurchaseOrderStatus.APPROVED,
+                 PurchaseOrderStatus.PARTIALLY_RECEIVED])).all()
+        total = sum(float(p.total or 0) for p in open_pos)
+        return [
+            f"أوامر شراء مفتوحة مع هذا المورد: {len(open_pos)}"
+            + (f" بإجمالي {money_text(total, row.currency)}."
+               if open_pos else ".")]
+    except Exception:
+        db.session.rollback()
+        return []
+
+
+def _decided_approvals_query(type_key):
+    """Item 16 — «حسمتها»: decisions THIS manager made, newest
+    first. Company-scoped; PO decisions are approved_by_id."""
+    cid = g.active_company.id
+    if type_key == "purchase_order":
+        from app.models import PurchaseOrder, PurchaseOrderStatus
+        return (PurchaseOrder.query.filter(
+            PurchaseOrder.company_id == cid,
+            PurchaseOrder.approved_by_id == current_user.id,
+            PurchaseOrder.deleted_at.is_(None),
+            PurchaseOrder.status != PurchaseOrderStatus.REQUESTED)
+            .order_by(PurchaseOrder.approved_at.desc()
+                      .nullslast(),
+                      PurchaseOrder.created_at.desc()))
+    model_status = {
+        "leave": ("LeaveRequest", "LeaveRequestStatus"),
+        "permission": ("LatePermissionRequest",
+                       "PermissionStatus"),
+        "advance": ("AdvanceRequest", "AdvanceRequestStatus"),
+        "cash_custody": ("CashCustodyRequest",
+                         "CustodyRequestStatus"),
+        "item_custody": ("ItemCustodyRequest",
+                         "ItemCustodyRequestStatus"),
+    }[type_key]
+    import app.models as _models
+    model = getattr(_models, model_status[0])
+    status_enum = getattr(_models, model_status[1])
+    return (model.query.filter(
+        model.company_id == cid,
+        model.reviewed_by == current_user.id,
+        model.status != status_enum.PENDING)
+        .order_by(model.reviewed_at.desc().nullslast(),
+                  model.created_at.desc()))
+
+
+def _next_pending_approval(exclude_type=None, exclude_id=None):
+    """Item 16 — oldest other pending approval this manager may
+    decide, for the «التالي» flow inside the detail screen."""
+    access = _approvals_access_map()
+    best = None
+    for key in _APPROVAL_TYPES:
+        if not access[key]["allowed"]:
+            continue
+        q = _pending_approvals_query(key)
+        if key == exclude_type and exclude_id is not None:
+            q = q.filter(q.column_descriptions[0]["entity"].id
+                         != exclude_id)
+        row = q.first()
+        if row is None:
+            continue
+        cand = (row.created_at, key, row)
+        if best is None or (cand[0] is not None and (
+                best[0] is None or cand[0] < best[0])):
+            best = cand
+    if best is None:
+        return None
+    brief = _approval_brief(best[1], best[2])
+    return {"type": best[1], "id": best[2].id,
+            "title": brief["title"],
+            "type_label_ar": brief["type_label_ar"]}
 
 
 @bp.route("/approvals", methods=["GET"])
@@ -2950,13 +3288,20 @@ def approvals_list():
         offset = max(int(request.args.get("offset", 0)), 0)
     except (TypeError, ValueError):
         return _err("limit/offset must be integers", 400)
+    # Item 16 — state=decided is the «حسمتها» history tab;
+    # default stays the pending inbox (oldest first).
+    state = (request.args.get("state") or "pending").strip()
+    if state not in ("pending", "decided"):
+        return _err("unknown state", 400)
     counts = {}
     items = []
     for key in _APPROVAL_TYPES:
         if not access[key]["allowed"]:
             counts[key] = 0
             continue
-        query = _pending_approvals_query(key)
+        query = (_decided_approvals_query(key)
+                 if state == "decided"
+                 else _pending_approvals_query(key))
         counts[key] = query.count()
         if type_filter in ("all", key):
             rows = query.all() if q else \
@@ -2968,7 +3313,11 @@ def approvals_list():
                  if q in (i["title"] or "")
                  or q in (i["subtitle"] or "")
                  or q in (i["requester_name"] or "")]
-    items.sort(key=lambda i: i["created_at"] or "")
+    if state == "decided":
+        items.sort(key=lambda i: i["reviewed_at"]
+                   or i["created_at"] or "", reverse=True)
+    else:
+        items.sort(key=lambda i: i["created_at"] or "")
     if q or type_filter == "all":
         total = len(items)
         items = items[offset:offset + limit]
@@ -2997,8 +3346,11 @@ def approval_detail(type_key, req_id):
     row = _approval_row(type_key, req_id)
     if row is None:
         return _err("approval not found", 404)
-    return jsonify({"approval": _approval_brief(type_key, row,
-                                                detail=True)})
+    return jsonify({
+        "approval": _approval_brief(type_key, row, detail=True),
+        # Item 16 — «التالي» inside the detail screen.
+        "next": _next_pending_approval(type_key, req_id),
+    })
 
 
 def _parse_iso_date(raw):
@@ -3203,6 +3555,9 @@ def approval_decision(type_key, req_id):
         "message": message,
         "result": result,
         "approval": _approval_brief(type_key, row, detail=True),
+        # Item 16 — sequential approvals: hand the client the
+        # next waiting request so it need not bounce to the list.
+        "next": _next_pending_approval(type_key, req_id),
     })
 
 

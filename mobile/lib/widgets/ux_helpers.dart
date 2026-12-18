@@ -335,3 +335,25 @@ class StickySaveBar extends StatelessWidget {
     );
   }
 }
+
+/// MARSOUD-MOBILE-UX18-01 (item 15, 2026-12-18) — «حاول مرة
+/// أخرى» button for every error state; pull-to-refresh alone
+/// is not discoverable enough.
+class RetryButton extends StatelessWidget {
+  final VoidCallback onRetry;
+  const RetryButton({super.key, required this.onRetry});
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: OutlinedButton.icon(
+        onPressed: onRetry,
+        icon: const Icon(Icons.refresh, size: 18),
+        label: const Text('حاول مرة أخرى',
+            style: TextStyle(fontWeight: FontWeight.w800)),
+        style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(44)),
+      ),
+    );
+  }
+}

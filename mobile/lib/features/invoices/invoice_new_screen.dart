@@ -62,7 +62,11 @@ class _InstallmentDraft {
 
 class InvoiceNewScreen extends ConsumerStatefulWidget {
   final int? initialCustomerId;
-  const InvoiceNewScreen({super.key, this.initialCustomerId});
+  // Item 18 — when set, this same form edits that DRAFT
+  // invoice (prefilled); currency stays frozen like web edit.
+  final int? editInvoiceId;
+  const InvoiceNewScreen(
+      {super.key, this.initialCustomerId, this.editInvoiceId});
 
   @override
   ConsumerState<InvoiceNewScreen> createState() =>
@@ -70,6 +74,8 @@ class InvoiceNewScreen extends ConsumerStatefulWidget {
 }
 
 class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
+  bool get _editing => widget.editInvoiceId != null;
+  String _editNumber = '';
   bool _loading = true;
   bool _saving = false;
   Object? _error;
@@ -134,6 +140,23 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
     try {
       final data =
           await ref.read(invoicesRepoProvider).createOptions();
+      Map<String, dynamic>? existing;
+      if (_editing && !preserveForm) {
+        final r = await ref
+            .read(invoicesRepoProvider)
+            .invoice(widget.editInvoiceId!);
+        existing =
+            (r['invoice'] as Map).cast<String, dynamic>();
+        if (existing['status'] != 'DRAFT') {
+          if (!mounted) return;
+          setState(() {
+            _error =
+                'لا يمكن تعديل فاتورة بعد إرسالها — التعديل للمسودة فقط';
+            _loading = false;
+          });
+          return;
+        }
+      }
       if (!mounted) return;
       setState(() {
         _options = data;
@@ -150,6 +173,7 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
         }
         _loading = false;
       });
+      if (existing != null) _prefill(existing);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -157,6 +181,80 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
         _loading = false;
       });
     }
+  }
+
+  void _prefill(Map<String, dynamic> inv) {
+    String numText(Object? v) {
+      final d = (v as num?)?.toDouble() ?? 0;
+      return d == d.roundToDouble()
+          ? d.toInt().toString()
+          : d.toStringAsFixed(2);
+    }
+
+    setState(() {
+      _editNumber = textOr(inv['number']);
+      _customerId = (inv['customer_id'] as num?)?.toInt();
+      _currency =
+          textOr(inv['currency'], _currency).toUpperCase();
+      _issueDate =
+          DateTime.tryParse('${inv['issue_date']}') ?? _issueDate;
+      _dueDate =
+          DateTime.tryParse('${inv['due_date']}') ?? _dueDate;
+      _taxRate.text = numText(inv['tax_rate']);
+      _notes.text = textOr(inv['notes']);
+      _internalNotes.text = textOr(inv['internal_notes']);
+      _sendReminders = inv['send_reminders'] != false;
+      _invoiceDiscountType =
+          textOr(inv['invoice_discount_type'], 'NONE');
+      _invoiceDiscountValue.text =
+          numText(inv['invoice_discount_value']);
+      for (final i in _items) {
+        i.dispose();
+      }
+      _items.clear();
+      for (final raw in ((inv['items'] as List?) ?? const [])
+          .cast<Map<String, dynamic>>()) {
+        final item = _ItemDraft()
+          ..productId = (raw['product_id'] as num?)?.toInt()
+          ..unitId = (raw['unit_id'] as num?)?.toInt()
+          ..costCenterId =
+              (raw['cost_center_id'] as num?)?.toInt()
+          ..discountType =
+              textOr(raw['discount_type'], 'NONE');
+        item.description.text = textOr(raw['description']);
+        item.quantity.text = numText(raw['quantity']);
+        item.unitPrice.text = numText(raw['unit_price']);
+        item.discountValue.text = numText(raw['discount_value']);
+        item.serials.text = textOr(raw['serial_numbers']);
+        _items.add(item);
+      }
+      if (_items.isEmpty) _items.add(_ItemDraft());
+      final plan = inv['pending_plan'] as Map?;
+      if (plan != null) {
+        _useInstallments = true;
+        _installmentMode = 'custom';
+        _downPayment.text =
+            textOr(plan['down_payment_amount']);
+        _downPaymentMethodId =
+            (plan['down_payment_method_id'] as num?)?.toInt();
+        for (final r in _customRows) {
+          r.dispose();
+        }
+        _customRows.clear();
+        for (final raw in ((plan['rows'] as List?) ?? const [])
+            .cast<Map<String, dynamic>>()) {
+          final row = _InstallmentDraft(
+              DateTime.tryParse('${raw['due_date']}') ??
+                  DateTime.now().add(const Duration(days: 30)));
+          row.amount.text = textOr(raw['amount']);
+          _customRows.add(row);
+        }
+        if (_customRows.isEmpty) {
+          _customRows.add(_InstallmentDraft(
+              DateTime.now().add(const Duration(days: 30))));
+        }
+      }
+    });
   }
 
   List<Map<String, dynamic>> _list(String key) =>
@@ -349,6 +447,7 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
                   'serial_numbers': i.serials.text.trim(),
               },
         ],
+        'use_installments': _useInstallments,
         if (_useInstallments) ...{
           'installment_mode': _installmentMode,
           'down_payment_amount': _down,
@@ -416,6 +515,27 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
     }
     setState(() => _saving = true);
     try {
+      if (_editing && !send) {
+        await ref.read(invoicesRepoProvider).updateDraft(
+            widget.editInvoiceId!, _body(send: false));
+        if (!mounted) return;
+        _snack('تم حفظ تعديلات المسودة.');
+        context.go('/invoices/${widget.editInvoiceId}');
+        return;
+      }
+      if (_editing && send) {
+        // Save edits first, then send through the guarded
+        // draft-send path (confirm already shown above).
+        await ref.read(invoicesRepoProvider).updateDraft(
+            widget.editInvoiceId!, _body(send: false));
+        await ref.read(invoicesRepoProvider).sendDraft(
+            widget.editInvoiceId!,
+            emailCustomer: _emailCustomer);
+        if (!mounted) return;
+        _snack('تم حفظ التعديلات وإرسال الفاتورة.');
+        context.go('/invoices/${widget.editInvoiceId}');
+        return;
+      }
       final r = await ref
           .read(invoicesRepoProvider)
           .createInvoice(_body(send: send));
@@ -723,7 +843,9 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
         children: [
           SectionCard(
             icon: Icons.lock_outline,
-            title: 'تعذّر فتح إنشاء فاتورة',
+            title: _editing
+                ? 'تعذّر فتح تعديل المسودة'
+                : 'تعذّر فتح إنشاء فاتورة',
             subtitle: arabicErrorMessage(_error!),
             child: OutlinedButton.icon(
               onPressed: _load,
@@ -746,15 +868,19 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
           child: ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
       children: [
-        const Text('فاتورة جديدة',
+        Text(_editing ? 'تعديل مسودة $_editNumber' : 'فاتورة جديدة',
             style: TextStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.w800,
                 color: BrandColors.navy900)),
         const SizedBox(height: 4),
-        const Text(
-          'احفظها مسودة أو أرسلها بعد مراجعة الملخص. '
-          'الفاتورة المرسلة لا تُرحّل محاسبيًا إلا عند أول دفعة.',
+        Text(
+          _editing
+              ? 'عدّل البنود والعميل والتواريخ ثم احفظ المسودة '
+                  'أو أرسلها بعد مراجعة الملخص. العملة ثابتة '
+                  'كما أُنشئت المسودة.'
+              : 'احفظها مسودة أو أرسلها بعد مراجعة الملخص. '
+                  'الفاتورة المرسلة لا تُرحّل محاسبيًا إلا عند أول دفعة.',
           style: TextStyle(
               color: BrandColors.slate500, height: 1.6, fontSize: 12.5),
         ),
@@ -814,8 +940,10 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
                           currencyNameAr(c['code']))),
                     ),
                 ],
-                onChanged: (v) =>
-                    setState(() => _currency = v ?? _currency),
+                onChanged: _editing
+                    ? null
+                    : (v) => setState(
+                        () => _currency = v ?? _currency),
               ),
               const SizedBox(height: 12),
               _field(_taxRate, 'نسبة الضريبة %',
@@ -1028,11 +1156,12 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
           ),
         ),
         StickySaveBar(
-          label: 'إنشاء وإرسال',
+          label: _editing ? 'حفظ وإرسال' : 'إنشاء وإرسال',
           icon: Icons.send_outlined,
           saving: _saving,
           onPressed: () => _submit(send: true),
-          secondaryLabel: 'حفظ مسودة',
+          secondaryLabel:
+              _editing ? 'حفظ التعديلات' : 'حفظ مسودة',
           onSecondary: () => _submit(send: false),
           trailing: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

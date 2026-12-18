@@ -25,7 +25,12 @@ class _DrawerLink {
   final String label;
   final IconData icon;
   final String route;
-  const _DrawerLink(this.label, this.icon, this.route);
+  // MARSOUD-MOBILE-UX18-01 (item 14, 2026-12-18) — server
+  // access-map key; null = always-safe personal destination.
+  // Links without permission/plan are hidden, not error traps.
+  final String? capKey;
+  const _DrawerLink(this.label, this.icon, this.route,
+      [this.capKey]);
 }
 
 // Mirrors app/templates/base.html:566-575 — the employee sidebar.
@@ -60,22 +65,22 @@ const _drawerGroups = <_DrawerGroup>[
   ]),
   _DrawerGroup('شغلي', [
     _DrawerLink('مهامي', Icons.check_circle_outline, '/tasks'),
-    _DrawerLink('المشاريع', Icons.folder_outlined, '/projects'),
+    _DrawerLink('المشاريع', Icons.folder_outlined, '/projects', 'projects'),
     _DrawerLink('اجتماعاتي', Icons.calendar_month_outlined, '/meetings'),
     _DrawerLink('جدولي', Icons.schedule_outlined, '/schedule'),
   ]),
   _DrawerGroup('عملائي', [
-    _DrawerLink('علاقات العملاء CRM', Icons.people_outline, '/crm'),
-    _DrawerLink('عملائي المحتملين', Icons.track_changes_outlined, '/leads'),
-    _DrawerLink('العملاء', Icons.person_outline, '/customers'),
-    _DrawerLink('واتساب الأعمال', Icons.chat_bubble_outline, '/whatsapp'),
+    _DrawerLink('علاقات العملاء CRM', Icons.people_outline, '/crm', 'crm'),
+    _DrawerLink('عملائي المحتملين', Icons.track_changes_outlined, '/leads', 'leads'),
+    _DrawerLink('العملاء', Icons.person_outline, '/customers', 'customers'),
+    _DrawerLink('واتساب الأعمال', Icons.chat_bubble_outline, '/whatsapp', 'whatsapp'),
   ]),
   _DrawerGroup('شركتي', [
-    _DrawerLink('العقود', Icons.description_outlined, '/contracts'),
-    _DrawerLink('الفواتير', Icons.receipt_long_outlined, '/invoices'),
-    _DrawerLink('الموافقات', Icons.fact_check_outlined, '/approvals'),
-    _DrawerLink('التقارير', Icons.bar_chart_outlined, '/reports'),
-    _DrawerLink('وكلاء مرصود', Icons.smart_toy_outlined, '/agents'),
+    _DrawerLink('العقود', Icons.description_outlined, '/contracts', 'contracts'),
+    _DrawerLink('الفواتير', Icons.receipt_long_outlined, '/invoices', 'invoices'),
+    _DrawerLink('الموافقات', Icons.fact_check_outlined, '/approvals', 'approvals'),
+    _DrawerLink('التقارير', Icons.bar_chart_outlined, '/reports', 'reports'),
+    _DrawerLink('وكلاء مرصود', Icons.smart_toy_outlined, '/agents', 'agents'),
   ]),
   _DrawerGroup('حسابي', [
     _DrawerLink('نظرة عامة', Icons.dashboard_outlined, '/home'),
@@ -508,27 +513,53 @@ class _TopBar extends ConsumerWidget {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  session.activeCompany?.name ?? 'مرصود',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: BrandColors.navy900,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                  ),
+            // Item 14 — tapping the company name in the top bar
+            // opens the company switcher (was buried in drawer).
+            child: InkWell(
+              onTap: session.companies.length > 1
+                  ? () => _pickCompany(context, ref, session)
+                  : null,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 4, vertical: 2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            session.activeCompany?.name ??
+                                'مرصود',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: BrandColors.navy900,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        if (session.companies.length > 1) ...[
+                          const SizedBox(width: 4),
+                          const Icon(Icons.swap_horiz,
+                              size: 15,
+                              color: BrandColors.slate500),
+                        ],
+                      ],
+                    ),
+                    Text(
+                      session.user.name,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: BrandColors.slate500,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
                 ),
-                Text(
-                  session.user.name,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: BrandColors.slate500,
-                    fontSize: 11,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
           // MARSOUD-MOBILE-UX18-01 (item 2) — global search
@@ -740,6 +771,21 @@ class _SideDrawer extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Item 14 — honest drawer: hide destinations the server
+    // access map (role + plan) does not allow. While caps load,
+    // personal destinations stay; gated ones appear when known.
+    final caps = ref.watch(capabilitiesProvider).valueOrNull;
+    bool visible(_DrawerLink l) {
+      if (l.capKey == null) return true;
+      if (caps == null) return false;
+      if (l.capKey == 'crm') {
+        return caps.can('leads') ||
+            caps.can('customers') ||
+            caps.can('whatsapp');
+      }
+      return caps.can(l.capKey!);
+    }
+
     return Drawer(
       backgroundColor: Colors.white,
       child: SafeArea(
@@ -882,7 +928,8 @@ class _SideDrawer extends ConsumerWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
                 children: [
-                  for (final group in _drawerGroups) ...[
+                  for (final group in _drawerGroups)
+                    if (group.links.any(visible)) ...[
                     if (group.label != null)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(8, 16, 8, 6),
@@ -895,7 +942,7 @@ class _SideDrawer extends ConsumerWidget {
                           ),
                         ),
                       ),
-                    for (final link in group.links)
+                    for (final link in group.links.where(visible))
                       _DrawerItem(
                         link: link,
                         active: currentPath == link.route,

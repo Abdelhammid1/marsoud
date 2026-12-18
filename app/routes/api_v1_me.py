@@ -504,6 +504,152 @@ def advance_new():
         return _err(str(e), 400)
 
 
+# ─── My requests: status tracking (item 18) ─────────────────────
+# MARSOUD-MOBILE-UX18-01 (2026-12-18) — «طلباتي وحالتها»: one
+# list of everything the employee submitted (leave / permission
+# / advance / cash+item custody) with plain-Arabic status, the
+# reviewer's note when decided, leave balances, and cancel for
+# a still-pending own request where the model has a CANCELLED
+# state (leave/permission via their services; advance/custody
+# requests have no CANCELLED state, so they are not cancellable
+# here rather than faking a rejection).
+_MY_REQUEST_STATUS_AR = {
+    "PENDING": "بانتظار قرار المدير",
+    "APPROVED": "تمت الموافقة",
+    "REJECTED": "تم الرفض",
+    "CANCELLED": "ألغيتها",
+}
+
+
+def _my_request_row(type_key, label_ar, row, title, subtitle,
+                    can_cancel):
+    status = row.status.value if row.status else None
+    return {
+        "type": type_key,
+        "type_label_ar": label_ar,
+        "id": row.id,
+        "title": title,
+        "subtitle": subtitle,
+        "status": status,
+        "status_label_ar": _MY_REQUEST_STATUS_AR.get(
+            status, status),
+        "review_note": getattr(row, "review_note", None),
+        "reviewed_at": (row.reviewed_at.isoformat()
+                        if getattr(row, "reviewed_at", None)
+                        else None),
+        "created_at": (row.created_at.isoformat()
+                       if row.created_at else None),
+        "can_cancel": bool(can_cancel and status == "PENDING"),
+    }
+
+
+@bp.route("/requests", methods=["GET"])
+def my_requests():
+    emp = _my_employee_or_404()
+    if not emp:
+        return _no_employee()
+    from app.services.currency import currency_name_ar
+    cur = currency_name_ar(g.active_company.base_currency)
+    rows = []
+    for r in (LeaveRequest.query.filter_by(employee_id=emp.id)
+              .order_by(LeaveRequest.created_at.desc())
+              .limit(50).all()):
+        rows.append(_my_request_row(
+            "leave", "إجازة", r,
+            f"إجازة {r.leave_type.name if r.leave_type else ''}",
+            f"{r.start_date.isoformat()} إلى "
+            f"{r.end_date.isoformat()} · "
+            f"{float(r.days_count or 0):g} يوم",
+            can_cancel=True))
+    for r in (LatePermissionRequest.query
+              .filter_by(employee_id=emp.id)
+              .order_by(LatePermissionRequest.created_at.desc())
+              .limit(50).all()):
+        rows.append(_my_request_row(
+            "permission", "استئذان", r, "طلب استئذان",
+            f"{r.request_date.isoformat()} · "
+            f"{float(r.hours_count or 0):g} ساعة",
+            can_cancel=True))
+    for r in (AdvanceRequest.query.filter_by(employee_id=emp.id)
+              .order_by(AdvanceRequest.created_at.desc())
+              .limit(50).all()):
+        rows.append(_my_request_row(
+            "advance", "سلفة", r, "طلب سلفة",
+            f"{float(r.amount or 0):,.2f} {cur}",
+            can_cancel=False))
+    for r in (CashCustodyRequest.query
+              .filter_by(employee_id=emp.id)
+              .order_by(CashCustodyRequest.created_at.desc())
+              .limit(50).all()):
+        rows.append(_my_request_row(
+            "cash_custody", "عهدة نقدية", r, "طلب عهدة نقدية",
+            f"{float(r.amount or 0):,.2f} {cur} · {r.purpose}",
+            can_cancel=False))
+    for r in (ItemCustodyRequest.query
+              .filter_by(employee_id=emp.id)
+              .order_by(ItemCustodyRequest.created_at.desc())
+              .limit(50).all()):
+        rows.append(_my_request_row(
+            "item_custody", "عهدة عينية", r,
+            f"عهدة عينية — {r.item.name if r.item else ''}",
+            r.purpose or "", can_cancel=False))
+    rows.sort(key=lambda x: x["created_at"] or "", reverse=True)
+    balances = LeaveBalance.query.filter_by(
+        employee_id=emp.id, year=date.today().year).all()
+    return jsonify({
+        "requests": rows[:100],
+        "leave_balances": [S.leave_balance_brief(b)
+                           for b in balances],
+    })
+
+
+@bp.route("/requests/<type_key>/<int:req_id>/cancel",
+          methods=["POST"])
+def my_request_cancel(type_key, req_id):
+    """Cancel my own still-pending leave/permission request.
+    Confirm-guarded; decided or other people's requests are
+    refused (employee-scoped query)."""
+    emp = _my_employee_or_404()
+    if not emp:
+        return _no_employee()
+    body = _body()
+    if body.get("confirm") is not True:
+        return _err("يلزم تأكيد صريح قبل إلغاء الطلب", 400,
+                    code="confirmation_required",
+                    summary="إلغاء طلبك المنتظر قرار المدير")
+    if type_key == "leave":
+        row = LeaveRequest.query.filter_by(
+            id=req_id, employee_id=emp.id).first()
+        if row is None:
+            return _err("not_found", 404)
+        if row.status != LeaveRequestStatus.PENDING:
+            return _err("هذا الطلب محسوم بالفعل ولا يمكن إلغاؤه",
+                        422, code="already_decided")
+        from app.services.leave import cancel_leave_request
+        cancel_leave_request(
+            row, reviewer_id=current_user.id,
+            review_note="ألغاه صاحب الطلب من التطبيق")
+    elif type_key == "permission":
+        row = LatePermissionRequest.query.filter_by(
+            id=req_id, employee_id=emp.id).first()
+        if row is None:
+            return _err("not_found", 404)
+        if row.status != PermissionStatus.PENDING:
+            return _err("هذا الطلب محسوم بالفعل ولا يمكن إلغاؤه",
+                        422, code="already_decided")
+        from app.services.violation import (
+            cancel_permission_request)
+        cancel_permission_request(
+            row, reviewer_id=current_user.id,
+            review_note="ألغاه صاحب الطلب من التطبيق")
+    else:
+        return _err(
+            "إلغاء هذا النوع غير متاح من التطبيق — "
+            "اطلبه من مديرك", 422, code="not_cancellable")
+    return jsonify({"ok": True,
+                    "message": "تم إلغاء طلبك."})
+
+
 # ─── Attendance ───────────────────────────────────────────────────────
 @bp.route("/attendance", methods=["GET"])
 def attendance_month():
