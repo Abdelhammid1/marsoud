@@ -73,7 +73,7 @@ class CrmScreen extends ConsumerWidget {
   const CrmScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final counts = ref.watch(_crmCounts).value ?? const {};
+    final counts = ref.watch(_crmCounts).valueOrNull ?? const {};
     String n(String k) =>
         (counts[k] ?? -1) < 0 ? 'افتح للعرض' : '${counts[k]}';
     return _page([
@@ -421,8 +421,8 @@ class MoreScreen extends ConsumerWidget {
   const MoreScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final session = ref.watch(authProvider).value;
-    final caps = ref.watch(capabilitiesProvider).value;
+    final session = ref.watch(authProvider).valueOrNull;
+    final caps = ref.watch(capabilitiesProvider).valueOrNull;
     Widget card(IconData icon, String title, String sub, String route,
             {String? badge}) =>
         Padding(

@@ -76,7 +76,7 @@ class OfflineBanner extends ConsumerWidget {
           ),
           TextButton(
             onPressed: () async {
-              final session = ref.read(authProvider).value;
+              final session = ref.read(authProvider).valueOrNull;
               if (session == null ||
                   session.activeCompanyId == null) {
                 return;

@@ -114,12 +114,32 @@ def check_and_increment(token_id):
 
 
 def _read_count_from_db(token_id, bucket):
+    # MARSOUD-MOBILE-LOGIN-500-01 (2026-12-18) — fail open: a
+    # missing/broken windows table must never 500 every API call
+    # (production lacked the table; the read aborted the session
+    # transaction and poisoned the whole request). Memory stays
+    # authoritative for this worker; migration p146 creates the
+    # table where absent.
     from sqlalchemy import text
-    row = db.session.execute(text(
-        "SELECT count FROM api_token_windows "
-        "WHERE token_id = :t AND window_start_utc = :w"),
-        {"t": token_id, "w": bucket}).first()
-    return int(row[0]) if row else 0
+    try:
+        row = db.session.execute(text(
+            "SELECT count FROM api_token_windows "
+            "WHERE token_id = :t AND window_start_utc = :w"),
+            {"t": token_id, "w": bucket}).first()
+        return int(row[0]) if row else 0
+    except Exception:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        from flask import current_app
+        try:
+            current_app.logger.exception(
+                "rate_limit read failed for token %s; failing open",
+                token_id)
+        except Exception:
+            pass
+        return 0
 
 
 def _upsert_count(token_id, bucket, count):

@@ -25,7 +25,7 @@ class MobileCapabilities {
 
 final capabilitiesProvider =
     FutureProvider.autoDispose<MobileCapabilities>((ref) async {
-  final session = ref.watch(authProvider).value;
+  final session = ref.watch(authProvider).valueOrNull;
   final api = ref.watch(apiClientProvider);
   // MARSOUD-MOBILE-OFFLINE-01 — cached (user+company isolated,
   // 24h) so opening the app offline keeps the same tabs; the

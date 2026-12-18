@@ -14,10 +14,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
-import '../../data/api_client.dart';
 import '../../data/auth_state.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../data/my_account_repository.dart';
+import '../../widgets/error_card.dart';
 import '../../widgets/module_card.dart';
 import '../home/home_shell.dart' show unreadCountProvider;
 
@@ -40,7 +40,7 @@ class DashboardScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final session = ref.watch(authProvider).value;
+    final session = ref.watch(authProvider).valueOrNull;
     final tasksAsync = ref.watch(_tasksSummary);
     final leadsAsync = ref.watch(_leadsSummary);
     final meetingsAsync = ref.watch(_meetingsSummary);
@@ -92,6 +92,22 @@ class DashboardScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 8),
+          if (tasksAsync.hasError ||
+              leadsAsync.hasError ||
+              meetingsAsync.hasError) ...[
+            ErrorCard(
+              error: tasksAsync.error ??
+                  leadsAsync.error ??
+                  meetingsAsync.error,
+              onRetry: () {
+                ref.invalidate(_tasksSummary);
+                ref.invalidate(_leadsSummary);
+                ref.invalidate(_meetingsSummary);
+                ref.invalidate(unreadCountProvider);
+              },
+            ),
+            const SizedBox(height: 12),
+          ],
 
           // KPI grid — 2×2
           GridView.count(
@@ -138,7 +154,7 @@ class DashboardScreen extends ConsumerWidget {
               _KpiTile(
                 icon: Icons.notifications_none,
                 label: 'إشعارات لم تُقرأ',
-                value: (unreadAsync.value ?? 0).toString(),
+                value: (unreadAsync.valueOrNull ?? 0).toString(),
                 accent: BrandColors.red700,
                 onTap: () => context.go('/notifications'),
               ),
@@ -221,9 +237,9 @@ class DashboardScreen extends ConsumerWidget {
               padding: EdgeInsets.symmetric(vertical: 20),
               child: Center(child: CircularProgressIndicator()),
             ),
-            error: (e, _) => Text(
-              e is ApiException ? e.message : e.toString(),
-              style: const TextStyle(color: BrandColors.slate500, fontSize: 12),
+            error: (e, _) => ErrorCard(
+              error: e,
+              onRetry: () => ref.invalidate(_meetingsSummary),
             ),
             data: (m) {
               final meetings =
