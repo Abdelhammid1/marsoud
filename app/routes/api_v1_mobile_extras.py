@@ -1566,7 +1566,7 @@ def meetings_cancel(meeting_id):
         return err
     if _body().get("confirm") is not True:
         return _err("confirmation_required", 400,
-                    summary=f"إلغاء اجتماع «{ce.title}»")
+                    extra={"summary": f"إلغاء اجتماع «{ce.title}»"})
     ce.is_deleted = True
     db.session.commit()
     return jsonify({"ok": True, "cancelled_id": ce.id})
@@ -1608,7 +1608,7 @@ def schedules_list():
     a member of task_schedule_assignees M2M."""
     from app.models.task_schedule import task_schedule_assignees
     my_ids = {
-        row.task_schedule_id
+        row.schedule_id
         for row in db.session.execute(
             task_schedule_assignees.select().where(
                 task_schedule_assignees.c.user_id == current_user.id
@@ -1644,7 +1644,7 @@ def schedule_detail(schedule_id):
     is_assigned = s.assigned_to_id == current_user.id
     is_member = db.session.execute(
         task_schedule_assignees.select().where(
-            (task_schedule_assignees.c.task_schedule_id == s.id) &
+            (task_schedule_assignees.c.schedule_id == s.id) &
             (task_schedule_assignees.c.user_id == current_user.id)
         )
     ).first() is not None
@@ -1666,7 +1666,7 @@ def schedule_toggle(schedule_id):
     is_assigned = s.assigned_to_id == current_user.id
     is_member = db.session.execute(
         task_schedule_assignees.select().where(
-            (task_schedule_assignees.c.task_schedule_id == s.id) &
+            (task_schedule_assignees.c.schedule_id == s.id) &
             (task_schedule_assignees.c.user_id == current_user.id)
         )
     ).first() is not None
@@ -1676,8 +1676,8 @@ def schedule_toggle(schedule_id):
         return _err("forbidden", 403)
     if _body().get("confirm") is not True:
         return _err("confirmation_required", 400,
-                    summary=("إيقاف" if s.active else "تشغيل")
-                    + f" جدولة «{s.title}»")
+                    extra={"summary": ("إيقاف" if s.active else "تشغيل")
+                           + f" جدولة «{s.title}»"})
     s.active = not s.active
     db.session.commit()
     return jsonify({"ok": True, "schedule": _schedule_brief(s)})

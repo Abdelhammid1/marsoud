@@ -583,6 +583,64 @@ class _CustodyDetailSheetState
     setState(() => _receipt = result.files.first);
   }
 
+  /// Attach (or re-attach after a failed upload) a receipt to
+  /// an existing settlement line — no input loss (item 10).
+  Future<void> _attachReceiptToLine(
+      Map<String, dynamic> line) async {
+    final lineId = (line['id'] as num?)?.toInt();
+    if (lineId == null) return;
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
+    );
+    if (result == null || result.files.isEmpty || !mounted) return;
+    final file = result.files.first;
+    if (file.path == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('تأكيد إرفاق الإيصال'),
+        content: Text(
+          'إرفاق «${file.name}» ببند التسوية '
+          '${moneyAr(line['amount'], null)}؟',
+          style: const TextStyle(height: 1.7),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('رجوع')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تأكيد الإرفاق')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(myAccountRepoProvider).uploadCustodyReceipt(
+            widget.custodyId,
+            lineId,
+            filePath: file.path!,
+            filename: file.name,
+          );
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _changed = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تم إرفاق صورة الإيصال بالبند.')));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(arabicErrorMessage(e)),
+          backgroundColor: Colors.red.shade600));
+    }
+  }
+
   Future<void> _submit(Map<String, dynamic> custody) async {
     final amount = parseArabicNumber(_amount.text);
     if (amount == null || amount <= 0) {
@@ -742,12 +800,32 @@ class _CustodyDetailSheetState
                             border: Border.all(
                                 color: BrandColors.slate200),
                           ),
-                          child: Text(
-                            '${moneyAr(line['amount'], custody['currency'])} · '
-                            '${textOr(line['expense_account_name'], 'حساب مصروف')}'
-                            '${hasText(line['receipt_note']) ? '\n${textOr(line['receipt_note'])}' : ''}'
-                            '${hasText(line['created_at']) ? ' · ${relativeDateTimeAr(line['created_at'])}' : ''}',
-                            style: const TextStyle(height: 1.6),
+                          child: Column(
+                            crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${moneyAr(line['amount'], custody['currency'])} · '
+                                '${textOr(line['expense_account_name'], 'حساب مصروف')}'
+                                '${hasText(line['receipt_note']) ? '\n${textOr(line['receipt_note'])}' : ''}'
+                                '${hasText(line['created_at']) ? ' · ${relativeDateTimeAr(line['created_at'])}' : ''}',
+                                style:
+                                    const TextStyle(height: 1.6),
+                              ),
+                              if (open)
+                                TextButton.icon(
+                                  onPressed: _busy
+                                      ? null
+                                      : () =>
+                                          _attachReceiptToLine(
+                                              line),
+                                  icon: const Icon(
+                                      Icons.attach_file,
+                                      size: 18),
+                                  label: const Text(
+                                      'إرفاق صورة إيصال'),
+                                ),
+                            ],
                           ),
                         ),
                     if (open) ...[
