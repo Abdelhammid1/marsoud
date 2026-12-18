@@ -194,6 +194,13 @@ class Company(db.Model):
         db.DateTime, nullable=True)
     whatsapp_starter_superadmin_disabled = db.Column(
         db.Boolean, default=False, nullable=False)
+    # MARSOUD-REALTIME-SPEED-01 (Abdelhamid 2026-12-18) — company
+    # change feed (mobile realtime polling): company on/off +
+    # platform kill switch the company cannot override.
+    change_feed_enabled = db.Column(
+        db.Boolean, default=True, nullable=False)
+    change_feed_superadmin_disabled = db.Column(
+        db.Boolean, default=False, nullable=False)
     whatsapp_suggested_tags_json = db.Column(db.Text, nullable=True)
     def whatsapp_suggested_tags(self):
         import json as _json

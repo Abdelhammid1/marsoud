@@ -8,7 +8,7 @@ comparison to dodge timing attacks.
 import hashlib
 import hmac
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional, Tuple
 
 from app import db
@@ -45,21 +45,37 @@ def generate_token(user, name: str) -> Tuple[str, ApiToken]:
     return raw, row
 
 
+# MARSOUD-REALTIME-SPEED-01 (Abdelhamid 2026-12-18) — last_used_at is
+# stamped at most once per 5 minutes per token instead of a commit on
+# every request (twice, via request_loader + blueprint guard).
+LAST_USED_THROTTLE = timedelta(minutes=5)
+
+
 def verify_token(raw: Optional[str]) -> Optional[ApiToken]:
     """Resolve a raw bearer token to its ApiToken row, or None if it's
     missing/invalid/revoked. Uses constant-time hash comparison via
     `hmac.compare_digest` so the lookup can't be timed.
 
-    On success, bumps `last_used_at` (best-effort — failure here doesn't
-    deny the request).
+    Revocation/expiry stay immediate: the DB row is read on every
+    request. Within ONE request the verified row is reused from `g`
+    (keyed by the request environ identity + token hash, so a reused
+    app_context in tests can never leak a verdict into the next
+    request) — request_loader and the blueprint guard no longer
+    verify (and write) twice.
     """
     if not raw or not raw.startswith(TOKEN_PREFIX):
         return None
     expected = _hash(raw)
-    # Index lookup is fine — SHA-256 collisions are infeasible, and the
-    # column has a unique index. We still constant-time compare the
-    # retrieved hash to defeat any clever timing variance in the storage
-    # layer.
+    cache_key = None
+    try:
+        from flask import g, has_request_context, request
+        if has_request_context():
+            cache_key = (id(request.environ), expected)
+            cached = getattr(g, "_verified_api_token", None)
+            if cached is not None and cached[0] == cache_key:
+                return cached[1]
+    except Exception:
+        cache_key = None
     tok = ApiToken.query.filter_by(token_hash=expected).first()
     if not tok:
         return None
@@ -71,11 +87,21 @@ def verify_token(raw: Optional[str]) -> Optional[ApiToken]:
         return None
     if not tok.user or not tok.user.is_active:
         return None
-    try:
-        tok.last_used_at = datetime.utcnow()
-        db.session.commit()
-    except Exception:
-        db.session.rollback()
+    now = datetime.utcnow()
+    if tok.last_used_at is None or \
+            now - tok.last_used_at >= LAST_USED_THROTTLE:
+        try:
+            tok.last_used_at = now
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+    if cache_key is not None:
+        try:
+            from flask import g
+            g._verified_api_token = (cache_key, tok)
+            g.api_token_id = tok.id
+        except Exception:
+            pass
     return tok
 
 

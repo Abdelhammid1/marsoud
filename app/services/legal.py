@@ -26,12 +26,21 @@ DEFAULT_PRIVACY_HTML = (
 
 
 def _get(key, default):
+    # MARSOUD-REALTIME-SPEED-01 — the terms guard runs on every
+    # authenticated request; cache the setting 60s (invalidated by
+    # _set below so a superadmin publish applies immediately here).
+    from app.services import perf_cache
+    cache_key = f"legal:{key}"
+    cached = perf_cache.get(cache_key)
+    if cached is not None:
+        return cached
     try:
         from app.models import PlatformSetting
         row = PlatformSetting.query.filter_by(key=key).first()
-        return row.value if row and row.value else default
+        value = row.value if row and row.value else default
     except Exception:
         return default
+    return perf_cache.set(cache_key, value, 60)
 
 
 def has_published_legal():
@@ -39,12 +48,17 @@ def has_published_legal():
     /admin/legal. When False, the middleware skips the terms nag —
     otherwise every audit fixture + every new install would be
     redirected to /re-accept-terms on the very first request."""
+    from app.services import perf_cache
+    cached = perf_cache.get("legal:has_published")
+    if cached is not None:
+        return cached
     try:
         from app.models import PlatformSetting
-        return PlatformSetting.query.filter_by(
+        value = PlatformSetting.query.filter_by(
             key="terms_content_html").first() is not None
     except Exception:
         return False
+    return perf_cache.set("legal:has_published", value, 60)
 
 
 # MARSOUD-CONSENT-AUDIT-LOG (Abdelhamid 2026-07-22) — append-only
@@ -116,6 +130,8 @@ def users_missing_current_version():
 
 
 def _set(key, value):
+    from app.services import perf_cache
+    perf_cache.invalidate("legal:")
     from app.models import PlatformSetting
     row = PlatformSetting.query.filter_by(key=key).first()
     if row:

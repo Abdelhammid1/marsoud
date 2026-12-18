@@ -246,7 +246,8 @@ def reject_advance_request(req, *, reviewer_id, review_note=None):
     if emp and emp.user_id:
         _notify(emp.user_id, req.company_id,
                 title=f"تم رفض طلب السلفة ({float(req.amount):.2f})",
-                body=(review_note or "").strip() or None)
+                body=(review_note or "").strip() or None,
+                kind="APPROVAL_DECIDED")
     return req
 
 
@@ -407,12 +408,13 @@ def repayments_for(advance_id):
 
 
 # ─── Notifications ──────────────────────────────────────────────────────
-def _notify(user_id, company_id, *, title, body=None, link_url=None):
+def _notify(user_id, company_id, *, title, body=None, link_url=None,
+            kind=None):
     try:
         from app.services.opsflow_extras import notify
         from app.models import NotificationKind
         notify(user_id, company_id=company_id,
-               kind=NotificationKind.TASK_ASSIGNED,
+               kind=kind or NotificationKind.APPROVAL_REQUESTED,
                title=title, body=body, link_url=link_url)
     except Exception:
         from flask import current_app
@@ -428,7 +430,8 @@ def _notify_employee(adv, *, title, body=None):
         link = url_for("portal_emp.account") + "#advances"
     except Exception:
         link = None
-    _notify(emp.user_id, adv.company_id, title=title, body=body, link_url=link)
+    _notify(emp.user_id, adv.company_id, title=title, body=body,
+            link_url=link, kind="APPROVAL_DECIDED")
 
 
 def _notify_approvers(req):

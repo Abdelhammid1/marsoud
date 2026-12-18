@@ -15,7 +15,8 @@ Checks (4 scenarios from the ticket + 1 concurrent edge case):
   5. Concurrent requests via threads never exceed the limit
      (race-condition edge case from the ticket).
   6. Config change: bumping api_rate_limit_per_minute takes effect
-     on the very next request.
+     after cache invalidation (MARSOUD-REALTIME-SPEED-01: the value
+     is cached 60s; the superadmin settings screen invalidates).
   7. 429 response carries Retry-After header + retry_after_seconds
      in the JSON body.
 """
@@ -287,9 +288,11 @@ def _():
     client = current_app.test_client()
     r = client.get("/api/v1/ping", headers=headers); assert r.status_code == 200
     r = client.get("/api/v1/ping", headers=headers); assert r.status_code == 429
-    # Bump the cap up.
+    # Bump the cap up (superadmin screen invalidates the 60s cache).
     _set_setting_raw("api_rate_limit_per_minute", "50")
     db.session.commit()
+    from app.services.rate_limit import invalidate_limit_cache
+    invalidate_limit_cache()
     r = client.get("/api/v1/ping", headers=headers)
     assert r.status_code == 200, \
         f"post-bump: {r.status_code} (limit didn't reload)"

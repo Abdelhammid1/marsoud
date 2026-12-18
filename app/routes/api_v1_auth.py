@@ -431,11 +431,14 @@ def legal_content():
     except Exception:
         terms_html = ""
         privacy_html = ""
-    return jsonify({
+    # MARSOUD-REALTIME-SPEED-01 — 108KB of legal text revalidated
+    # with ETag/304 instead of re-sent on every open.
+    from app.services.http_cache import etag_jsonify
+    return etag_jsonify({
         "terms_version": get_terms_version(),
         "terms_html": terms_html,
         "privacy_html": privacy_html,
-    })
+    }, max_age=3600)
 
 
 # ─── Logout ───────────────────────────────────────────────────────────

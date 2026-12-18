@@ -27,6 +27,10 @@ class Config:
         "DATABASE_URL", f"sqlite:///{basedir / 'instance' / 'ledgeros.db'}"
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # MARSOUD-REALTIME-SPEED-01 — opt-in Server-Timing header +
+    # per-request query count (app/__init__.py). Off by default.
+    MARSOUD_SERVER_TIMING = os.environ.get(
+        "MARSOUD_SERVER_TIMING", "0") == "1"
     SQLALCHEMY_ENGINE_OPTIONS = (
         {
             "pool_pre_ping": True,

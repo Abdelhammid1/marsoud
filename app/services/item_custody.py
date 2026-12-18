@@ -273,7 +273,8 @@ def reject_item_request(req, *, reviewer_id, review_note=None):
         if user_id:
             _notify(user_id, req.company_id,
                      title=f"تم رفض طلب عهدة العنصر «{req.item.name}»",
-                     body=(review_note or "").strip() or None)
+                     body=(review_note or "").strip() or None,
+                     kind="APPROVAL_DECIDED")
     return req
 
 
@@ -616,12 +617,13 @@ def sweep_long_active_custodies(company_id, *, threshold_days=90):
 # ═══════════════════════════════════════════════════════════════
 # Notifications
 # ═══════════════════════════════════════════════════════════════
-def _notify(user_id, company_id, *, title, body=None, link_url=None):
+def _notify(user_id, company_id, *, title, body=None, link_url=None,
+            kind=None):
     try:
         from app.services.opsflow_extras import notify
         from app.models import NotificationKind
         notify(user_id, company_id=company_id,
-               kind=NotificationKind.TASK_ASSIGNED,
+               kind=kind or NotificationKind.APPROVAL_REQUESTED,
                title=title, body=body, link_url=link_url)
     except Exception:
         from flask import current_app
@@ -640,7 +642,8 @@ def _notify_holder(custody, *, title, body=None):
     except Exception:
         link = None
     _notify(emp.user_id, custody.company_id,
-             title=title, body=body, link_url=link)
+             title=title, body=body, link_url=link,
+             kind="APPROVAL_DECIDED")
 
 
 def _notify_approvers(req):

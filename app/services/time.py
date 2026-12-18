@@ -5,12 +5,32 @@ runs in server time, but date-sensitive logic (recurring journals, reminders)
 should evaluate "today" in the company's timezone so a 9 PM Riyadh tick on the
 last day of the month doesn't accidentally roll into the next month.
 """
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 try:
     from zoneinfo import ZoneInfo
 except ImportError:
     # Py < 3.9 fallback — shouldn't happen, project pins 3.9+
     ZoneInfo = None
+
+
+def iso_utc(value):
+    """MARSOUD-REALTIME-SPEED-01 (Abdelhamid 2026-12-18) — serialize a
+    stored timestamp for the API with an EXPLICIT timezone.
+
+    Storage convention is naive UTC everywhere. A naive ISO string
+    (``2026-12-18T11:00:00``) is parsed by Dart's DateTime.parse as
+    LOCAL time, so a just-created row rendered «منذ 3 ساعات» in
+    Asia/Riyadh. Datetimes therefore always leave as UTC with ``Z``;
+    plain dates stay plain ``YYYY-MM-DD`` (a due date is a calendar
+    day, not an instant). Aware datetimes are converted to UTC.
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value.isoformat() + "Z"
+    return value.isoformat()
 
 
 def today_in_company_tz(company):

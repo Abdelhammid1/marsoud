@@ -416,7 +416,7 @@ def leave_new():
             ).fetchall()
             for r in rows:
                 notify(r.user_id, company_id=emp.company_id,
-                       kind=NotificationKind.TASK_ASSIGNED,
+                       kind=NotificationKind.APPROVAL_REQUESTED,
                        title=f"🌴 طلب إجازة جديد: {emp.name}",
                        body=f"{req.leave_type.name} — {req.days_count} يوم",
                        link_url="/hr/leave-requests")
@@ -534,11 +534,8 @@ def _my_request_row(type_key, label_ar, row, title, subtitle,
         "status_label_ar": _MY_REQUEST_STATUS_AR.get(
             status, status),
         "review_note": getattr(row, "review_note", None),
-        "reviewed_at": (row.reviewed_at.isoformat()
-                        if getattr(row, "reviewed_at", None)
-                        else None),
-        "created_at": (row.created_at.isoformat()
-                       if row.created_at else None),
+        "reviewed_at": S.iso(getattr(row, "reviewed_at", None)),
+        "created_at": S.iso(row.created_at),
         "can_cancel": bool(can_cancel and status == "PENDING"),
     }
 
@@ -775,12 +772,35 @@ def attendance_checkout():
 def daily_reports_list():
     emp = _my_employee_or_404()
     if not emp:
-        return _no_employee()
-    rows = EmployeeDailyReport.query.filter_by(
-        employee_id=emp.id,
-    ).order_by(EmployeeDailyReport.report_date.desc()).all()
+        # MARSOUD-REALTIME-SPEED-01 — an owner/admin without an
+        # Employee row in this company used to get a bare 404
+        # (no_employee_record) and the screen looked broken. Daily
+        # reports are per-employee; say so plainly with an empty,
+        # guided list instead of an error.
+        return jsonify({
+            "count": 0,
+            "reports": [],
+            "has_employee_record": False,
+            "message_ar": "التقارير اليومية مرتبطة بسجل موظف، "
+                          "وحسابك غير مربوط بسجل موظف في هذه "
+                          "الشركة. اربط حسابك بسجل موظف من "
+                          "إعدادات الموظفين على الويب لتظهر "
+                          "تقاريرك هنا.",
+        })
+    try:
+        limit = min(max(int(request.args.get("limit", 60)), 1), 200)
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        limit, offset = 60, 0
+    base = EmployeeDailyReport.query.filter_by(employee_id=emp.id)
+    total = base.count()
+    rows = (base.order_by(EmployeeDailyReport.report_date.desc())
+            .offset(offset).limit(limit).all())
     return jsonify({
         "count": len(rows),
+        "total": total,
+        "limit": limit, "offset": offset,
+        "has_employee_record": True,
         "reports": [S.daily_report_brief(r) for r in rows],
     })
 
@@ -888,9 +908,7 @@ def _custody_detail_payload(c):
                 or line.expense_account.name
                 if getattr(line, "expense_account", None) else None),
             "receipt_note": line.receipt_note,
-            "created_at": (line.created_at.isoformat()
-                           if getattr(line, "created_at", None)
-                           else None),
+            "created_at": S.iso(getattr(line, "created_at", None)),
         } for line in (c.settlement_lines or [])],
         "expense_accounts": [{
             "id": a.id,

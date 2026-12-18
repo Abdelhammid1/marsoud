@@ -37,6 +37,11 @@ def _err(msg, status=400):
     return r
 
 
+def _iso(dt):
+    from app.services.time import iso_utc
+    return iso_utc(dt)
+
+
 def _body():
     return request.get_json(silent=True) or request.form or {}
 
@@ -58,12 +63,8 @@ def list_my_tokens():
                 "id": t.id,
                 "platform": t.platform,
                 "device_label": t.device_label,
-                "last_used_at":
-                    t.last_used_at.isoformat()
-                    if t.last_used_at else None,
-                "created_at":
-                    t.created_at.isoformat()
-                    if t.created_at else None,
+                "last_used_at": _iso(t.last_used_at),
+                "created_at": _iso(t.created_at),
             }
             for t in rows
         ],

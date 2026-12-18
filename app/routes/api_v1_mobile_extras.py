@@ -48,29 +48,49 @@ def _err(msg, status=400, extra=None):
     return r
 
 
+def _iso(dt):
+    from app.services.time import iso_utc
+    return iso_utc(dt)
+
+
 def _body():
     return request.get_json(silent=True) or request.form or {}
 
 
 def _parse_dt(raw):
-    """ISO-8601 or 'YYYY-MM-DD HH:MM' → datetime, or None."""
+    """ISO-8601 or 'YYYY-MM-DD HH:MM' → naive UTC datetime, or None.
+
+    MARSOUD-REALTIME-SPEED-01 — storage is naive UTC. An aware input
+    (``Z``/offset) is converted to UTC; a naive input is what the
+    user picked on the phone, i.e. company-local wall time, and goes
+    through to_utc_from_company exactly like the web forms. The old
+    code stored naive local as-is (3h late in Riyadh) and returned
+    aware datetimes into naive columns.
+    """
     if not raw:
         return None
     s = str(raw).strip()
     if not s:
         return None
+    parsed = None
     for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M",
                 "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M",
                 "%Y-%m-%d"):
         try:
-            return datetime.strptime(s, fmt)
+            parsed = datetime.strptime(s, fmt)
+            break
         except ValueError:
             continue
-    # Also accept "2026-08-18T12:34:56Z"
-    try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00"))
-    except (ValueError, AttributeError):
-        return None
+    if parsed is None:
+        try:
+            parsed = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        except (ValueError, AttributeError):
+            return None
+    if parsed.tzinfo is not None:
+        from datetime import timezone
+        return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    from app.services.time import to_utc_from_company
+    return to_utc_from_company(parsed, g.get("active_company"))
 
 
 def _abs_doc_url(rel):
@@ -104,14 +124,12 @@ def _lead_brief(lead):
             lead.status.badge_class if lead.status else None,
         "assigned_to_id": lead.assigned_to_id,
         "next_meeting":
-            lead.next_meeting.isoformat()
-            if lead.next_meeting else None,
+            _iso(lead.next_meeting),
         "expected_value":
             float(lead.expected_value)
             if lead.expected_value is not None else None,
         "created_at":
-            lead.created_at.isoformat()
-            if lead.created_at else None,
+            _iso(lead.created_at),
     }
 
 
@@ -131,11 +149,9 @@ def _lead_activity_brief(a, attachments=None):
         "body": a.body,
         "outcome": getattr(a, "outcome", None),
         "activity_date":
-            a.activity_date.isoformat()
-            if a.activity_date else None,
+            _iso(a.activity_date),
         "follow_up_date":
-            a.follow_up_date.isoformat()
-            if a.follow_up_date else None,
+            _iso(a.follow_up_date),
         "attachments": [
             {
                 "id": d.id,
@@ -160,7 +176,7 @@ def _lead_event_brief(ev):
             ev.to_status.label_ar if ev.to_status else None,
         "note": ev.note,
         "created_at":
-            ev.created_at.isoformat() if ev.created_at else None,
+            _iso(ev.created_at),
     }
 
 
@@ -176,7 +192,8 @@ def leads_stages():
     """Return every LeadStatus value with its Arabic label + badge
     class so the mobile UI can render filter chips + a status
     picker without hard-coding the enum."""
-    return jsonify({
+    from app.services.http_cache import etag_jsonify
+    return etag_jsonify({
         "stages": [
             {
                 "code": s.value,
@@ -185,7 +202,7 @@ def leads_stages():
             }
             for s in LeadStatus
         ]
-    })
+    }, max_age=3600)
 
 
 @leads_bp.route("", methods=["POST"])
@@ -685,19 +702,20 @@ def lead_options():
         rows = db.session.execute(
             user_companies.select().where(
                 user_companies.c.company_id == cid)).fetchall()
-        seen = set()
-        for r in rows:
-            if r.user_id in seen:
-                continue
-            seen.add(r.user_id)
-            u = db.session.get(User, r.user_id)
-            if u and u.is_active:
+        user_ids = list(dict.fromkeys(r.user_id for r in rows))
+        users = {u.id: u for u in User.query.filter(
+            User.id.in_(user_ids),
+            User.is_active.is_(True)).all()} if user_ids else {}
+        for uid in user_ids:
+            u = users.get(uid)
+            if u:
                 reps.append({"id": u.id,
                              "name": getattr(u, "full_name", None)
                              or getattr(u, "name", "")})
     except Exception:
         reps = []
-    return jsonify({
+    from app.services.http_cache import etag_jsonify
+    return etag_jsonify({
         "systems": active_labels(cid, "system"),
         "industries": active_labels(cid, "industry"),
         "idea_stages": active_labels(cid, "idea_stage"),
@@ -708,7 +726,7 @@ def lead_options():
                     for m in LeadSource],
         "campaigns": campaigns,
         "reps": reps,
-    })
+    }, max_age=300)
 
 
 @leads_bp.route("/dup-check", methods=["GET"])
@@ -769,8 +787,7 @@ def lead_actions(lead_id):
                      "name": getattr(c.user, "full_name", None)
                      or getattr(c.user, "name", "") if c.user else ""},
             "content": c.content,
-            "created_at": c.created_at.isoformat()
-            if c.created_at else None,
+            "created_at": _iso(c.created_at),
         } for c in rows]
     except Exception:
         comments = []
@@ -813,8 +830,7 @@ def lead_actions(lead_id):
                 "url": _abs_doc_url(doc.file_path),
                 "mimetype": doc.mimetype,
                 "size_bytes": doc.size_bytes,
-                "created_at": (doc.created_at.isoformat()
-                               if doc.created_at else None),
+                "created_at": _iso(doc.created_at),
             })
         sums = p19.get("sums", {}).get(kind) or {}
         file_kinds.append({
@@ -839,8 +855,7 @@ def lead_actions(lead_id):
             "id": f.id,
             "template_id": f.template_id,
             "template_name": (f.template.name if f.template else None),
-            "scheduled_at": (f.scheduled_at.isoformat()
-                             if f.scheduled_at else None),
+            "scheduled_at": (_iso(f.scheduled_at)),
             "status": f.status,
             "status_label_ar": f.status_label_ar,
         } for f in rows]
@@ -867,8 +882,8 @@ def lead_actions(lead_id):
             "level": ns["level"], "last_days": ns["last_days"],
             "follow_up_days": ns["fu_days"],
             "follow_up_overdue": ns["fu_overdue"],
-            "follow_up_date": ns["fu"].isoformat() if ns["fu"] else None,
-            "meeting": ns["meeting"].isoformat() if ns["meeting"] else None,
+            "follow_up_date": _iso(ns["fu"]),
+            "meeting": _iso(ns["meeting"]),
         },
         "whatsapp_suggestion": (
             {"kind": wa_kind, "text": wa_text} if wa_text else None),
@@ -1031,7 +1046,7 @@ def lead_whatsapp_followup_create(lead_id):
     return jsonify({"ok": True, "followup": {
         "id": row.id, "status": row.status,
         "status_label_ar": row.status_label_ar,
-        "scheduled_at": row.scheduled_at.isoformat(),
+        "scheduled_at": _iso(row.scheduled_at),
     }}), 201
 
 
@@ -1133,7 +1148,7 @@ def lead_followup(lead_id):
     latest.follow_up_date = when
     db.session.commit()
     return jsonify({"ok": True,
-                    "follow_up_date": when.isoformat()})
+                    "follow_up_date": _iso(when)})
 
 
 @leads_bp.route("/<int:lead_id>", methods=["PUT", "PATCH"])
@@ -1364,9 +1379,9 @@ def _calendar_event_brief(ce):
         "title": ce.title,
         "description": ce.description,
         "starts_at":
-            ce.starts_at.isoformat() if ce.starts_at else None,
+            _iso(ce.starts_at),
         "ends_at":
-            ce.ends_at.isoformat() if ce.ends_at else None,
+            _iso(ce.ends_at),
         "location": ce.location,
         "lead_id": None,
         "created_by_id": ce.created_by_id,
@@ -1386,8 +1401,7 @@ def _lead_meeting_brief(activity):
         "title": activity.subject or "اجتماع مع عميل محتمل",
         "description": activity.body,
         "starts_at":
-            activity.activity_date.isoformat()
-            if activity.activity_date else None,
+            _iso(activity.activity_date),
         "ends_at": None,
         "location": None,
         "lead_id": activity.lead_id,

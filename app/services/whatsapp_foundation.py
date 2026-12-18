@@ -262,12 +262,28 @@ def _notify_inbound(integration, conversation, body, new_lead=None):
         recipients = []
         if conversation.assigned_to_id:
             recipients.append(conversation.assigned_to_id)
-        elif conversation.lead is not None:
+        elif conversation.lead is not None and \
+                conversation.lead.assigned_to_id:
             recipients.append(conversation.lead.assigned_to_id)
         if not recipients:
-            uid = resolve_assignee(integration)
-            if uid:
-                recipients.append(uid)
+            # MARSOUD-REALTIME-SPEED-01 — unassigned conversation:
+            # alert EVERY whatsapp.view_all holder (owner/admin/ceo/
+            # sales_manager), not one arbitrary member. Previously a
+            # single resolve_assignee fallback (possibly a role with
+            # no WhatsApp access) was the only person pinged.
+            from app.models.user import user_companies
+            rows = db.session.execute(
+                user_companies.select().where(
+                    user_companies.c.company_id
+                    == integration.company_id,
+                    user_companies.c.role.in_(
+                        ("owner", "admin", "ceo",
+                         "sales_manager")))).fetchall()
+            recipients.extend(r.user_id for r in rows)
+            if not recipients:
+                uid = resolve_assignee(integration)
+                if uid:
+                    recipients.append(uid)
         for uid in dict.fromkeys(r for r in recipients if r):
             notify(uid, company_id=integration.company_id,
                    kind="WHATSAPP_MESSAGE",

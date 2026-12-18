@@ -46,19 +46,31 @@ def list_():
         limit = min(200, max(1, int(request.args.get("limit", 50))))
     except (TypeError, ValueError):
         limit = 50
+    # MARSOUD-REALTIME-SPEED-01 — cursor paging (?before_id=) +
+    # total/unread in ONE conditional-aggregate query.
+    before_id = request.args.get("before_id", type=int)
     q = _base_query()
     if unread_only:
         q = q.filter(Notification.read_at.is_(None))
-    rows = q.order_by(Notification.created_at.desc()).limit(limit).all()
-    # MARSOUD-MOBILE-UX18-01 (item 13, 2026-12-18) — the mobile
-    # filter chips («الكل / غير مقروء») and «تحديد الكل كمقروء»
-    # need the real unread total, not just this page's count.
-    unread_total = (_base_query()
-                    .filter(Notification.read_at.is_(None)).count())
+    if before_id:
+        q = q.filter(Notification.id < before_id)
+    rows = (q.order_by(Notification.created_at.desc(),
+                       Notification.id.desc())
+            .limit(limit + 1).all())
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    from sqlalchemy import case, func
+    total, unread_total = _base_query().with_entities(
+        func.count(Notification.id),
+        func.coalesce(func.sum(case(
+            (Notification.read_at.is_(None), 1), else_=0)), 0),
+    ).one()
     return jsonify({
         "count": len(rows),
-        "total": _base_query().count(),
-        "unread_count": unread_total,
+        "total": int(total or 0),
+        "unread_count": int(unread_total or 0),
+        "has_more": has_more,
+        "oldest_id": rows[-1].id if rows else None,
         "items": [S.notification_brief(n) for n in rows],
     })
 

@@ -490,7 +490,7 @@ def leave_new():
             ).fetchall()
             for r in rows:
                 notify(r.user_id, company_id=emp.company_id,
-                       kind=NotificationKind.TASK_ASSIGNED,
+                       kind=NotificationKind.APPROVAL_REQUESTED,
                        title=f"🌴 طلب إجازة جديد: {emp.name}",
                        body=f"{lt.name} — {days} يوم",
                        # Was url_for("leave.requests") — no such blueprint,
@@ -561,7 +561,7 @@ def permission_new():
             ).fetchall()
             for r in rows:
                 notify(r.user_id, company_id=emp.company_id,
-                       kind=NotificationKind.TASK_ASSIGNED,
+                       kind=NotificationKind.APPROVAL_REQUESTED,
                        title=f"🕐 طلب استئذان جديد: {emp.name}",
                        body=f"{req_date.isoformat()} — "
                             f"{request.form.get('hours_count')} ساعة",

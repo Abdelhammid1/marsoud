@@ -33,17 +33,27 @@ _MEM_LOCK = threading.Lock()
 
 
 def _limit_per_minute():
-    """MARSOUD-API-RATE-LIMIT — reads platform_settings each call so
-    Ibrahim can retune from /admin/subscription-settings without a
-    restart. The lookup is cheap (indexed key) but callers should
-    cache when doing bulk work."""
+    """MARSOUD-REALTIME-SPEED-01 — platform_settings value cached 60s
+    (was a DB read on every API request). A superadmin retune takes
+    effect within a minute, or immediately where the settings screen
+    calls invalidate_limit_cache()."""
+    from app.services import perf_cache
+    cached = perf_cache.get("api_rate_limit_per_minute")
+    if cached is not None:
+        return cached
     from app.services.subscription import _get_setting_raw
     raw = _get_setting_raw("api_rate_limit_per_minute")
+    limit = DEFAULT_LIMIT_PER_MINUTE
     if raw and raw.strip().isdigit():
         n = int(raw)
         if 1 <= n <= 100_000:
-            return n
-    return DEFAULT_LIMIT_PER_MINUTE
+            limit = n
+    return perf_cache.set("api_rate_limit_per_minute", limit, 60)
+
+
+def invalidate_limit_cache():
+    from app.services import perf_cache
+    perf_cache.invalidate("api_rate_limit_per_minute")
 
 
 def _bucket_start_utc(now=None):
@@ -79,15 +89,13 @@ def check_and_increment(token_id):
 
     with entry["lock"]:
         # Reset if the bucket rolled over since we last saw this token.
-        if entry["start"] != bucket:
+        # Seed from DB once per bucket (another worker may have
+        # counted here); the old code re-read when count==0, i.e. a
+        # second read on the first request of every minute.
+        if entry["start"] != bucket or not entry.get("seeded"):
             entry["start"] = bucket
-            entry["count"] = 0
-            # Also seed from DB (another worker may have counted here).
             entry["count"] = _read_count_from_db(token_id, bucket)
-
-        # Cold start / first request after restart: reconcile with DB.
-        if entry["count"] == 0:
-            entry["count"] = _read_count_from_db(token_id, bucket)
+            entry["seeded"] = True
 
         if entry["count"] >= limit:
             # Refuse. Compute how long until the next bucket opens.
@@ -95,9 +103,13 @@ def check_and_increment(token_id):
             return False, max(1, retry)
 
         entry["count"] += 1
-        # Write-through: fire-and-forget upsert. Uses a fresh short-
-        # lived connection so a slow DB doesn't block the counter
-        # update (memory is still authoritative for THIS worker).
+        # MARSOUD-REALTIME-SPEED-01 — write-through throttled: persist
+        # every 10th hit and the hit that reaches the limit, instead
+        # of a DB write transaction on every request. Memory stays
+        # authoritative for this worker; cross-worker/restart counts
+        # are approximate within <10, which the limiter already was.
+        if entry["count"] % 10 != 0 and entry["count"] < limit:
+            return True, None
         try:
             _upsert_count(token_id, bucket, entry["count"])
         except Exception:
@@ -162,3 +174,4 @@ def reset_memory():
     between checks. Not for production callers."""
     with _MEM_LOCK:
         _MEM.clear()
+    invalidate_limit_cache()

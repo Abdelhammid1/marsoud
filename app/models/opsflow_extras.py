@@ -116,6 +116,12 @@ class NotificationKind(str, enum.Enum):
     # MARSOUD-WHATSAPP-AI-01 (batch 4) — smart-reply draft ready /
     # handoff to a human / angry-customer escalation / quota stop.
     WHATSAPP_AI = "WHATSAPP_AI"
+    # MARSOUD-REALTIME-SPEED-01 — approvals had no kind of their own
+    # and borrowed TASK_ASSIGNED, so Push could not route/invalidate
+    # the approvals surface. Requested = waiting on a decider;
+    # decided = outcome back to the requester.
+    APPROVAL_REQUESTED = "APPROVAL_REQUESTED"
+    APPROVAL_DECIDED = "APPROVAL_DECIDED"
 
 
 class Notification(db.Model):

@@ -2263,6 +2263,52 @@ def budgets_toggle(company_id):
     return redirect(url_for("superadmin.budgets_index"))
 
 
+# ─── MARSOUD-REALTIME-SPEED-01 (Abdelhamid 2026-12-18) ─────────
+# Superadmin layer for the company change feed: cross-company state,
+# row counters, platform kill switch per company.
+@bp.route("/change-feed")
+@login_required
+@superadmin_required
+def change_feed_index():
+    from app.services.change_log import superadmin_overview
+    rows = superadmin_overview()
+    stats = {
+        "companies": len(rows),
+        "enabled": sum(1 for r in rows if r["enabled"]
+                       and not r["superadmin_disabled"]),
+        "disabled": sum(1 for r in rows if r["superadmin_disabled"]),
+        "rows": sum(r["rows"] for r in rows),
+    }
+    return render_template("admin/change_feed.html",
+                           rows=rows, stats=stats)
+
+
+@bp.route("/change-feed/<int:company_id>/toggle", methods=["POST"])
+@login_required
+@superadmin_required
+def change_feed_toggle(company_id):
+    from app.models import Company
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.change_feed_index"))
+    company.change_feed_superadmin_disabled = not bool(
+        company.change_feed_superadmin_disabled)
+    db.session.commit()
+    from app.services.change_log import invalidate_company
+    invalidate_company(company_id)
+    log_platform_action(
+        "change_feed_toggle", target_company_id=company_id,
+        actor_id=current_user.id,
+        details=("disabled" if company.change_feed_superadmin_disabled
+                 else "enabled"))
+    flash(f"قناة تحديثات شركة {company.name}: "
+          + ("موقوفة من المنصة"
+             if company.change_feed_superadmin_disabled else "مسموحة"),
+          "success")
+    return redirect(url_for("superadmin.change_feed_index"))
+
+
 # ─── MARSOUD-CLIENT-PORTAL-UNIFIED-01 (Abdelhamid 2026-12-17) ──────
 # Superadmin layer: every company's client-portal state (linked
 # client accounts, pending invites, open client-support tickets,
@@ -2955,6 +3001,8 @@ def subscription_settings():
         if rate_raw.isdigit() and 1 <= int(rate_raw) <= 100_000:
             from app.services.subscription import _set_setting_raw
             _set_setting_raw("api_rate_limit_per_minute", str(int(rate_raw)))
+            from app.services.rate_limit import invalidate_limit_cache
+            invalidate_limit_cache()
 
         db.session.commit()
         log_platform_action("subscription_settings_update",

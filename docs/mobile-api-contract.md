@@ -31,12 +31,22 @@ Error codes on login: `missing_credentials` (400), `invalid_credentials` (401),
 | GET | `/api/v1/me` | `{user, company, role, permissions[]}` |
 | GET | `/api/v1/me/companies` | `{count, companies}` |
 | GET | `/api/v1/me/tasks` | Cross-company assigned tasks |
+| GET | `/api/v1/home` | Aggregated home: me + my_day + meetings_week + badges + change_cursor (MARSOUD-REALTIME-SPEED-01) |
+| GET | `/api/v1/changes?since=<cursor>` | Company change feed: surfaces/entities changed since cursor + badges; `since=0` = cursor only; ETag/304 |
+| POST | `/api/v1/company/change-feed` | `{enabled}` owner/admin company switch (superadmin kill switch overrides) |
+| POST | `/api/v1/invoices/<id>/save-and-send` | Edit draft + send in one round trip; `confirm:true` required |
+
+Timestamps are explicit UTC ISO (`...Z`); plain dates stay
+`YYYY-MM-DD`. Semi-static GETs carry ETag/304; other API responses
+are `no-store`.
 
 ## My portal (`/api/v1/my/*`) — mirrors the web `/my/*`
 
 Every endpoint here resolves the current user's Employee row in the
 active company. A user with no Employee row gets 404
-`{"error": "no_employee_record"}`.
+`{"error": "no_employee_record"}` — except `GET /my/daily-reports`,
+which returns a guided empty list (`has_employee_record:false` +
+Arabic `message_ar`) instead of an error.
 
 | Method | Path | Purpose |
 |---|---|---|

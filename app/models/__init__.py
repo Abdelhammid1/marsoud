@@ -1,5 +1,6 @@
 from app.models.user import User, user_companies, UserStatus
 from app.models.company import Company
+from app.models.change_log import CompanyChangeLog  # MARSOUD-REALTIME-SPEED-01
 # MARSOUD-SMTP-PER-COMPANY-01 (2026-10-18).
 from app.models.company_smtp import (
     CompanySMTP, SMTP_ENC_STARTTLS, SMTP_ENC_SSL, SMTP_ENC_NONE,
@@ -325,7 +326,7 @@ __all__ = [
     "EmployeeTarget", "EmployeeMetricActual", "EmployeeEvaluation",
     "MetricLogEntry", "EmployeeCategoryWeight", "DEFAULT_CATEGORY_WEIGHTS",
     "UserSession", "UserActivityLog", "ACTION_TYPES", "SESSION_STATUS",
-    "User", "user_companies", "UserStatus", "Company",
+    "User", "user_companies", "UserStatus", "Company", "CompanyChangeLog",
     "Plan", "PlanPrice", "SubscriptionReminderSent",
     "DEFAULT_CURRENCY", "PlatformSetting",
     "ConsentEvent", "FeatureFlag", "CompanyFeatureOverride",

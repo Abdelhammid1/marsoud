@@ -56,6 +56,15 @@ def create_app(config_class=Config):
     login_manager.login_view = "auth.login"
     migrate.init_app(app, db)
 
+    # MARSOUD-REALTIME-SPEED-01 — company change feed listeners
+    # (no-op until the p147 migration creates the table).
+    try:
+        from app.services.change_log import (
+            register_change_log_listener)
+        register_change_log_listener()
+    except Exception:
+        app.logger.exception("change_log listener registration failed")
+
     from app.models import User, Company
 
     # MARSOUD-POS-ORPHAN-CASCADE (Abdelhamid 2026-07-22) — one-shot
@@ -86,6 +95,14 @@ def create_app(config_class=Config):
     # session-based requests untouched.
     @login_manager.request_loader
     def load_user_from_api_token(req):
+        # MARSOUD-REALTIME-SPEED-01 — static assets need no identity;
+        # resolving a bearer here dragged token verification + the
+        # whole guard chain into every CSS/JS/image request. With no
+        # user, every guard below returns immediately. (Production
+        # should still serve /static/ from nginx — see
+        # docs/realtime-speed-ops.md.)
+        if (req.path or "").startswith("/static/"):
+            return None
         auth = req.headers.get("Authorization", "")
         if not auth.startswith("Bearer "):
             return None
@@ -1402,6 +1419,50 @@ def create_app(config_class=Config):
         "/static/", "/cron", "/agent", "/api/",
         "/heartbeat", "/notifications",
     )
+
+    # MARSOUD-REALTIME-SPEED-01 (Abdelhamid 2026-12-18) — optional
+    # Server-Timing + query counting (MARSOUD_SERVER_TIMING=1), and
+    # cache headers: API responses are no-store unless the endpoint
+    # set its own ETag/Cache-Control (semi-static GETs), static gets
+    # a short public cache. Sensitive/financial JSON must never sit
+    # in a shared cache by default.
+    import time as _time_perf
+
+    @app.before_request
+    def _perf_stamp():
+        g._perf_t0 = _time_perf.perf_counter()
+        g._perf_queries = 0
+
+    if app.config.get("MARSOUD_SERVER_TIMING"):
+        @event.listens_for(db.engine, "before_cursor_execute")
+        def _perf_count_query(conn, cursor, statement, params,
+                              context, executemany):
+            try:
+                g._perf_queries = getattr(g, "_perf_queries", 0) + 1
+            except Exception:
+                pass
+
+    @app.after_request
+    def _perf_and_cache_headers(response):
+        try:
+            if app.config.get("MARSOUD_SERVER_TIMING"):
+                t0 = getattr(g, "_perf_t0", None)
+                if t0 is not None:
+                    dur_ms = (_time_perf.perf_counter() - t0) * 1000
+                    response.headers["Server-Timing"] = (
+                        f"app;dur={dur_ms:.1f}, "
+                        f"db;desc=\"{getattr(g, '_perf_queries', 0)} queries\"")
+            path = request.path or ""
+            if path.startswith("/static/"):
+                response.headers.setdefault(
+                    "Cache-Control",
+                    "public, max-age=3600, stale-while-revalidate=86400")
+            elif path.startswith("/api/"):
+                response.headers.setdefault(
+                    "Cache-Control", "no-store")
+        except Exception:
+            pass
+        return response
 
     @app.after_request
     def _log_view_activity(response):

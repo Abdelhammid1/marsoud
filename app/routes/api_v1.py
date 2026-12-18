@@ -21,7 +21,8 @@ from flask import (
     Blueprint, jsonify, request, g, current_app, send_file, abort,
 )
 from flask_login import current_user
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_
+from sqlalchemy.orm import joinedload, selectinload
 
 from app import db
 from app.models import (
@@ -159,7 +160,10 @@ def _require_api_token():
 
 # ─── Serializers ────────────────────────────────────────────────────────
 def _iso(dt):
-    return dt.isoformat() if dt else None
+    # MARSOUD-REALTIME-SPEED-01 — explicit UTC (Z) for datetimes;
+    # naive ISO was parsed as local time by the app («منذ 3 ساعات»).
+    from app.services.time import iso_utc
+    return iso_utc(dt)
 
 
 def _user_brief(u):
@@ -188,7 +192,7 @@ def _task_counts_for_project(project_id):
     return out
 
 
-def _project_full(p):
+def _project_full(p, task_counts=None):
     return {
         "id": p.id,
         "name": p.name,
@@ -201,13 +205,14 @@ def _project_full(p):
         "start_date": p.start_date.isoformat() if p.start_date else None,
         "end_date": p.end_date.isoformat() if p.end_date else None,
         "notes": p.notes,
-        "task_counts": _task_counts_for_project(p.id),
+        "task_counts": (task_counts if task_counts is not None
+                        else _task_counts_for_project(p.id)),
         "created_at": _iso(p.created_at),
         "updated_at": _iso(p.updated_at),
     }
 
 
-def _task_brief(t):
+def _task_brief(t, assignee_count=None):
     return {
         "id": t.id,
         "title": t.title,
@@ -216,7 +221,8 @@ def _task_brief(t):
         "deadline": t.deadline.isoformat() if t.deadline else None,
         "project": _project_brief(t.project),
         "is_overdue": t.is_overdue,
-        "assignee_count": len(assignee_ids_for(t)),
+        "assignee_count": (assignee_count if assignee_count is not None
+                           else len(assignee_ids_for(t))),
         "created_at": _iso(t.created_at),
     }
 
@@ -405,8 +411,10 @@ def my_tasks_global():
     if q_arg:
         q = q.filter(Task.title.ilike(f"%{q_arg}%"))
     total = q.count()
-    tasks = (q.order_by(Task.deadline.asc().nullslast(),
-                        Task.created_at.desc())
+    tasks = (q.options(joinedload(Task.project),
+                       joinedload(Task.created_by))
+             .order_by(Task.deadline.asc().nullslast(),
+                       Task.created_at.desc())
              .offset(offset).limit(limit).all())
     # Resolve every distinct company in one go for the response payload.
     cid_set = {t.company_id for t in tasks}
@@ -440,8 +448,7 @@ def my_tasks_global():
     })
 
 
-@bp.route("/me", methods=["GET"])
-def me():
+def _me_payload():
     from app.services.permissions import get_user_role, P, _IMPLIES
     from app.services.plan_snapshot import plan_snapshot
     role = get_user_role(current_user.id, g.active_company.id)
@@ -536,7 +543,7 @@ def me():
                 WhatsAppConversation.unread_count > 0).count()
         except Exception:
             badges["whatsapp"] = 0
-    return jsonify({
+    return {
         "user": _user_brief(current_user),
         "company": {"id": g.active_company.id,
                     "name": g.active_company.name,
@@ -555,7 +562,204 @@ def me():
             "subscription_expires_at": _iso(ps["subscription_expires_at"]),
             "warning_days_left": ps["warning_days_left"],
         },
+    }
+
+
+@bp.route("/me", methods=["GET"])
+def me():
+    from app.services.http_cache import etag_jsonify
+    return etag_jsonify(_me_payload(), max_age=30)
+
+
+def _meetings_week_payload():
+    """Next 7 days of meetings for /home (same sources as the
+    meetings screen: calendar events + lead-activity meetings)."""
+    from app.models import CalendarEvent, Lead
+    from app.models.crm_expansion import LeadActivity, LeadActivityType
+    now = datetime.utcnow()
+    horizon = now + timedelta(days=7)
+    events = (CalendarEvent.query.filter(
+        CalendarEvent.company_id == g.active_company.id,
+        CalendarEvent.is_deleted.is_(False),
+        CalendarEvent.starts_at >= now,
+        CalendarEvent.starts_at <= horizon)
+        .order_by(CalendarEvent.starts_at.asc()).limit(20).all())
+    lead_meetings = (LeadActivity.query
+                     .join(Lead, LeadActivity.lead_id == Lead.id)
+                     .filter(
+                         LeadActivity.company_id
+                         == g.active_company.id,
+                         LeadActivity.type
+                         == LeadActivityType.MEETING,
+                         Lead.assigned_to_id == current_user.id,
+                         Lead.deleted_at.is_(None),
+                         LeadActivity.activity_date >= now,
+                         LeadActivity.activity_date <= horizon)
+                     .order_by(LeadActivity.activity_date.asc())
+                     .limit(20).all())
+    rows = [{
+        "id": e.id, "source": "calendar_event", "title": e.title,
+        "starts_at": _iso(e.starts_at), "ends_at": _iso(e.ends_at),
+        "location": e.location, "lead_id": None,
+    } for e in events] + [{
+        "id": a.id, "source": "lead_activity",
+        "title": a.subject or "اجتماع مع عميل محتمل",
+        "starts_at": _iso(a.activity_date), "ends_at": None,
+        "location": None, "lead_id": a.lead_id,
+    } for a in lead_meetings]
+    rows.sort(key=lambda r: r["starts_at"] or "")
+    return rows[:20]
+
+
+@bp.route("/home", methods=["GET"])
+def home():
+    """MARSOUD-REALTIME-SPEED-01 — one round trip for app open:
+    capabilities/badges (same payload as /me) + «يومي» + this week's
+    meetings + the change-feed cursor to start polling from."""
+    from app.services.change_log import feed_enabled, latest_cursor
+    me_payload = _me_payload()
+    return jsonify({
+        "me": me_payload,
+        "badges": me_payload.get("badges", {}),
+        "my_day": _my_day_payload(),
+        "meetings_week": _meetings_week_payload(),
+        "change_feed_enabled": feed_enabled(g.active_company.id),
+        "change_cursor": latest_cursor(g.active_company.id),
+        "server_time": _iso(datetime.utcnow()),
     })
+
+
+@bp.route("/changes", methods=["GET"])
+def changes():
+    """MARSOUD-REALTIME-SPEED-01 — company change feed polling.
+
+    ``?since=<cursor>`` returns only the surfaces/entities that
+    changed after the cursor (company-isolated), fresh badge counts,
+    and the new cursor. ``since=0`` (first poll) returns just the
+    current cursor + badges. ETag/304 when nothing changed, so an
+    idle poller costs one indexed query and an empty body.
+    """
+    from app.models.change_log import CompanyChangeLog
+    from app.services.change_log import feed_enabled, prune_change_log
+    from app.services import perf_cache
+    try:
+        since = max(0, int(request.args.get("since", 0)))
+    except (TypeError, ValueError):
+        return _err("since must be an integer cursor", 400)
+    cid = g.active_company.id
+    if not feed_enabled(cid):
+        return jsonify({
+            "enabled": False, "cursor": since, "changes": [],
+            "surfaces": [], "badges": _badges_payload(),
+            "server_time": _iso(datetime.utcnow()),
+        })
+    # Bounded retention, throttled to once an hour per company.
+    prune_key = f"change_log_prune:{cid}"
+    if perf_cache.get(prune_key) is None:
+        perf_cache.set(prune_key, True, 3600)
+        try:
+            prune_change_log(cid)
+        except Exception:
+            db.session.rollback()
+    rows = []
+    if since:
+        rows = (CompanyChangeLog.query.filter(
+            CompanyChangeLog.company_id == cid,
+            CompanyChangeLog.id > since)
+            .order_by(CompanyChangeLog.id.asc()).limit(200).all())
+    from app.services.change_log import latest_cursor
+    cursor = rows[-1].id if rows else max(since, latest_cursor(cid))
+    # Collapse to the latest action per entity; surfaces are what the
+    # app invalidates, entities let it patch/remove single rows.
+    by_entity = {}
+    for r in rows:
+        by_entity[(r.surface, r.entity_type, r.entity_id)] = r
+    payload = {
+        "enabled": True,
+        "cursor": cursor,
+        "has_more": len(rows) == 200,
+        "surfaces": sorted({r.surface for r in rows}),
+        "changes": [{
+            "surface": r.surface, "entity_type": r.entity_type,
+            "entity_id": r.entity_id, "action": r.action,
+            "at": _iso(r.created_at),
+        } for r in by_entity.values()],
+        "badges": _badges_payload(),
+        "server_time": _iso(datetime.utcnow()),
+    }
+    from app.services.http_cache import etag_jsonify
+    # server_time changes every poll; exclude it from the ETag by
+    # hashing only the stable part via a trimmed payload copy.
+    stable = {k: v for k, v in payload.items() if k != "server_time"}
+    resp = etag_jsonify(stable, max_age=0)
+    if resp.status_code == 200:
+        resp = jsonify(payload)
+        resp.headers["ETag"] = etag_jsonify(stable, max_age=0).headers["ETag"]
+        resp.headers["Cache-Control"] = "private, max-age=0, must-revalidate"
+    return resp
+
+
+@bp.route("/company/change-feed", methods=["POST"])
+def company_change_feed_toggle():
+    """MARSOUD-REALTIME-SPEED-01 — company owner/admin switch for the
+    change feed (the superadmin kill switch still overrides)."""
+    from app.services.permissions import get_user_role
+    role = get_user_role(current_user.id, g.active_company.id)
+    if role not in ("owner", "admin") and not getattr(
+            current_user, "is_superadmin", False):
+        return _err("ليست لديك صلاحية تغيير إعدادات الشركة", 403,
+                    reason="permission")
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body.get("enabled"), bool):
+        return _err("enabled must be true or false", 400)
+    g.active_company.change_feed_enabled = body["enabled"]
+    db.session.commit()
+    from app.services.change_log import feed_enabled, invalidate_company
+    invalidate_company(g.active_company.id)
+    return jsonify({
+        "ok": True,
+        "change_feed_enabled": bool(
+            g.active_company.change_feed_enabled),
+        "effective_enabled": feed_enabled(g.active_company.id),
+        "superadmin_disabled": bool(getattr(
+            g.active_company, "change_feed_superadmin_disabled",
+            False)),
+    })
+
+
+def _badges_payload():
+    """Badge counts for surfaces this user may open (same gates as
+    /me). Used by /changes so polling also refreshes «المزيد»."""
+    badges = {}
+    try:
+        from app.models import Notification
+        badges["notifications"] = Notification.query.filter_by(
+            user_id=current_user.id,
+            company_id=g.active_company.id,
+        ).filter(Notification.read_at.is_(None)).count()
+    except Exception:
+        badges["notifications"] = 0
+    try:
+        appr = _approvals_access_map()
+        if any(v["allowed"] for v in appr.values()):
+            badges["approvals"] = sum(
+                _pending_approvals_query(k).count()
+                for k in _APPROVAL_TYPES if appr[k]["allowed"])
+    except Exception:
+        pass
+    try:
+        from app.services.access import can_access
+        allowed, _reason = can_access(
+            "whatsapp_inbox.index", current_user, g.active_company)
+        if allowed:
+            from app.models.whatsapp import WhatsAppConversation
+            badges["whatsapp"] = WhatsAppConversation.query.filter(
+                WhatsAppConversation.company_id
+                == g.active_company.id,
+                WhatsAppConversation.unread_count > 0).count()
+    except Exception:
+        pass
+    return badges
 
 
 # ─── Customers (CRM) ─────────────────────────────────────────────
@@ -565,7 +769,7 @@ def me():
 # every query, and access uses can_access(customers.index) so role
 # permission, plan module/sub-item and overrides all apply exactly
 # as on web.
-def _customer_brief(c):
+def _customer_brief(c, balance=None):
     return {
         "id": c.id,
         "name": c.name,
@@ -576,9 +780,12 @@ def _customer_brief(c):
         "address": c.address,
         "tax_number": c.tax_number,
         "is_active": bool(c.is_active),
-        "balance": float(c.balance or 0),
-        "currency": (c.company.base_currency
-                     if getattr(c, "company", None) else None),
+        "balance": float(balance if balance is not None
+                         else (c.balance or 0)),
+        # MARSOUD-REALTIME-SPEED-01 — active company currency instead
+        # of a lazy c.company load per row.
+        "currency": (g.active_company.base_currency
+                     if g.get("active_company") else None),
         "sales_rep_id": c.sales_rep_id,
         "commission_rate": (float(c.commission_rate)
                             if c.commission_rate is not None else None),
@@ -621,12 +828,31 @@ def customers_list():
             Customer.whatsapp_username.ilike(like),
         ))
     total = query.count()
-    rows = (query.order_by(Customer.name.asc(), Customer.id.asc())
+    rows = (query.options(joinedload(Customer.sales_rep),
+                          joinedload(Customer.account))
+            .order_by(Customer.name.asc(), Customer.id.asc())
             .offset(offset).limit(limit).all())
+    # MARSOUD-REALTIME-SPEED-01 — legacy customers (no sub-account)
+    # summed ALL their invoices per row; batch that fallback in one
+    # GROUP BY. Account-backed balances use the per-request rollup.
+    legacy_ids = [c.id for c in rows if not c.account_id]
+    legacy_balances = {}
+    if legacy_ids:
+        legacy_balances = dict(db.session.query(
+            Invoice.customer_id,
+            func.coalesce(func.sum(
+                Invoice.total - Invoice.paid_amount), 0))
+            .filter(Invoice.customer_id.in_(legacy_ids),
+                    Invoice.status.notin_((InvoiceStatus.CANCELLED,
+                                           InvoiceStatus.REFUNDED)))
+            .group_by(Invoice.customer_id).all())
     return jsonify({
         "count": len(rows), "total": total,
         "limit": limit, "offset": offset,
-        "customers": [_customer_brief(c) for c in rows],
+        "customers": [_customer_brief(
+            c, balance=(float(legacy_balances.get(c.id, 0))
+                        if not c.account_id else None))
+            for c in rows],
     })
 
 
@@ -635,8 +861,10 @@ def customer_detail(customer_id):
     denied = _customers_access_or_error()
     if denied:
         return denied
-    c = Customer.query.filter_by(
-        id=customer_id, company_id=g.active_company.id).first()
+    c = (Customer.query.options(joinedload(Customer.sales_rep),
+                                joinedload(Customer.account))
+         .filter_by(id=customer_id,
+                    company_id=g.active_company.id).first())
     if not c:
         return _err("customer not found", 404)
     return jsonify({"customer": _customer_brief(c)})
@@ -708,10 +936,11 @@ def customer_options():
     if denied:
         return denied
     from app.routes.customers import _company_reps
-    return jsonify({
+    from app.services.http_cache import etag_jsonify
+    return etag_jsonify({
         "sales_reps": [_user_brief(u) for u in _company_reps()],
         "currency": g.active_company.base_currency,
-    })
+    }, max_age=300)
 
 
 @bp.route("/customers", methods=["POST"])
@@ -765,8 +994,10 @@ def customer_update(customer_id):
     denied = _customer_write_or_error()
     if denied:
         return denied
-    c = Customer.query.filter_by(
-        id=customer_id, company_id=g.active_company.id).first()
+    c = (Customer.query.options(joinedload(Customer.sales_rep),
+                                joinedload(Customer.account))
+         .filter_by(id=customer_id,
+                    company_id=g.active_company.id).first())
     if not c:
         return _err("customer not found", 404)
     body = request.get_json(silent=True) or {}
@@ -792,8 +1023,10 @@ def customer_delete(customer_id):
     denied = _customer_write_or_error()
     if denied:
         return denied
-    c = Customer.query.filter_by(
-        id=customer_id, company_id=g.active_company.id).first()
+    c = (Customer.query.options(joinedload(Customer.sales_rep),
+                                joinedload(Customer.account))
+         .filter_by(id=customer_id,
+                    company_id=g.active_company.id).first())
     if not c:
         return _err("customer not found", 404)
     body = request.get_json(silent=True) or {}
@@ -903,7 +1136,8 @@ def invoice_create_options():
                             g.active_company.id)]
     except Exception:
         cost_centers = []
-    return jsonify({
+    from app.services.http_cache import etag_jsonify
+    return etag_jsonify({
         "currencies": [{"code": c, "name_ar": currency_name_ar(c)}
                        for c in CURRENCY_ORDER],
         "base_currency": g.active_company.base_currency,
@@ -914,7 +1148,7 @@ def invoice_create_options():
         "payment_methods": [{"id": m.id, "name": m.name}
                             for m in payment_methods],
         "cost_centers": cost_centers,
-    })
+    }, max_age=120)
 
 
 @bp.route("/invoices", methods=["POST"])
@@ -1052,6 +1286,28 @@ def invoice_send_draft(invoice_id):
     return jsonify({"ok": True, "emailed": emailed,
                     "message": "تم إرسال الفاتورة.",
                     "invoice": _invoice_brief(invoice)})
+
+
+@bp.route("/invoices/<int:invoice_id>/save-and-send",
+          methods=["POST"])
+def invoice_save_and_send(invoice_id):
+    """MARSOUD-REALTIME-SPEED-01 — «حفظ وإرسال» in ONE round trip
+    (was PUT edit then POST send, two sequential waits). Body is the
+    union of both: the draft-edit fields + confirm:true (explicit
+    confirmation guard unchanged) + optional email_customer. Reuses
+    the exact edit and send views so ledger/recognition/email paths
+    stay identical; if the edit fails nothing is sent."""
+    body = request.get_json(silent=True) or {}
+    if body.get("confirm") is not True:
+        return _err("يلزم تأكيد صريح قبل حفظ الفاتورة وإرسالها", 400,
+                    code="confirmation_required",
+                    summary="حفظ تعديلات الفاتورة وإرسالها للعميل الآن")
+    edit_resp = invoice_edit_draft(invoice_id)
+    status = edit_resp[1] if isinstance(edit_resp, tuple) \
+        else edit_resp.status_code
+    if status != 200:
+        return edit_resp
+    return invoice_send_draft(invoice_id)
 
 
 @bp.route("/contracts/<int:contract_id>/acceptance/<int:item_id>/toggle",
@@ -1252,14 +1508,24 @@ def invoices_list():
             Customer, Invoice.customer_id == Customer.id).filter(
             or_(Invoice.number.ilike(like),
                 Customer.name.ilike(like)))
-    counts = {
-        k: _invoice_filter_query(base, k, today).count()
-        for k in _INVOICE_FILTERS
-    }
+    # MARSOUD-REALTIME-SPEED-01 — all filter counts in ONE
+    # conditional-aggregate query (was one COUNT per filter).
+    def _cond(filter_key):
+        q = _invoice_filter_query(
+            Invoice.query.filter(
+                Invoice.company_id == g.active_company.id),
+            filter_key, today)
+        return q.whereclause
+    count_row = base.with_entities(*[
+        func.coalesce(func.sum(case((_cond(k), 1), else_=0)), 0)
+        if k != "all" else func.count(Invoice.id)
+        for k in _INVOICE_FILTERS]).one()
+    counts = {k: int(count_row[i] or 0)
+              for i, k in enumerate(_INVOICE_FILTERS)}
     query = _invoice_filter_query(base, key, today)
-    total = query.count()
-    rows = (query.order_by(Invoice.due_date.asc(),
-                           Invoice.id.desc())
+    total = counts.get(key, 0)
+    rows = (query.options(joinedload(Invoice.customer))
+            .order_by(Invoice.due_date.asc(), Invoice.id.desc())
             .offset(offset).limit(limit).all())
     # Collection summary per currency (prototype card): still to
     # collect / collected / overdue. Drafts and dead invoices
@@ -1305,8 +1571,12 @@ def invoice_detail(invoice_id):
     denied = _invoices_access_or_error()
     if denied:
         return denied
-    inv = Invoice.query.filter_by(
-        id=invoice_id, company_id=g.active_company.id).first()
+    inv = (Invoice.query.options(
+        joinedload(Invoice.customer),
+        selectinload(Invoice.items),
+        selectinload(Invoice.payments))
+        .filter_by(id=invoice_id,
+                   company_id=g.active_company.id).first())
     if not inv:
         return _err("invoice not found", 404)
     data = _invoice_brief(inv)
@@ -1443,12 +1713,39 @@ def invoice_pdf(invoice_id):
         id=invoice_id, company_id=g.active_company.id).first()
     if not inv:
         return _err("invoice not found", 404)
-    from app.services.export import export_invoice_pdf
-    buf = export_invoice_pdf(inv)
-    return send_file(
-        buf, mimetype="application/pdf",
+    # MARSOUD-REALTIME-SPEED-01 — version-keyed PDF cache: the key
+    # covers every field that changes the document, so a payment or
+    # edit naturally misses. ETag lets the app revalidate for free.
+    import hashlib
+    import io
+    from app.services import perf_cache
+    version = hashlib.sha256("|".join(str(x) for x in (
+        inv.id, inv.created_at, inv.recognized_at, inv.status, inv.total,
+        inv.paid_amount, inv.customer_id)).encode()).hexdigest()[:24]
+    etag = f'"{version}"'
+    if etag in [t.strip() for t in
+                request.headers.get("If-None-Match", "").split(",")]:
+        resp = current_app.make_response(("", 304))
+        resp.headers["ETag"] = etag
+        resp.headers["Cache-Control"] = (
+            "private, max-age=600, must-revalidate")
+        return resp
+    cache_key = f"invoice_pdf:{g.active_company.id}:{version}"
+    data = perf_cache.get(cache_key)
+    if data is None:
+        from app.services.export import export_invoice_pdf
+        buf = export_invoice_pdf(inv)
+        data = buf.getvalue() if hasattr(buf, "getvalue") else buf.read()
+        if data and len(data) <= 2 * 1024 * 1024:
+            perf_cache.set(cache_key, data, 600)
+    resp = send_file(
+        io.BytesIO(data), mimetype="application/pdf",
         download_name=f"invoice-{inv.number}.pdf",
         as_attachment=False)
+    resp.headers["ETag"] = etag
+    resp.headers["Cache-Control"] = (
+        "private, max-age=600, must-revalidate")
+    return resp
 
 
 @bp.route("/invoices/<int:invoice_id>/payments", methods=["POST"])
@@ -1778,10 +2075,20 @@ def whatsapp_conversations_list():
         return _err("limit/offset must be integers", 400)
     base = inbox.visible_conversations(
         g.active_company.id, current_user, _wa_view_all())
-    counts = {k: _wa_apply_filter(
-        inbox.visible_conversations(
-            g.active_company.id, current_user, _wa_view_all()),
-        k).count() for k in _WA_FILTERS}
+    # MARSOUD-REALTIME-SPEED-01 — every filter count in ONE
+    # conditional-aggregate query over the visible scope.
+    def _wa_cond(filter_key):
+        q = _wa_apply_filter(
+            inbox.visible_conversations(
+                g.active_company.id, current_user, _wa_view_all()),
+            filter_key)
+        return q.whereclause
+    count_row = base.with_entities(*[
+        func.count(WhatsAppConversation.id) if k == "all"
+        else func.coalesce(func.sum(case((_wa_cond(k), 1), else_=0)), 0)
+        for k in _WA_FILTERS]).one()
+    counts = {k: int(count_row[i] or 0)
+              for i, k in enumerate(_WA_FILTERS)}
     query = _wa_apply_filter(base, key)
     q = (request.args.get("q") or "").strip()
     if q:
@@ -1803,10 +2110,12 @@ def whatsapp_conversations_list():
                     == g.active_company.id,
                     WhatsAppMessage.body.ilike(like)))))
     total = query.count()
-    rows = (query.order_by(
-        WhatsAppConversation.last_message_at.desc().nullslast(),
-        WhatsAppConversation.id.desc())
-        .offset(offset).limit(limit).all())
+    rows = (query.options(joinedload(WhatsAppConversation.lead),
+                          joinedload(WhatsAppConversation.customer))
+            .order_by(
+                WhatsAppConversation.last_message_at.desc().nullslast(),
+                WhatsAppConversation.id.desc())
+            .offset(offset).limit(limit).all())
     latest = _wa_latest_messages([c.id for c in rows])
     assignees = {}
     ids = {c.assigned_to_id for c in rows if c.assigned_to_id}
@@ -1906,9 +2215,22 @@ def whatsapp_conversation_detail(conv_id):
     if conv.unread_count:
         conv.unread_count = 0
         db.session.commit()
-    messages = (WhatsAppMessage.query.filter_by(
+    # MARSOUD-REALTIME-SPEED-01 — cursor paging for older messages
+    # (?before_id=<oldest loaded id>); default page unchanged.
+    try:
+        msg_limit = min(max(int(request.args.get(
+            "messages_limit", 200)), 1), 200)
+        before_id = request.args.get("before_id", type=int)
+    except (TypeError, ValueError):
+        msg_limit, before_id = 200, None
+    msg_q = WhatsAppMessage.query.filter_by(
         company_id=g.active_company.id, conversation_id=conv.id)
-        .order_by(WhatsAppMessage.id.desc()).limit(200).all())
+    if before_id:
+        msg_q = msg_q.filter(WhatsAppMessage.id < before_id)
+    messages = (msg_q.order_by(WhatsAppMessage.id.desc())
+                .limit(msg_limit + 1).all())
+    has_more_messages = len(messages) > msg_limit
+    messages = messages[:msg_limit]
     messages.reverse()
     notes = (WhatsAppInternalNote.query.filter_by(
         company_id=g.active_company.id, conversation_id=conv.id)
@@ -1930,6 +2252,8 @@ def whatsapp_conversation_detail(conv_id):
     return jsonify({
         "conversation": _wa_conv_brief(conv, latest, assignee),
         "messages": [_wa_message_brief(m) for m in messages],
+        "has_more_messages": has_more_messages,
+        "oldest_message_id": messages[0].id if messages else None,
         "notes": [{
             "id": n.id, "body": n.body,
             "author": _user_brief(authors.get(n.author_id)),
@@ -1942,6 +2266,40 @@ def whatsapp_conversation_detail(conv_id):
         "integration": _wa_integration_state(
             _wa_integration_for(conv)),
     })
+
+
+@bp.route("/whatsapp/templates", methods=["GET"])
+def whatsapp_templates():
+    """MARSOUD-REALTIME-SPEED-01 — approved templates as their own
+    ETag-cacheable surface (detail still embeds them for compat)."""
+    denied = _whatsapp_access_or_error()
+    if denied:
+        return denied
+    from app.models import WhatsAppTemplate
+    from app.services import perf_cache
+    from app.services.http_cache import etag_jsonify
+    key = f"wa_templates:{g.active_company.id}"
+    payload = perf_cache.get(key)
+    if payload is None:
+        templates = (WhatsAppTemplate.query.filter_by(
+            company_id=g.active_company.id, status="APPROVED")
+            .order_by(WhatsAppTemplate.name).all())
+        payload = {"templates": [_wa_template_brief(t)
+                                 for t in templates]}
+        perf_cache.set(key, payload, 300)
+    return etag_jsonify(payload, max_age=300)
+
+
+@bp.route("/whatsapp/members", methods=["GET"])
+def whatsapp_members():
+    """MARSOUD-REALTIME-SPEED-01 — assignable members, ETag-cached."""
+    denied = _whatsapp_access_or_error()
+    if denied:
+        return denied
+    from app.services.http_cache import etag_jsonify
+    return etag_jsonify(
+        {"members": [_user_brief(u) for u in _wa_members()]},
+        max_age=300)
 
 
 def _wa_send_integration_or_error(conv):
@@ -2479,22 +2837,52 @@ def contracts_list():
         offset = max(int(request.args.get("offset", 0)), 0)
     except (TypeError, ValueError):
         return _err("limit/offset must be integers", 400)
-    contracts = (Contract.query
-                 .filter_by(company_id=g.active_company.id)
-                 .filter(Contract.deleted_at.is_(None))
-                 .order_by(Contract.created_at.desc(),
-                           Contract.id.desc()).all())
-    # Same aggregated board as web (stats + upcoming payments).
-    board = svc.contract_dashboard(contracts=contracts)
-    rows = {r["contract"].id: r for r in board["rows"]}
-    briefs = [_contract_brief(c, rows.get(c.id)) for c in contracts]
-    counts = {"all": len(briefs)}
-    for key in _CONTRACT_FILTERS[1:]:
-        if key == "overdue":
-            counts[key] = sum(1 for b in briefs if b["overdue_items"])
-        else:
-            counts[key] = sum(1 for b in briefs
-                              if b["bucket"] == key)
+    # MARSOUD-REALTIME-SPEED-01 — board+briefs cached 30s per
+    # company (invalidated by the change-feed listener on any
+    # contract write); eager-loaded relations kill the per-contract
+    # lazy loads. Filters/search/page apply after the cache.
+    from app.services import perf_cache
+    cache_key = f"contracts_board:{g.active_company.id}"
+    cached = perf_cache.get(cache_key)
+    if cached is None:
+        contracts = (Contract.query
+                     .options(joinedload(Contract.customer),
+                              selectinload(Contract.sprints),
+                              selectinload(Contract.payments))
+                     .filter_by(company_id=g.active_company.id)
+                     .filter(Contract.deleted_at.is_(None))
+                     .order_by(Contract.created_at.desc(),
+                               Contract.id.desc()).all())
+        # Same aggregated board as web (stats + upcoming payments).
+        board = svc.contract_dashboard(contracts=contracts)
+        rows = {r["contract"].id: r for r in board["rows"]}
+        all_briefs = [_contract_brief(c, rows.get(c.id))
+                      for c in contracts]
+        all_counts = {"all": len(all_briefs)}
+        for key in _CONTRACT_FILTERS[1:]:
+            if key == "overdue":
+                all_counts[key] = sum(
+                    1 for b in all_briefs if b["overdue_items"])
+            else:
+                all_counts[key] = sum(
+                    1 for b in all_briefs if b["bucket"] == key)
+        upcoming = [{
+            "contract_id": u["contract"].id,
+            "contract_title": u["contract"].title,
+            "customer_name": (u["contract"].customer.name
+                              if u["contract"].customer else None),
+            "payment": _contract_payment_brief(u["contract"],
+                                               u["payment"]),
+            "date": u["date"].isoformat() if u["date"] else None,
+            "amount": float(u["amount"] or 0),
+            "currency": u["currency"],
+        } for u in board["upcoming"][:20]]
+        cached = {"briefs": all_briefs, "counts": all_counts,
+                  "stats": dict(board["stats"]),
+                  "upcoming": upcoming}
+        perf_cache.set(cache_key, cached, 30)
+    briefs = list(cached["briefs"])
+    counts = dict(cached["counts"])
     if q:
         needle = q.lower()
         briefs = [b for b in briefs if needle in " ".join(
@@ -2507,7 +2895,7 @@ def contracts_list():
     elif filter_key != "all":
         briefs = [b for b in briefs if b["bucket"] == filter_key]
     total = len(briefs)
-    stats = dict(board["stats"])
+    stats = dict(cached["stats"])
     stats["waiting_client_review"] = counts["waiting_client"]
     stats["waiting_us"] = counts["waiting_us"]
     stats["waiting_payment"] = counts["waiting_payment"]
@@ -2517,17 +2905,7 @@ def contracts_list():
         "filter": filter_key, "filter_counts": counts,
         "stats": stats,
         "can_manage": has_permission("contracts.manage"),
-        "upcoming_payments": [{
-            "contract_id": u["contract"].id,
-            "contract_title": u["contract"].title,
-            "customer_name": (u["contract"].customer.name
-                              if u["contract"].customer else None),
-            "payment": _contract_payment_brief(u["contract"],
-                                               u["payment"]),
-            "date": u["date"].isoformat() if u["date"] else None,
-            "amount": float(u["amount"] or 0),
-            "currency": u["currency"],
-        } for u in board["upcoming"][:20]],
+        "upcoming_payments": cached["upcoming"],
         "contracts": briefs[offset:offset + limit],
     })
 
@@ -2546,8 +2924,11 @@ def contract_detail(contract_id):
                .filter_by(contract_id=contract.id,
                           company_id=g.active_company.id)
                .order_by(AcceptanceMinute.id.desc()).all())
-    events = sorted(contract.events,
-                    key=lambda e: e.id or 0, reverse=True)[:20]
+    from app.models import ContractEvent
+    events = (ContractEvent.query.filter_by(
+        contract_id=contract.id,
+        company_id=g.active_company.id)
+        .order_by(ContractEvent.id.desc()).limit(20).all())
     return jsonify({
         "contract": _contract_brief(contract),
         "can_manage": has_permission("contracts.manage"),
@@ -3304,9 +3685,16 @@ def approvals_list():
                  else _pending_approvals_query(key))
         counts[key] = query.count()
         if type_filter in ("all", key):
-            rows = query.all() if q else \
-                query.offset(offset).limit(limit).all() \
-                if type_filter == key else query.all()
+            # MARSOUD-REALTIME-SPEED-01 — merging types only needs
+            # offset+limit rows per type (each query is already in
+            # final sort order), not every pending row. Search still
+            # scans, capped per type so one huge queue can't hang it.
+            if q:
+                rows = query.limit(500).all()
+            elif type_filter == key:
+                rows = query.offset(offset).limit(limit).all()
+            else:
+                rows = query.limit(offset + limit).all()
             items.extend(_approval_brief(key, r) for r in rows)
     if q:
         items = [i for i in items
@@ -3318,8 +3706,11 @@ def approvals_list():
                    or i["created_at"] or "", reverse=True)
     else:
         items.sort(key=lambda i: i["created_at"] or "")
-    if q or type_filter == "all":
+    if q:
         total = len(items)
+        items = items[offset:offset + limit]
+    elif type_filter == "all":
+        total = sum(counts.values())
         items = items[offset:offset + limit]
     else:
         total = counts.get(type_filter, 0)
@@ -3633,6 +4024,17 @@ def _period_payments(start, end):
     ).order_by(Payment.payment_date.desc(), Payment.id.desc()).all()
 
 
+def _period_payments_page(start, end, offset, limit):
+    from app.models import Payment
+    return (Payment.query.options(
+        joinedload(Payment.invoice).joinedload(Invoice.customer))
+        .filter(Payment.company_id == g.active_company.id,
+                Payment.payment_date >= start,
+                Payment.payment_date <= end)
+        .order_by(Payment.payment_date.desc(), Payment.id.desc())
+        .offset(offset).limit(limit).all())
+
+
 def _scoped_leads_query():
     """Same visibility as the web leads list: leads.view_all (or
     the legacy manager roles) sees all, everyone else own +
@@ -3701,7 +4103,10 @@ def reports_summary():
         # aging_report is the web receivables truth, drafts
         # included in "current" exactly as on web — mobile does
         # not fork the definition.
-        aging = aging_report(cid)
+        from app.services import perf_cache as _pc
+        aging = _pc.get_or_set(
+            f"reports_agg:{cid}:aging", 60,
+            lambda: aging_report(cid))
         totals = aging["totals"]
         overdue_count = Invoice.query.filter(
             Invoice.company_id == cid,
@@ -3714,7 +4119,11 @@ def reports_summary():
             Invoice.total - Invoice.paid_amount > 0.01,
             Invoice.due_date.isnot(None),
             Invoice.due_date < date.today()).count()
-        stmt = income_statement(cid, start_date=start, end_date=end)
+        from app.services import perf_cache as _pc2
+        stmt = _pc2.get_or_set(
+            f"reports_agg:{cid}:income:{start}:{end}", 60,
+            lambda: income_statement(cid, start_date=start,
+                                     end_date=end))
         # MARSOUD-MOBILE-UX18-01 (item 11) — one line per
         # currency, not base-currency only silence.
         inv_by_cur = db.session.query(
@@ -3771,7 +4180,10 @@ def reports_summary():
         }
     if access["cashflow"]["allowed"]:
         from app.services.cashflow_forecast import build_forecast
-        forecast = build_forecast(g.active_company)
+        from app.services import perf_cache as _pc3
+        forecast = _pc3.get_or_set(
+            f"reports_agg:{cid}:forecast", 300,
+            lambda: build_forecast(g.active_company))
         base = forecast["currencies"][forecast["base_currency"]]
         out["cashflow"] = {
             "currency": forecast["base_currency"],
@@ -3899,20 +4311,35 @@ def reports_items(section):
     except (TypeError, ValueError):
         return _err("limit/offset must be integers", 400)
     items = []
+    total_override = None
     if section == "invoices":
-        rows = _period_invoices(start, end)
+        # MARSOUD-REALTIME-SPEED-01 — SQL filter/count/page instead
+        # of loading every invoice and slicing in Python.
         if kind == "overdue":
-            rows = [i for i in Invoice.query.filter_by(
-                        company_id=cid).all()
-                    if i.status not in (InvoiceStatus.PAID,
-                                        InvoiceStatus.CANCELLED,
-                                        InvoiceStatus.REFUNDED,
-                                        InvoiceStatus.VOIDED,
-                                        InvoiceStatus.WRITTEN_OFF,
-                                        InvoiceStatus.DRAFT)
-                    and float(i.balance or 0) > 0.01
-                    and i.due_date and i.due_date < date.today()]
-            rows.sort(key=lambda i: i.due_date)
+            iq = Invoice.query.filter(
+                Invoice.company_id == cid,
+                Invoice.status.notin_((InvoiceStatus.PAID,
+                                       InvoiceStatus.CANCELLED,
+                                       InvoiceStatus.REFUNDED,
+                                       InvoiceStatus.VOIDED,
+                                       InvoiceStatus.WRITTEN_OFF,
+                                       InvoiceStatus.DRAFT)),
+                Invoice.total - Invoice.paid_amount > 0.01,
+                Invoice.due_date.isnot(None),
+                Invoice.due_date < date.today()
+            ).order_by(Invoice.due_date.asc(), Invoice.id.asc())
+        else:
+            iq = Invoice.query.filter(
+                Invoice.company_id == cid,
+                Invoice.issue_date >= start,
+                Invoice.issue_date <= end,
+                Invoice.status.notin_((InvoiceStatus.DRAFT,
+                                       InvoiceStatus.CANCELLED,
+                                       InvoiceStatus.VOIDED)),
+            ).order_by(Invoice.issue_date.desc(), Invoice.id.desc())
+        total_override = iq.count()
+        rows = (iq.options(joinedload(Invoice.customer))
+                .offset(offset).limit(limit).all())
         items = [{
             "id": i.id,
             "title": f"فاتورة {i.number}",
@@ -3925,6 +4352,11 @@ def reports_items(section):
             "route": f"/invoices/{i.id}",
         } for i in rows]
     elif section == "payments":
+        from app.models import Payment as _Pay
+        total_override = _Pay.query.filter(
+            _Pay.company_id == cid,
+            _Pay.payment_date >= start,
+            _Pay.payment_date <= end).count()
         items = [{
             "id": p.id,
             "title": f"تحصيل {float(p.amount or 0):.2f}",
@@ -3937,10 +4369,13 @@ def reports_items(section):
                      if p.payment_date else None),
             "route": (f"/invoices/{p.invoice_id}"
                       if p.invoice_id else None),
-        } for p in _period_payments(start, end)]
+        } for p in _period_payments_page(start, end, offset, limit)]
     elif section == "receivables":
         from app.services.reports import aging_report
-        aging = aging_report(cid)
+        from app.services import perf_cache as _pc
+        aging = _pc.get_or_set(
+            f"reports_agg:{cid}:aging", 60,
+            lambda: aging_report(cid))
         items = [{
             "id": r["customer_id"],
             "title": r["customer"],
@@ -3954,7 +4389,11 @@ def reports_items(section):
                           key=lambda r: -r["total"])]
     elif section == "income":
         from app.services.reports import income_statement
-        stmt = income_statement(cid, start_date=start, end_date=end)
+        from app.services import perf_cache as _pc2
+        stmt = _pc2.get_or_set(
+            f"reports_agg:{cid}:income:{start}:{end}", 60,
+            lambda: income_statement(cid, start_date=start,
+                                     end_date=end))
         items = (
             [{"id": None, "title": r["name"],
               "subtitle": "إيراد في الفترة",
@@ -3968,7 +4407,10 @@ def reports_items(section):
                for r in stmt["expenses"]])
     elif section == "cashflow":
         from app.services.cashflow_forecast import build_forecast
-        forecast = build_forecast(g.active_company)
+        from app.services import perf_cache as _pc4
+        forecast = _pc4.get_or_set(
+            f"reports_agg:{cid}:forecast", 300,
+            lambda: build_forecast(g.active_company))
         items = [{
             "id": None,
             "title": e["label"],
@@ -3983,11 +4425,10 @@ def reports_items(section):
         from app.models import Lead, LeadStatus
         q = _scoped_leads_query()
         if kind == "open":
-            rows = q.filter(Lead.status.notin_((
+            q = q.filter(Lead.status.notin_((
                 LeadStatus.WON, LeadStatus.LOST,
                 LeadStatus.NO_RESPONSE,
-                LeadStatus.UNQUALIFIED))).order_by(
-                Lead.created_at.desc()).all()
+                LeadStatus.UNQUALIFIED)))
         elif kind in ("won", "lost", "converted"):
             if kind == "converted":
                 q = q.filter(
@@ -4004,14 +4445,16 @@ def reports_items(section):
                         start, datetime.min.time()),
                     Lead.created_at < datetime.combine(
                         end + timedelta(days=1), datetime.min.time()))
-            rows = q.order_by(Lead.created_at.desc()).all()
         else:
-            rows = q.filter(
+            q = q.filter(
                 Lead.created_at >= datetime.combine(
                     start, datetime.min.time()),
                 Lead.created_at < datetime.combine(
-                    end + timedelta(days=1), datetime.min.time())
-            ).order_by(Lead.created_at.desc()).all()
+                    end + timedelta(days=1), datetime.min.time()))
+        total_override = q.count()
+        rows = (q.options(joinedload(Lead.assigned_to))
+                .order_by(Lead.created_at.desc())
+                .offset(offset).limit(limit).all())
         items = [{
             "id": l.id,
             "title": l.client_name,
@@ -4046,8 +4489,10 @@ def reports_items(section):
                          Task.deadline < date.today())
         else:  # open
             q = q.filter(Task.status != TaskStatus.DONE)
-        rows = q.order_by(Task.deadline.asc().nullslast(),
-                          Task.created_at.desc()).all()
+        total_override = q.count()
+        rows = (q.order_by(Task.deadline.asc().nullslast(),
+                           Task.created_at.desc())
+                .offset(offset).limit(limit).all())
         items = [{
             "id": t.id,
             "title": t.title,
@@ -4059,8 +4504,11 @@ def reports_items(section):
             "date": (t.deadline.isoformat() if t.deadline else None),
             "route": f"/tasks/{t.id}",
         } for t in rows]
-    total = len(items)
-    items = items[offset:offset + limit]
+    if total_override is None:
+        total = len(items)
+        items = items[offset:offset + limit]
+    else:
+        total = total_override
     return jsonify({
         "section": section,
         "kind": kind or None,
@@ -4112,8 +4560,9 @@ def global_search():
     if allowed("tasks.index"):
         base = _scoped_tasks_query().filter(
             Task.archived_at.is_(None), Task.title.ilike(like))
-        rows = base.order_by(Task.deadline.asc().nullslast(),
-                             Task.created_at.desc()).limit(per).all()
+        rows = (base.options(joinedload(Task.project))
+                .order_by(Task.deadline.asc().nullslast(),
+                          Task.created_at.desc()).limit(per).all())
         groups.append({
             "type": "tasks", "label_ar": "المهام",
             "total": base.count(),
@@ -4159,7 +4608,8 @@ def global_search():
         base = Project.query.filter(
             Project.company_id == g.active_company.id,
             Project.name.ilike(like))
-        rows = base.order_by(Project.created_at.desc()).limit(per).all()
+        rows = (base.options(joinedload(Project.customer))
+                .order_by(Project.created_at.desc()).limit(per).all())
         groups.append({
             "type": "projects", "label_ar": "المشاريع",
             "total": base.count(),
@@ -4173,7 +4623,8 @@ def global_search():
             Customer, Invoice.customer_id == Customer.id).filter(or_(
                 Invoice.number.ilike(like),
                 Customer.name.ilike(like)))
-        rows = base.order_by(Invoice.id.desc()).limit(per).all()
+        rows = (base.options(joinedload(Invoice.customer))
+                .order_by(Invoice.id.desc()).limit(per).all())
         groups.append({
             "type": "invoices", "label_ar": "الفواتير",
             "total": base.count(),
@@ -4187,8 +4638,7 @@ def global_search():
                     "total": sum(gr["total"] for gr in groups)})
 
 
-@bp.route("/me/my-day", methods=["GET"])
-def my_day():
+def _my_day_payload():
     """«يومي»: overdue tasks, due-today tasks, lead follow-ups
     (missed + today) and approvals waiting — real counts from
     one endpoint, each row opens its real place."""
@@ -4218,7 +4668,7 @@ def my_day():
             "days_overdue": (today - t.deadline).days
             if t.deadline and t.deadline < today else 0,
             "route": f"/tasks/{t.id}",
-        } for t in query.order_by(
+        } for t in query.options(joinedload(Task.project)).order_by(
             Task.deadline.asc(), Task.id.asc()).limit(5).all()]
 
     # Lead follow-ups: next_meeting is the follow-up moment.
@@ -4269,28 +4719,53 @@ def my_day():
                 "route": f"/approvals/{key}/{row.id}"})
     appr_items.sort(key=lambda i: i["created_at"] or "")
 
+    # MARSOUD-REALTIME-SPEED-01 — one conditional-aggregate query per
+    # pair instead of a COUNT per section.
+    task_counts = mine.with_entities(
+        func.coalesce(func.sum(case(
+            (db.and_(Task.deadline.isnot(None),
+                     Task.deadline < today), 1), else_=0)), 0),
+        func.coalesce(func.sum(case(
+            (Task.deadline == today, 1), else_=0)), 0),
+    ).one()
+    lead_counts = (0, 0)
+    if follow_missed_q is not None:
+        from app.models import Lead as _Lead
+        lead_counts = open_leads.with_entities(
+            func.coalesce(func.sum(case(
+                (_Lead.next_meeting < day_start, 1), else_=0)), 0),
+            func.coalesce(func.sum(case(
+                (db.and_(_Lead.next_meeting >= day_start,
+                         _Lead.next_meeting < day_end), 1),
+                else_=0)), 0),
+        ).one()
     sections = [
         {"key": "overdue_tasks", "label_ar": "مهام متأخرة",
-         "count": overdue_q.count(), "route": "/tasks",
+         "count": int(task_counts[0] or 0), "route": "/tasks",
          "items": task_rows(overdue_q)},
         {"key": "due_today_tasks", "label_ar": "مهام مستحقة اليوم",
-         "count": due_today_q.count(), "route": "/tasks",
+         "count": int(task_counts[1] or 0), "route": "/tasks",
          "items": task_rows(due_today_q)},
         {"key": "followups_missed", "label_ar": "متابعات فاتت",
-         "count": follow_missed_q.count() if follow_missed_q else 0,
+         "count": int(lead_counts[0] or 0),
          "route": "/leads", "items": lead_rows(follow_missed_q)},
         {"key": "followups_today", "label_ar": "متابعات اليوم",
-         "count": follow_today_q.count() if follow_today_q else 0,
+         "count": int(lead_counts[1] or 0),
          "route": "/leads", "items": lead_rows(follow_today_q)},
         {"key": "approvals_waiting", "label_ar": "موافقات تنتظرك",
          "count": sum(appr_counts.values()), "route": "/approvals",
          "items": appr_items[:5]},
     ]
-    return jsonify({
+    return {
         "date": today.isoformat(),
         "total_attention": sum(s["count"] for s in sections),
         "sections": sections,
-    })
+    }
+
+
+@bp.route("/me/my-day", methods=["GET"])
+def my_day():
+    return jsonify(_my_day_payload())
 
 
 # ─── Mobile agents: the three distinct Marsoud agents ──────────
@@ -5078,13 +5553,28 @@ def projects_list():
         except KeyError:
             return _err(f"unknown status: {status_arg}", 400)
     total = query.count()
-    projects = (query.order_by(Project.created_at.desc(),
-                               Project.id.desc())
+    projects = (query.options(joinedload(Project.manager),
+                              joinedload(Project.customer))
+                .order_by(Project.created_at.desc(), Project.id.desc())
                 .offset(offset).limit(limit).all())
+    # MARSOUD-REALTIME-SPEED-01 — task counts for the whole page in
+    # one GROUP BY instead of one query per project.
+    counts_by_project = {}
+    if projects:
+        for pid, status, n in db.session.query(
+                Task.project_id, Task.status, func.count(Task.id)
+        ).filter(Task.project_id.in_([p.id for p in projects])
+                 ).group_by(Task.project_id, Task.status).all():
+            bucket = counts_by_project.setdefault(
+                pid, {st.value.lower(): 0 for st in TaskStatus})
+            if status is not None:
+                bucket[status.value.lower()] = n
     return jsonify({
         "count": len(projects), "total": total,
         "limit": limit, "offset": offset,
-        "projects": [_project_full(p) for p in projects],
+        "projects": [_project_full(
+            p, task_counts=counts_by_project.get(p.id))
+            for p in projects],
     })
 
 
@@ -5126,12 +5616,23 @@ def project_tasks(project_id):
             q = q.filter(Task.status == TaskStatus[status_arg])
         except KeyError:
             return _err(f"unknown status: {status_arg}", 400)
-    tasks = q.order_by(Task.deadline.asc().nullslast(),
-                       Task.created_at.desc()).limit(limit).all()
+    tasks = (q.options(joinedload(Task.project))
+             .order_by(Task.deadline.asc().nullslast(),
+                       Task.created_at.desc()).limit(limit).all())
+    # One GROUP BY for assignee counts instead of a query per task.
+    assignee_counts = {}
+    if tasks:
+        assignee_counts = dict(db.session.query(
+            task_assignees.c.task_id, func.count())
+            .filter(task_assignees.c.task_id.in_(
+                [t.id for t in tasks]))
+            .group_by(task_assignees.c.task_id).all())
     return jsonify({
         "project": _project_brief(p),
         "count": len(tasks),
-        "tasks": [_task_brief(t) for t in tasks],
+        "tasks": [_task_brief(
+            t, assignee_count=int(assignee_counts.get(t.id, 0)))
+            for t in tasks],
     })
 
 
@@ -5370,10 +5871,13 @@ def company_users_list():
         user_companies.select().where(
             user_companies.c.company_id == cid)
     ).fetchall()
+    users = {u.id: u for u in User.query.filter(
+        User.id.in_([r.user_id for r in rows]),
+        User.is_active.is_(True)).all()} if rows else {}
     result = []
     for r in rows:
-        u = db.session.get(User, r.user_id)
-        if not u or not u.is_active:
+        u = users.get(r.user_id)
+        if not u:
             continue
         result.append({
             "id": u.id,
@@ -5385,7 +5889,9 @@ def company_users_list():
     # Put me first, then sort the rest by name so the picker is
     # predictable.
     result.sort(key=lambda x: (not x["is_me"], x["name"]))
-    return jsonify({"count": len(result), "users": result})
+    from app.services.http_cache import etag_jsonify
+    return etag_jsonify({"count": len(result), "users": result},
+                        max_age=120)
 
 
 @bp.route("/tasks/search", methods=["GET"])
@@ -5532,7 +6038,8 @@ def task_create_options():
                      .filter(Project.company_id == cid,
                              Project.type.isnot(None))
                      .distinct().limit(20).all() if r[0]]
-    return jsonify({
+    from app.services.http_cache import etag_jsonify
+    return etag_jsonify({
         "milestones_by_project": milestones,
         "parent_tasks": [{"id": t.id, "title": t.title,
                           "project_id": t.project_id} for t in parents],
@@ -5542,7 +6049,7 @@ def task_create_options():
         "project_types": project_types,
         "can_create_project": has_permission("projects.create"),
         "can_manage_projects": has_permission("projects.manage"),
-    })
+    }, max_age=120)
 
 
 

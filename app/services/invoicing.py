@@ -1424,18 +1424,41 @@ def void_invoice(invoice, reason, actor_id):
     return "voided"
 
 
-def update_overdue_statuses(company_id):
-    """Mark invoices as overdue if past due_date and unpaid."""
+def update_overdue_statuses(company_id, force=False):
+    """Mark invoices as overdue if past due_date and unpaid.
+
+    MARSOUD-REALTIME-SPEED-01 — one bulk UPDATE instead of loading +
+    committing every row on each list open, throttled to once per
+    10 minutes per company (the brief's is_overdue is computed from
+    due_date anyway, so the display never waits for the sweep).
+    """
+    from app.services import perf_cache
+    key = f"overdue_sweep:{company_id}"
+    if not force and perf_cache.get(key) is not None:
+        return 0
+    perf_cache.set(key, True, 600)
     today = date.today()
-    invoices = Invoice.query.filter(
+    updated = Invoice.query.filter(
         Invoice.company_id == company_id,
-        Invoice.status.in_([InvoiceStatus.SENT, InvoiceStatus.PARTIALLY_PAID]),
+        Invoice.status.in_([InvoiceStatus.SENT,
+                            InvoiceStatus.PARTIALLY_PAID]),
         Invoice.due_date < today,
-    ).all()
-    for inv in invoices:
-        inv.status = InvoiceStatus.OVERDUE
+    ).update({Invoice.status: InvoiceStatus.OVERDUE},
+             synchronize_session=False)
     db.session.commit()
-    return len(invoices)
+    if updated:
+        # Bulk UPDATE bypasses mapper events; announce explicitly so
+        # the change feed still refreshes invoice surfaces.
+        try:
+            from app.models.change_log import CompanyChangeLog
+            db.session.add(CompanyChangeLog(
+                company_id=company_id, surface="invoices",
+                entity_type="Invoice", entity_id=None,
+                action="updated"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+    return updated
 
 
 def restore_invoice(invoice, actor_id=None):

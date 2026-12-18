@@ -17,7 +17,10 @@ from decimal import Decimal
 
 # ─── Primitives ────────────────────────────────────────────────────────
 def iso(dt):
-    return dt.isoformat() if dt else None
+    # MARSOUD-REALTIME-SPEED-01 — datetimes leave as UTC with Z,
+    # plain dates stay YYYY-MM-DD (see services/time.iso_utc).
+    from app.services.time import iso_utc
+    return iso_utc(dt)
 
 
 def num(v):

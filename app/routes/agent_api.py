@@ -29,6 +29,12 @@ bp = Blueprint("agent_api", __name__)
 keys_bp = Blueprint("agent_keys", __name__)
 
 
+
+def _iso_utc(dt):
+    from app.services.time import iso_utc
+    return iso_utc(dt)
+
+
 def _err(message, status=400):
     r = jsonify({"error": message})
     r.status_code = status
@@ -108,8 +114,7 @@ def _contract_json(c):
             "baseline_end": str(s.baseline_end or ""),
             "forecast_start": str(s.forecast_start or ""),
             "forecast_end": str(s.forecast_end or ""),
-            "accepted_at": (s.accepted_at.isoformat()
-                            if s.accepted_at else None),
+            "accepted_at": _iso_utc(s.accepted_at),
         } for s in c.sprints],
         "payments": [{
             "id": p.id, "title": p.title, "amount": str(p.amount or 0),

@@ -376,9 +376,30 @@ ROLE_LABELS_AR = {
 }
 
 
+def _request_cache():
+    """MARSOUD-REALTIME-SPEED-01 — per-request memo dict, keyed by the
+    request environ identity so a reused app_context (tests) never
+    leaks role/permission verdicts into the next request."""
+    try:
+        from flask import g, has_request_context, request
+        if not has_request_context():
+            return None
+        store = getattr(g, "_marsoud_req_cache", None)
+        if store is None or store[0] != id(request.environ):
+            store = (id(request.environ), {})
+            g._marsoud_req_cache = store
+        return store[1]
+    except Exception:
+        return None
+
+
 def _is_company_member(user_id, company_id):
     """True if there's an active user_companies row. Used by the
     tasks bypass so any company member can view + create tasks."""
+    cache = _request_cache()
+    key = ("member", user_id, company_id)
+    if cache is not None and key in cache:
+        return cache[key]
     from app import db
     from app.models.user import user_companies
     row = db.session.execute(
@@ -387,7 +408,10 @@ def _is_company_member(user_id, company_id):
             (user_companies.c.company_id == company_id)
         )
     ).first()
-    return row is not None
+    result = row is not None
+    if cache is not None:
+        cache[key] = result
+    return result
 
 
 def get_user_role(user_id, company_id):
@@ -397,6 +421,10 @@ def get_user_role(user_id, company_id):
     strings (e.g. role == "hr_manager") keep working. Returns None if
     there's no membership.
     """
+    cache = _request_cache()
+    key = ("role", user_id, company_id)
+    if cache is not None and key in cache:
+        return cache[key]
     from app import db
     from app.models.user import user_companies
     row = db.session.execute(
@@ -405,7 +433,10 @@ def get_user_role(user_id, company_id):
             (user_companies.c.company_id == company_id)
         )
     ).first()
-    return row.role if row else None
+    result = row.role if row else None
+    if cache is not None:
+        cache[key] = result
+    return result
 
 
 def get_user_role_id(user_id, company_id):
