@@ -90,12 +90,39 @@ class LeadDetailScreen extends ConsumerWidget {
             (lead['contract_url'] ?? '').toString().trim();
         final hasFiles =
             quotationUrl.isNotEmpty || contractUrl.isNotEmpty;
-        return RefreshIndicator(
-          color: BrandColors.emerald600,
-          onRefresh: () async => ref.invalidate(_leadProvider(leadId)),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+        // MARSOUD-MOBILE-UX18-01 (item 8) — tabs instead of one
+        // long wall: نظرة عامة / النشاط / الملفات.
+        return DefaultTabController(
+          length: 3,
+          child: Column(
             children: [
+              const Material(
+                color: Colors.white,
+                child: TabBar(
+                  labelColor: BrandColors.emerald700,
+                  unselectedLabelColor: BrandColors.slate500,
+                  indicatorColor: BrandColors.emerald600,
+                  tabs: [
+                    Tab(icon: Icon(Icons.visibility_outlined, size: 18),
+                        text: 'نظرة عامة'),
+                    Tab(icon: Icon(Icons.timeline_outlined, size: 18),
+                        text: 'النشاط'),
+                    Tab(icon: Icon(Icons.folder_outlined, size: 18),
+                        text: 'الملفات'),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    RefreshIndicator(
+                      color: BrandColors.emerald600,
+                      onRefresh: () async =>
+                          ref.invalidate(_leadProvider(leadId)),
+                      child: ListView(
+                        padding:
+                            const EdgeInsets.fromLTRB(12, 12, 12, 32),
+                        children: [
               // ── Basic identity card ─────────────────────────
               SectionCard(
                 icon: Icons.track_changes_outlined,
@@ -111,8 +138,8 @@ class LeadDetailScreen extends ConsumerWidget {
                           text: textOr(lead['email'])),
                     if (lead['next_meeting'] != null)
                       _InfoRow(icon: Icons.event,
-                          text: _fmtDateOnly(
-                              lead['next_meeting'].toString())),
+                          text:
+                              'الاجتماع التالي: ${relativeDateTimeAr(lead['next_meeting'])}'),
                     if (lead['expected_value'] != null)
                       _InfoRow(icon: Icons.attach_money,
                           text:
@@ -199,47 +226,17 @@ class LeadDetailScreen extends ConsumerWidget {
                 const SizedBox(height: 12),
               ],
 
-              // ── الملفات والمرفقات ───────────────────────────
-              // MARSOUD-MOBILE-LEAD-FILES-01 (2026-09-17) — عرض
-              // السعر والعقد من الويب.  Hidden when the tenant has
-              // neither so the section doesn't add noise to an
-              // empty lead.
-              if (hasFiles) ...[
-                SectionCard(
-                  icon: Icons.attach_file,
-                  title: 'الملفات والمرفقات',
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (quotationUrl.isNotEmpty)
-                        _FileChip(
-                          label: 'عرض السعر',
-                          icon: Icons.description_outlined,
-                          url: quotationUrl,
-                        ),
-                      if (quotationUrl.isNotEmpty &&
-                          contractUrl.isNotEmpty)
-                        const SizedBox(height: 8),
-                      if (contractUrl.isNotEmpty)
-                        _FileChip(
-                          label: 'العقد',
-                          icon: Icons.description_outlined,
-                          url: contractUrl,
-                        ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'الرفع بيتم من نسخة الويب حالياً.',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: BrandColors.slate500,
-                        ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-
+                    ),
+                    RefreshIndicator(
+                      color: BrandColors.emerald600,
+                      onRefresh: () async =>
+                          ref.invalidate(_leadProvider(leadId)),
+                      child: ListView(
+                        padding:
+                            const EdgeInsets.fromLTRB(12, 12, 12, 32),
+                        children: [
               // ── الأنشطة / التعليقات ────────────────────────
               SectionCard(
                 icon: Icons.calendar_month_outlined,
@@ -289,6 +286,75 @@ class LeadDetailScreen extends ConsumerWidget {
                         ],
                       ),
               ),
+                        ],
+                      ),
+                    ),
+                    RefreshIndicator(
+                      color: BrandColors.emerald600,
+                      onRefresh: () async =>
+                          ref.invalidate(_leadProvider(leadId)),
+                      child: ListView(
+                        padding:
+                            const EdgeInsets.fromLTRB(12, 12, 12, 32),
+                        children: [
+              // ── الملفات والمرفقات ───────────────────────────
+              // MARSOUD-MOBILE-LEAD-FILES-01 (2026-09-17) — عرض
+              // السعر والعقد من الويب.  Hidden when the tenant has
+              // neither so the section doesn't add noise to an
+              // empty lead.
+              if (hasFiles) ...[
+                SectionCard(
+                  icon: Icons.attach_file,
+                  title: 'الملفات والمرفقات',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (quotationUrl.isNotEmpty)
+                        _FileChip(
+                          label: 'عرض السعر',
+                          icon: Icons.description_outlined,
+                          url: quotationUrl,
+                        ),
+                      if (quotationUrl.isNotEmpty &&
+                          contractUrl.isNotEmpty)
+                        const SizedBox(height: 8),
+                      if (contractUrl.isNotEmpty)
+                        _FileChip(
+                          label: 'العقد',
+                          icon: Icons.description_outlined,
+                          url: contractUrl,
+                        ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'الرفع بيتم من نسخة الويب حالياً.',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: BrandColors.slate500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+
+                          if (!hasFiles)
+                            const SectionCard(
+                              icon: Icons.folder_outlined,
+                              title: 'الملفات والمرفقات',
+                              child: EmptyState(
+                                icon: Icons.folder_open_outlined,
+                                message:
+                                    'لا ملفات بعد — عرض السعر والعقد '
+                                    'يظهران هنا بعد رفعهما من الويب.',
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         );
@@ -310,27 +376,11 @@ class LeadDetailScreen extends ConsumerWidget {
 
 
 // ══════ Helpers ═══════════════════════════════════════════════════
-String _fmtDateOnly(String iso) {
-  // Backend sends ISO with time; trim the T-part for date-only fields
-  // (e.g. next_meeting shows in the identity card).  Falls back to
-  // the raw string if the split fails.
-  final t = iso.split('T');
-  return t.isEmpty ? iso : t.first;
-}
+// MARSOUD-MOBILE-UX18-01 (item 12) — relative Arabic dates.
+String _fmtDateOnly(String iso) => relativeDateAr(iso);
 
-String _fmtActivityWhen(String? iso) {
-  // Show "YYYY-MM-DD · HH:mm" so a "مكالمة" tile actually tells the
-  // reader when the call happened.  Old code truncated at "." which
-  // dropped the time entirely on rows that had it.
-  if (iso == null || iso.isEmpty) return '—';
-  final noMs = iso.split('.').first;
-  final t = noMs.split('T');
-  if (t.length < 2) return noMs;
-  final date = t[0];
-  final hm = t[1].split(':');
-  if (hm.length < 2) return date;
-  return '$date · ${hm[0]}:${hm[1]}';
-}
+String _fmtActivityWhen(String? iso) =>
+    (iso == null || iso.isEmpty) ? '—' : relativeDateTimeAr(iso);
 
 
 // ══════ Small widgets ═════════════════════════════════════════════
