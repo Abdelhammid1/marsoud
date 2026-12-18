@@ -22,6 +22,7 @@ import '../../data/auth_state.dart';
 import '../../data/capabilities.dart';
 import '../../data/crm_repository.dart';
 import '../../data/mobile_extras_repository.dart';
+import '../../data/realtime.dart';
 import '../../utils/format.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
@@ -58,17 +59,25 @@ Widget _gap() => const SizedBox(height: 10);
 
 // ─── CRM hub ─────────────────────────────────────────────────────
 final _crmCounts = FutureProvider.autoDispose<Map<String, int>>((ref) async {
-  var leads = -1;
-  var customers = -1;
-  try {
-    final m = await ref.watch(mobileExtrasRepoProvider).leads();
-    leads = (m['leads'] as List?)?.length ?? 0;
-  } catch (_) {}
-  try {
-    final m = await ref.watch(crmRepoProvider).customers(limit: 1);
-    customers = (m['total'] as num?)?.toInt() ?? 0;
-  } catch (_) {}
-  return {'leads': leads, 'customers': customers};
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.crm);
+  // ب3: both counts in parallel, one row each (total only).
+  Future<int> count(Future<Map<String, dynamic>> f) async {
+    try {
+      final m = await f;
+      return (m['total'] as num?)?.toInt() ??
+          (m['leads'] as List?)?.length ??
+          0;
+    } catch (_) {
+      return -1;
+    }
+  }
+
+  final results = await Future.wait([
+    count(ref.watch(mobileExtrasRepoProvider).leads(limit: 1)),
+    count(ref.watch(crmRepoProvider).customers(limit: 1)),
+  ]);
+  return {'leads': results[0], 'customers': results[1]};
 });
 
 final _customerOptionsProvider =
@@ -1199,7 +1208,10 @@ class _MoreState extends ConsumerState<MoreScreen> {
                     item: item,
                     badge: item.badgeKey == null
                         ? 0
-                        : (caps?.badge(item.badgeKey!) ?? 0),
+                        : (ref.watch(surfaceProvider.select(
+                                (s) => s.badges[item.badgeKey!])) ??
+                            caps?.badge(item.badgeKey!) ??
+                            0),
                     onTap: () => context.go(item.route),
                   ),
             ],

@@ -136,13 +136,14 @@ class MobileExtrasRepository {
 
   // MARSOUD-MOBILE-TRIAL-FIXES-01 (items 9+12) — web lead-page
   // actions parity.
-  Future<Map<String, dynamic>> leadOptions() async =>
-      (await _api.get('/api/v1/my/leads/options'))
-          as Map<String, dynamic>;
+  // ب2/ب3: options/actions are safe SWR surfaces; options
+  // change rarely and are invalidated on lead writes.
+  Future<Map<String, dynamic>> leadOptions() =>
+      _api.getCached('lead_options', '/api/v1/my/leads/options');
 
-  Future<Map<String, dynamic>> leadActions(int leadId) async =>
-      (await _api.get('/api/v1/my/leads/$leadId/actions'))
-          as Map<String, dynamic>;
+  Future<Map<String, dynamic>> leadActions(int leadId) =>
+      _api.getCached(
+          'lead_actions_$leadId', '/api/v1/my/leads/$leadId/actions');
 
   Future<Map<String, dynamic>> leadWhatsappClick(int leadId,
           {String? waText, String? waKind}) async =>
@@ -280,13 +281,12 @@ class MobileExtrasRepository {
           body: {'confirm': true})) as Map<String, dynamic>;
 
   // ─── Schedules ────────────────────────────────────────────
-  Future<Map<String, dynamic>> schedules() async =>
-      (await _api.get('/api/v1/my/schedules'))
-          as Map<String, dynamic>;
+  Future<Map<String, dynamic>> schedules() =>
+      _api.getCached('schedule', '/api/v1/my/schedules');
 
-  Future<Map<String, dynamic>> scheduleDetail(int scheduleId) async =>
-      (await _api.get('/api/v1/my/schedules/$scheduleId'))
-          as Map<String, dynamic>;
+  Future<Map<String, dynamic>> scheduleDetail(int scheduleId) =>
+      _api.getCached(
+          'schedule_$scheduleId', '/api/v1/my/schedules/$scheduleId');
 
   // MARSOUD-MOBILE-UX18-01 (item 9) — pause/resume a schedule.
   Future<Map<String, dynamic>> toggleSchedule(int scheduleId) async =>

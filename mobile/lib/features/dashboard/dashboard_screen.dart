@@ -18,6 +18,7 @@ import '../../data/auth_state.dart';
 import '../../data/capabilities.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../data/my_account_repository.dart';
+import '../../data/realtime.dart';
 import '../../utils/format.dart';
 import '../../widgets/error_card.dart';
 import '../../widgets/ux_helpers.dart';
@@ -29,11 +30,15 @@ import '../home/home_shell.dart' show unreadCountProvider;
 // list fetches whose counts could silently under-report.
 final _myDayProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.myDay);
   return ref.watch(myAccountRepoProvider).myDay();
 });
 
 final _meetingsSummary =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.meetings);
   return ref.watch(mobileExtrasRepoProvider).meetings(days: 7);
 });
 
@@ -87,6 +92,17 @@ class DashboardScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
           RefreshingBar(visible: myDayAsync.isLoading),
+          Builder(builder: (context) {
+            final stamp = cacheStampOf(myDayAsync.valueOrNull);
+            return LastUpdatedStamp(
+                savedAt: stamp.$1, cached: stamp.$2);
+          }),
+          if (ref.watch(
+              surfaceProvider.select((s) => s.hasNew(Surface.myDay))))
+            NewDataChip(
+                onTap: () => ref
+                    .read(surfaceProvider.notifier)
+                    .bump([Surface.myDay])),
           if ((myDayAsync.hasError && sections.isEmpty) ||
               meetingsAsync.hasError) ...[
             ErrorCard(

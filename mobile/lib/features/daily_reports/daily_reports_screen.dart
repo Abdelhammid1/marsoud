@@ -1,5 +1,6 @@
 // MARSOUD-MOBILE-FLUTTER — تقاريري اليومية (mirrors portal_emp/daily_reports_list.html).
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:go_router/go_router.dart';
@@ -11,7 +12,11 @@ import '../../widgets/section_card.dart';
 import '../../widgets/error_card.dart';
 
 final _reportsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
-    (ref) => ref.watch(myAccountRepoProvider).dailyReports());
+    (ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.dailyReports);
+  return ref.watch(myAccountRepoProvider).dailyReports();
+});
 
 class DailyReportsScreen extends ConsumerWidget {
   const DailyReportsScreen({super.key});

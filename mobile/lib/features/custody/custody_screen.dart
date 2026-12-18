@@ -2,6 +2,7 @@
 //
 // Three sections top → bottom: new-request form, my requests, my custodies.
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,7 +15,11 @@ import '../../widgets/section_card.dart';
 import '../../widgets/error_card.dart';
 
 final _custodyProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
-    (ref) => ref.watch(myAccountRepoProvider).custody());
+    (ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.custody);
+  return ref.watch(myAccountRepoProvider).custody();
+});
 
 class CustodyScreen extends ConsumerWidget {
   const CustodyScreen({super.key});

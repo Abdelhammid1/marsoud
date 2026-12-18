@@ -34,6 +34,7 @@ import '../../app/theme.dart';
 import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/mobile_extras_repository.dart';
+import '../../data/realtime.dart';
 import '../../utils/rich_text.dart';
 import '../../widgets/section_card.dart';
 import '../../widgets/error_card.dart';
@@ -41,11 +42,14 @@ import 'lead_actions_panel.dart';
 
 final _leadProvider = FutureProvider.autoDispose
     .family<Map<String, dynamic>, int>((ref, id) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.leads);
   return ref.watch(mobileExtrasRepoProvider).leadDetail(id);
 });
 
 final _stagesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>(
     (ref) async {
+  ref.keepAliveFor(const Duration(minutes: 5));
   final r = await ref.watch(mobileExtrasRepoProvider).leadStages();
   return (r['stages'] as List).cast<Map<String, dynamic>>();
 });
@@ -518,7 +522,7 @@ class _NotesBlock extends StatelessWidget {
 }
 
 
-class _StatusPicker extends ConsumerWidget {
+class _StatusPicker extends ConsumerStatefulWidget {
   final int leadId;
   final String currentStatus;
   final String currentLabel;
@@ -530,8 +534,18 @@ class _StatusPicker extends ConsumerWidget {
     required this.onChanged,
   });
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_StatusPicker> createState() => _StatusPickerState();
+}
+
+class _StatusPickerState extends ConsumerState<_StatusPicker> {
+  String? _overrideCode;
+  String? _overrideLabel;
+
+  @override
+  Widget build(BuildContext context) {
     final stagesAsync = ref.watch(_stagesProvider);
+    final currentStatus = _overrideCode ?? widget.currentStatus;
+    final currentLabel = _overrideLabel ?? widget.currentLabel;
     return SectionCard(
       icon: Icons.push_pin_outlined,
       title: 'الحالة الحالية: $currentLabel',
@@ -544,15 +558,29 @@ class _StatusPicker extends ConsumerWidget {
               if (s['code'] != currentStatus)
                 OutlinedButton(
                   onPressed: () async {
+                    // أ3: status moves instantly; failure
+                    // restores. Surface bump refreshes list/
+                    // CRM/يومي behind it.
                     final messenger = ScaffoldMessenger.of(context);
+                    final prevCode = _overrideCode;
+                    final prevLabel = _overrideLabel;
+                    setState(() {
+                      _overrideCode = s['code']?.toString();
+                      _overrideLabel = s['label_ar']?.toString();
+                    });
                     try {
                       await ref.read(mobileExtrasRepoProvider)
-                          .changeLeadStatus(leadId,
+                          .changeLeadStatus(widget.leadId,
                               newStatus: s['code']?.toString() ?? '');
                       messenger.showSnackBar(SnackBar(
                           content: Text('تم النقل إلى ${s['label_ar']}')));
-                      onChanged();
                     } on ApiException catch (e) {
+                      if (mounted) {
+                        setState(() {
+                          _overrideCode = prevCode;
+                          _overrideLabel = prevLabel;
+                        });
+                      }
                       messenger.showSnackBar(
                           SnackBar(content: Text(e.userMessage)));
                     }

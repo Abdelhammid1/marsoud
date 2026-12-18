@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_client.dart';
 import 'offline.dart';
+import 'realtime.dart';
 
 class MarsoudUser {
   final int id;
@@ -238,6 +239,15 @@ final apiClientProvider = Provider<ApiClient>((ref) {
         }
         await refreshPending();
       });
+    },
+    // MARSOUD-MOBILE-REALTIME-01 (أ1/ب2) — every successful
+    // write invalidates its surfaces centrally and drops the
+    // pre-write cache, so lists/يومي/بادجات reflect it at once
+    // and an offline return never resurrects stale data.
+    onWrite: (path) {
+      final surfaces = surfacesForWritePath(path);
+      ref.read(surfaceProvider.notifier).bump(surfaces);
+      client.invalidateCache(surfaces);
     },
     onOffline: ({String? surfaceAr, DateTime? savedAt}) {
       ref

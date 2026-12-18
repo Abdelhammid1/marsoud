@@ -6,11 +6,14 @@
 //   - ?company_id=N injected from the current active company.
 //   - 401 → clears token + navigates back to /login (via callback).
 //   - Uniform error shape: throws ApiException with .status + .message.
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import '../app/env.dart';
 import 'offline.dart';
+import 'realtime.dart' show ChangesResult, parseChangesPayload;
 
 class ApiException implements Exception {
   final int status;
@@ -50,7 +53,8 @@ const _apiMessageAr = <String, String>{
   'offline_action_forbidden': 'هذا الإجراء يحتاج اتصالًا بالإنترنت.',
   'validation failed': 'بعض البيانات غير صحيحة. راجع الحقول وحاول مرة أخرى.',
   'already exists': 'هذا العنصر موجود بالفعل.',
-  'rate limit exceeded': 'طلبات كثيرة في وقت قصير. انتظر قليلًا وحاول مرة أخرى.',
+  'rate limit exceeded':
+      'طلبات كثيرة في وقت قصير. انتظر قليلًا وحاول مرة أخرى.',
   'too many requests': 'طلبات كثيرة في وقت قصير. انتظر قليلًا وحاول مرة أخرى.',
 };
 
@@ -107,9 +111,12 @@ typedef TokenReader = String? Function();
 typedef ActiveCompanyReader = int? Function();
 typedef UnauthorizedHook = void Function();
 // MARSOUD-MOBILE-OFFLINE-01 — offline status reporting hooks.
-typedef OfflineHook = void Function(
-    {String? surfaceAr, DateTime? savedAt});
+typedef OfflineHook = void Function({String? surfaceAr, DateTime? savedAt});
 typedef OnlineHook = void Function();
+// MARSOUD-MOBILE-REALTIME-01 (أ1) — fired after every successful
+// write so the central surface layer can invalidate + the cache
+// can drop pre-write reads.
+typedef WriteHook = void Function(String path);
 
 class ApiClient {
   final Dio _dio;
@@ -119,6 +126,7 @@ class ApiClient {
   final UnauthorizedHook _onUnauthorized;
   final OfflineHook? _onOffline;
   final OnlineHook? _onOnline;
+  final WriteHook? _onWrite;
 
   ApiClient({
     required TokenReader readToken,
@@ -127,12 +135,14 @@ class ApiClient {
     ActiveCompanyReader? readUserId,
     OfflineHook? onOffline,
     OnlineHook? onOnline,
+    WriteHook? onWrite,
   })  : _readToken = readToken,
         _readCompanyId = readCompanyId,
         _readUserId = readUserId,
         _onUnauthorized = onUnauthorized,
         _onOffline = onOffline,
         _onOnline = onOnline,
+        _onWrite = onWrite,
         _dio = Dio(BaseOptions(
           baseUrl: Env.apiBaseUrl,
           connectTimeout: const Duration(seconds: 12),
@@ -157,8 +167,57 @@ class ApiClient {
     }
   }
 
-  Future<dynamic> get(String path, {Map<String, dynamic>? query}) async {
-    return _run(() => _dio.get(path, queryParameters: query));
+  Future<dynamic> get(String path,
+      {Map<String, dynamic>? query, CancelToken? cancelToken}) async {
+    return _run(
+        () => _dio.get(path, queryParameters: query, cancelToken: cancelToken));
+  }
+
+  /// MARSOUD-MOBILE-REALTIME-01 (ج2) — GET /api/v1/changes with
+  /// cursor + ETag. Graceful while the backend ships: 404/501
+  /// (endpoint absent) and 304 (nothing new) are normal results,
+  /// never user-facing errors.
+  Future<ChangesResult> getChanges({String? since, String? etag}) async {
+    try {
+      final r = await _dio.get<dynamic>('/api/v1/changes',
+          queryParameters: {
+            if (since != null && since.isNotEmpty) 'since': since,
+          },
+          options: Options(
+            headers: {
+              if (etag != null && etag.isNotEmpty) 'If-None-Match': etag,
+            },
+            validateStatus: (st) => st != null && (st < 300 || st == 304),
+          ));
+      if (r.statusCode == 304) {
+        return ChangesResult(cursor: since, etag: etag, notModified: true);
+      }
+      final data = r.data;
+      if (data is! Map) {
+        return const ChangesResult(unavailable: true);
+      }
+      return parseChangesPayload(
+        data.cast<String, dynamic>(),
+        r.headers.value('etag'),
+      );
+    } on DioException catch (e) {
+      final status = e.response?.statusCode ?? 0;
+      if (status == 404 || status == 501 || status == 405) {
+        return const ChangesResult(unavailable: true);
+      }
+      if (status == 401) _onUnauthorized();
+      throw ApiException(
+          status, _errorMessage(e.response?.data) ?? _networkMessage(e));
+    }
+  }
+
+  /// Drop cached reads for [surfaces] of the active identity.
+  void invalidateCache(Iterable<String> surfaces) {
+    final uid = userId;
+    final cid = companyId;
+    if (uid == null || cid == null) return;
+    unawaited(OfflineCache.invalidateSurfaces(
+        userId: uid, companyId: cid, surfaces: surfaces));
   }
 
   /// MARSOUD-MOBILE-OFFLINE-01 — current identity for offline
@@ -196,13 +255,14 @@ class ApiClient {
         return <String, dynamic>{'data': v};
       }
       if (uid != null && cid != null) {
-        await OfflineCache.save(
+        // ب2: never make the user wait for the cache write.
+        unawaited(OfflineCache.save(
           userId: uid,
           companyId: cid,
           surface: surface,
           signature: signature,
           data: v,
-        );
+        ));
       }
       return {
         ...v,
@@ -258,7 +318,15 @@ class ApiClient {
       surface: surface,
       signature: OfflineCache.signatureFor(query),
     );
-    return hit?.$1;
+    if (hit == null) return null;
+    // ب2: SWR paint carries its «آخر تحديث» stamp.
+    return {
+      ...hit.$1,
+      '_offline': {
+        'cached': true,
+        'saved_at': hit.$2.toIso8601String(),
+      },
+    };
   }
 
   /// MARSOUD-MOBILE-OFFLINE-01 — write that must NEVER run or
@@ -334,12 +402,14 @@ class ApiClient {
       Duration? receiveTimeout}) async {
     // MARSOUD-MOBILE-AGENTS-01 — agent chat turns run tools
     // server-side; allow a longer receive timeout per call.
-    return _run(() => _dio.post(path,
+    final v = await _run(() => _dio.post(path,
         data: body,
         queryParameters: query,
         options: receiveTimeout == null
             ? null
             : Options(receiveTimeout: receiveTimeout)));
+    _onWrite?.call(path);
+    return v;
   }
 
   /// MARSOUD-MOBILE-ACTIVITY-FILES-01 (2026-09-17) — multipart file
@@ -360,25 +430,28 @@ class ApiClient {
       ...?fields,
       field: await MultipartFile.fromFile(filePath, filename: filename),
     });
-    return _run(() => _dio.post(
+    final v = await _run(() => _dio.post(
           path,
           data: form,
           queryParameters: query,
           options: Options(contentType: 'multipart/form-data'),
         ));
+    _onWrite?.call(path);
+    return v;
   }
 
   // MARSOUD-MOBILE-TKT-05 (2026-08-18) — DELETE with an optional
   // body. Used by the push-token revoke-by-token endpoint.
   Future<dynamic> put(String path, {Object? body}) async {
-    return _run(() => _dio.put(path, data: body));
+    final v = await _run(() => _dio.put(path, data: body));
+    _onWrite?.call(path);
+    return v;
   }
 
   /// MARSOUD-MOBILE-UX18-01 (item 18) — PUT that must never
   /// queue offline (draft-invoice edit), same refusal as
   /// [postOnlineOnly].
-  Future<dynamic> putOnlineOnly(String path,
-      {Object? body}) async {
+  Future<dynamic> putOnlineOnly(String path, {Object? body}) async {
     try {
       final v = await put(path, body: body);
       _onOnline?.call();
@@ -394,17 +467,23 @@ class ApiClient {
 
   /// MARSOUD-MOBILE-UX18-01 (item 9) — PATCH for meeting edit.
   Future<dynamic> patch(String path, {Object? body}) async {
-    return _run(() => _dio.patch(path, data: body));
+    final v = await _run(() => _dio.patch(path, data: body));
+    _onWrite?.call(path);
+    return v;
   }
 
   Future<dynamic> delete(String path,
       {Object? body, Map<String, dynamic>? query}) async {
-    return _run(() =>
-        _dio.delete(path, data: body, queryParameters: query));
+    final v =
+        await _run(() => _dio.delete(path, data: body, queryParameters: query));
+    _onWrite?.call(path);
+    return v;
   }
 
-  Future<Response<T>> raw<T>(String path, {ResponseType? responseType,
-      Options? options, Map<String, dynamic>? query}) async {
+  Future<Response<T>> raw<T>(String path,
+      {ResponseType? responseType,
+      Options? options,
+      Map<String, dynamic>? query}) async {
     final r = await _dio.get<T>(path,
         queryParameters: query,
         options: (options ?? Options()).copyWith(responseType: responseType));
@@ -474,8 +553,15 @@ class ApiClient {
 /// session never leaks creds.
 class _RedactingLogInterceptor extends Interceptor {
   static const _secretKeys = {
-    'password', 'new_password', 'old_password', 'current_password',
-    'token', 'access_token', 'refresh_token', 'api_key', 'secret',
+    'password',
+    'new_password',
+    'old_password',
+    'current_password',
+    'token',
+    'access_token',
+    'refresh_token',
+    'api_key',
+    'secret',
     'authorization',
   };
 
@@ -511,7 +597,6 @@ class _RedactingLogInterceptor extends Interceptor {
     super.onError(err, handler);
   }
 }
-
 
 class _AuthInterceptor extends Interceptor {
   final TokenReader readToken;

@@ -4,6 +4,7 @@
 // endpoints — no new backend code. Employee → Submit →
 // Manager (web) → Approve/Reject → Employee notification.
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
@@ -15,6 +16,8 @@ import '../../widgets/error_card.dart';
 
 final _accountProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.requests);
   return ref.watch(myAccountRepoProvider).account();
 });
 
@@ -22,6 +25,8 @@ final _accountProvider =
 // balances (GET /api/v1/my/requests).
 final _myRequestsProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.requests);
   return ref.watch(myAccountRepoProvider).myRequests();
 });
 

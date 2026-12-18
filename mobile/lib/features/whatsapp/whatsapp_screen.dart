@@ -16,6 +16,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
+import '../../data/auth_state.dart';
+import '../../data/realtime.dart';
 import '../../data/whatsapp_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
@@ -107,10 +109,23 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
   Object? _error;
   Map<String, dynamic> _data = const {};
   final List<Map<String, dynamic>> _extra = [];
+  final Set<int> _readLocally = {};
 
   @override
   void initState() {
     super.initState();
+    // ب2 SWR paint for the default inbox view.
+    ref
+        .read(apiClientProvider)
+        .peekCache('whatsapp',
+            query: {'filter': 'all', 'limit': 50, 'offset': 0})
+        .then((cached) {
+      if (!mounted || cached == null || _hasData) return;
+      setState(() {
+        _data = cached;
+        _hasData = true;
+      });
+    });
     _load();
   }
 
@@ -195,7 +210,12 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
       color: Colors.white,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
-        onTap: () => context.push('/whatsapp/${conv['id']}'),
+        onTap: () {
+          // أ4: badge clears locally the moment it opens.
+          setState(() =>
+              _readLocally.add((conv['id'] as num).toInt()));
+          context.push('/whatsapp/${conv['id']}');
+        },
         borderRadius: BorderRadius.circular(18),
         child: Container(
           padding: const EdgeInsets.all(14),
@@ -381,8 +401,17 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+        surfaceProvider.select((s) => s.versionOf(Surface.whatsapp)),
+        (_, __) => _load());
     final counts = _map(_data['filter_counts']);
-    final rows = [..._maps(_data['conversations']), ..._extra];
+    final rows = [
+      for (final r in [..._maps(_data['conversations']), ..._extra])
+        if (_readLocally.contains((r['id'] as num?)?.toInt()))
+          {...r, 'unread_count': 0}
+        else
+          r,
+    ];
     final total = (_data['total'] as num?)?.toInt() ?? rows.length;
     final integration = _map(_data['integration']);
     final unanswered =
@@ -396,6 +425,17 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
         children: [
           RefreshingBar(visible: _loading && _hasData),
+          Builder(builder: (context) {
+            final stamp = cacheStampOf(_data);
+            return LastUpdatedStamp(
+                savedAt: stamp.$1, cached: stamp.$2);
+          }),
+          if (ref.watch(surfaceProvider
+              .select((s) => s.hasNew(Surface.whatsapp))))
+            NewDataChip(
+                onTap: () => ref
+                    .read(surfaceProvider.notifier)
+                    .bump([Surface.whatsapp])),
           _title(
             'واتساب الأعمال',
             number.isNotEmpty
@@ -475,7 +515,21 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
             _emptyState(integration)
           else ...[
             for (final conv in rows) ...[
-              _chatCard(conv),
+              // أ8: swipe (RTL) to assign — opens the
+              // conversation's assignee picker directly.
+              Dismissible(
+                key: ValueKey('wa-${conv['id']}'),
+                direction: DismissDirection.horizontal,
+                background:
+                    _waSwipeBg(AlignmentDirectional.centerStart),
+                secondaryBackground:
+                    _waSwipeBg(AlignmentDirectional.centerEnd),
+                confirmDismiss: (_) async {
+                  context.push('/whatsapp/${conv['id']}?assign=1');
+                  return false;
+                },
+                child: _chatCard(conv),
+              ),
               const SizedBox(height: 10),
             ],
             LoadMoreFooter(
@@ -491,11 +545,32 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
   }
 }
 
+Widget _waSwipeBg(AlignmentDirectional align) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      alignment: align,
+      decoration: BoxDecoration(
+        color: BrandColors.blue700,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.assignment_ind_outlined, color: Colors.white),
+          SizedBox(width: 6),
+          Text('إسناد',
+              style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800)),
+        ],
+      ),
+    );
+
 // ─── Conversation detail: thread, draft, template, assign ───────
 class WhatsAppConversationScreen extends ConsumerStatefulWidget {
   final int conversationId;
+  final bool openAssign;
   const WhatsAppConversationScreen(
-      {super.key, required this.conversationId});
+      {super.key, required this.conversationId, this.openAssign = false});
   @override
   ConsumerState<WhatsAppConversationScreen> createState() =>
       _WhatsAppConversationState();
@@ -508,6 +583,11 @@ class _WhatsAppConversationState
   bool _busy = false;
   Object? _error;
   Map<String, dynamic> _data = const {};
+  // أ4 optimistic bubbles: sending / sent / failed+retry.
+  final List<Map<String, dynamic>> _localMessages = [];
+  final Set<int> _hiddenDraftIds = {};
+  final List<Map<String, dynamic>> _localNotes = [];
+  bool _assignOpened = false;
   final _replyCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
@@ -515,6 +595,16 @@ class _WhatsAppConversationState
   @override
   void initState() {
     super.initState();
+    ref
+        .read(apiClientProvider)
+        .peekCache('whatsapp_${widget.conversationId}')
+        .then((cached) {
+      if (!mounted || cached == null || _hasData) return;
+      setState(() {
+        _data = cached;
+        _hasData = true;
+      });
+    });
     _load();
   }
 
@@ -549,6 +639,10 @@ class _WhatsAppConversationState
           if (_scrollCtrl.hasClients) {
             _scrollCtrl.jumpTo(
                 _scrollCtrl.position.maxScrollExtent);
+          }
+          if (widget.openAssign && !_assignOpened && mounted) {
+            _assignOpened = true;
+            _pickAssignee();
           }
         });
       }
@@ -754,6 +848,65 @@ class _WhatsAppConversationState
     }
   }
 
+  /// أ4: optimistic bubble lifecycle. [send] runs only after
+  /// the confirm guard; bubble shows «جارٍ الإرسال» instantly,
+  /// then «تم الإرسال» or «فشل — إعادة المحاولة» (retry goes
+  /// through the confirm guard again). No conversation refetch.
+  Future<void> _optimisticSend(
+    String body,
+    Future<dynamic> Function() send, {
+    String success = 'تم الإرسال.',
+  }) async {
+    final local = <String, dynamic>{
+      'id': -DateTime.now().microsecondsSinceEpoch,
+      'direction': 'out',
+      'body': body,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+      '_state': 'sending',
+    };
+    setState(() => _localMessages.add(local));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+            _scrollCtrl.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut);
+      }
+    });
+    try {
+      await send();
+      if (!mounted) return;
+      setState(() => local['_state'] = 'sent');
+      hapticLight();
+      _snack(success);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        local['_state'] = 'failed';
+        local['_retry'] = () async {
+          if (!await _confirmSend(
+              title: 'تأكيد إعادة الإرسال', body: body)) {
+            return;
+          }
+          setState(() => local['_state'] = 'sending');
+          try {
+            await send();
+            if (mounted) {
+              setState(() => local['_state'] = 'sent');
+            }
+          } catch (e2) {
+            if (mounted) {
+              setState(() => local['_state'] = 'failed');
+              _snack(_errorText(
+                  e2, 'تعذّر الإرسال. حاول مرة أخرى.'));
+            }
+          }
+        };
+      });
+      _snack(_errorText(e, 'تعذّر الإرسال. حاول مرة أخرى.'));
+    }
+  }
+
   Future<void> _sendReply() async {
     final text = _replyCtrl.text.trim();
     if (text.isEmpty) {
@@ -763,14 +916,14 @@ class _WhatsAppConversationState
     if (!await _confirmSend(title: 'تأكيد إرسال الرد', body: text)) {
       return;
     }
-    await _run(() async {
-      await ref
+    _replyCtrl.clear();
+    await _optimisticSend(
+      text,
+      () => ref
           .read(whatsappRepoProvider)
-          .reply(widget.conversationId, body: text);
-      _replyCtrl.clear();
-      _snack('تم إرسال الرد.');
-      await _load();
-    });
+          .reply(widget.conversationId, body: text),
+      success: 'تم إرسال الرد.',
+    );
   }
 
   Future<void> _approveDraft(Map<String, dynamic> draft,
@@ -780,15 +933,17 @@ class _WhatsAppConversationState
         title: 'اعتماد وإرسال مسودة الرد', body: text)) {
       return;
     }
-    await _run(() async {
-      await ref.read(whatsappRepoProvider).approveDraft(
+    setState(
+        () => _hiddenDraftIds.add((draft['id'] as num).toInt()));
+    await _optimisticSend(
+      text,
+      () => ref.read(whatsappRepoProvider).approveDraft(
             widget.conversationId,
             (draft['id'] as num).toInt(),
             editedBody: editedBody,
-          );
-      _snack('تم اعتماد المسودة وإرسالها.');
-      await _load();
-    });
+          ),
+      success: 'تم اعتماد المسودة وإرسالها.',
+    );
   }
 
   Future<void> _editDraft(Map<String, dynamic> draft) async {
@@ -824,13 +979,14 @@ class _WhatsAppConversationState
   }
 
   Future<void> _rejectDraft(Map<String, dynamic> draft) async {
+    setState(
+        () => _hiddenDraftIds.add((draft['id'] as num).toInt()));
     await _run(() async {
       await ref.read(whatsappRepoProvider).rejectDraft(
             widget.conversationId,
             (draft['id'] as num).toInt(),
           );
       _snack('تم تجاهل المسودة. لم يُرسل شيء للعميل.');
-      await _load();
     });
   }
 
@@ -989,15 +1145,15 @@ class _WhatsAppConversationState
         title: 'تأكيد إرسال القالب', body: rendered)) {
       return;
     }
-    await _run(() async {
-      await ref.read(whatsappRepoProvider).sendTemplate(
+    await _optimisticSend(
+      rendered,
+      () => ref.read(whatsappRepoProvider).sendTemplate(
             widget.conversationId,
             templateId: (template['id'] as num).toInt(),
             params: params,
-          );
-      _snack('تم إرسال القالب.');
-      await _load();
-    });
+          ),
+      success: 'تم إرسال القالب.',
+    );
   }
 
   Future<void> _pickAssignee() async {
@@ -1033,13 +1189,23 @@ class _WhatsAppConversationState
       ),
     );
     if (picked == null) return;
+    // أ4: assignee updates locally from the members list.
+    final member = picked == -1
+        ? null
+        : members.firstWhere(
+            (m) => (m['id'] as num?)?.toInt() == picked,
+            orElse: () => const {});
+    setState(() {
+      final conv = {..._map(_data['conversation'])};
+      conv['assigned_to'] = member;
+      _data = {..._data, 'conversation': conv};
+    });
     await _run(() async {
       await ref.read(whatsappRepoProvider).assign(
             widget.conversationId,
             picked == -1 ? null : picked,
           );
       _snack('تم تحديث المسؤول عن المحادثة.');
-      await _load();
     });
   }
 
@@ -1049,17 +1215,27 @@ class _WhatsAppConversationState
       _snack('اكتب الملاحظة أولًا.');
       return;
     }
+    final local = <String, dynamic>{
+      'body': text,
+      'author': {'name': 'أنت'},
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+      '_pending': true,
+    };
+    setState(() => _localNotes.add(local));
+    _noteCtrl.clear();
     await _run(() async {
       final result = await ref
           .read(whatsappRepoProvider)
           .addNote(widget.conversationId, text);
-      _noteCtrl.clear();
-      // MARSOUD-MOBILE-OFFLINE-01 — queued offline is not
-      // «added»; say exactly what happened.
+      if (mounted) {
+        setState(() {
+          local['_pending'] = result['queued'] == true;
+          local['_queued'] = result['queued'] == true;
+        });
+      }
       _snack(result['queued'] == true
-          ? (result['message'] ?? '').toString()
+          ? 'الملاحظة في الانتظار حتى عودة الاتصال.'
           : 'تمت إضافة ملاحظة داخلية (لا تصل للعميل).');
-      await _load();
     });
   }
 
@@ -1182,13 +1358,29 @@ class _WhatsAppConversationState
                   )),
             const SizedBox(height: 4),
             Text(
-              '${_when(m['created_at'])}'
-              '${out ? ' · ${(m['status_label_ar'] ?? '').toString()}' : ''}',
+              m['_state'] == 'sending'
+                  ? 'جارٍ الإرسال…'
+                  : m['_state'] == 'failed'
+                      ? 'فشل الإرسال'
+                      : m['_state'] == 'sent'
+                          ? 'تم الإرسال · ${_when(m['created_at'])}'
+                          : '${_when(m['created_at'])}'
+                              '${out ? ' · ${(m['status_label_ar'] ?? '').toString()}' : ''}',
               style: TextStyle(
                 color: out ? Colors.white70 : BrandColors.slate400,
                 fontSize: 10.5,
               ),
             ),
+            if (m['_state'] == 'failed' && m['_retry'] is Function)
+              TextButton.icon(
+                onPressed: () => (m['_retry'] as Function)(),
+                icon: const Icon(Icons.refresh,
+                    size: 16, color: Colors.white),
+                label: const Text('إعادة المحاولة',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800)),
+              ),
             if ((m['error_message'] ?? '').toString().isNotEmpty)
               const Text('تعذّر تسليم هذه الرسالة. راجع ربط الرقم أو أعد المحاولة.',
                   style: const TextStyle(
@@ -1240,10 +1432,27 @@ class _WhatsAppConversationState
     final windowOpen = window['open'] == true;
     final canReply = _data['can_reply'] == true;
     final integration = _map(_data['integration']);
-    final messages = _maps(_data['messages']);
-    final notes = _maps(_data['notes']);
+    final serverMessages = _maps(_data['messages']);
+    final messages = [
+      ...serverMessages,
+      for (final m in _localMessages)
+        if (!(m['_state'] == 'sent' &&
+            serverMessages.any((x) =>
+                x['direction'] == 'out' &&
+                '${x['body']}' == '${m['body']}')))
+          m,
+    ];
+    final serverNotes = _maps(_data['notes']);
+    final notes = [
+      ...serverNotes,
+      for (final n in _localNotes)
+        if (!serverNotes.any((x) => '${x['body']}' == '${n['body']}'))
+          n,
+    ];
     final drafts = _maps(_data['ai_drafts'])
-        .where((d) => d['status'] == 'draft')
+        .where((d) =>
+            d['status'] == 'draft' &&
+            !_hiddenDraftIds.contains((d['id'] as num?)?.toInt()))
         .toList();
     final lead = _map(conv['lead']);
     final customer = _map(conv['customer']);
@@ -1377,7 +1586,11 @@ class _WhatsAppConversationState
                 icon: Icons.sticky_note_2_outlined,
                 title:
                     (_map(n['author'])['name'] ?? 'موظف').toString(),
-                subtitle: _when(n['created_at']),
+                subtitle: n['_queued'] == true
+                        ? 'في الانتظار حتى عودة الاتصال'
+                        : n['_pending'] == true
+                            ? 'جارٍ الحفظ…'
+                            : _when(n['created_at']),
                 child: Text((n['body'] ?? '').toString(),
                     style: const TextStyle(height: 1.7)),
               ),

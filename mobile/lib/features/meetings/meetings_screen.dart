@@ -2,6 +2,7 @@
 // /api/v1/my/meetings (merged CalendarEvent + LeadActivity
 // meetings) grouped by today / tomorrow / this week.
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
@@ -14,6 +15,8 @@ import 'package:go_router/go_router.dart';
 
 final _meetingsProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.meetings);
   return ref.watch(mobileExtrasRepoProvider).meetings(days: 30);
 });
 

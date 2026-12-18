@@ -28,8 +28,7 @@ class CrmRepository {
   // with the same web permissions server-side; delete is
   // confirm-guarded and deactivates when history exists.
   Future<Map<String, dynamic>> customerOptions() async =>
-      (await _api.get('/api/v1/customers/options'))
-          as Map<String, dynamic>;
+      _api.getCached('customer_options', '/api/v1/customers/options');
 
   Future<Map<String, dynamic>> createCustomer(
           Map<String, dynamic> body) async =>

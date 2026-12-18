@@ -1,6 +1,7 @@
 // MARSOUD-MOBILE-TKT-01 (2026-08-18) — جدولي. Read-only list of
 // TaskSchedule rows I own or am a member of.
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -13,6 +14,8 @@ import '../../widgets/error_card.dart';
 
 final _schedulesProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.schedule);
   return ref.watch(mobileExtrasRepoProvider).schedules();
 });
 

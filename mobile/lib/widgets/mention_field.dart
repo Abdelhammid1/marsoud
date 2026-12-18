@@ -9,9 +9,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/theme.dart';
 import '../data/my_account_repository.dart';
+import '../data/realtime.dart';
 
 final _mentionUsersProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
+  // ب3: members list cached 5 minutes once fetched.
+  ref.keepAliveFor(const Duration(minutes: 5));
   final r = await ref.watch(myAccountRepoProvider).companyUsers();
   return (r['users'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
 });
@@ -80,11 +83,14 @@ class _MentionFieldState extends ConsumerState<MentionField> {
 
   @override
   Widget build(BuildContext context) {
-    final usersAsync = ref.watch(_mentionUsersProvider);
     final q = _query;
+    // ب3: users are fetched only after the first '@' is typed,
+    // never on screen open.
+    final usersAsync =
+        q == null ? null : ref.watch(_mentionUsersProvider);
     final suggestions = q == null
         ? const <Map<String, dynamic>>[]
-        : (usersAsync.valueOrNull ?? const [])
+        : (usersAsync?.valueOrNull ?? const [])
             .where((u) => (u['name'] ?? '')
                 .toString()
                 .toLowerCase()

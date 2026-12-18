@@ -12,6 +12,7 @@ import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_state.dart';
 import '../../data/my_account_repository.dart';
+import '../../data/realtime.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
 import '../../widgets/error_card.dart';
@@ -22,8 +23,11 @@ import '../../widgets/ux_helpers.dart';
 // refresh/search runs behind it, pages with offset, and can
 // complete a task straight from the card.
 final _tasksProvider = FutureProvider.autoDispose
-    .family<Map<String, dynamic>, String>(
-        (ref, q) => ref.watch(myAccountRepoProvider).myTasks(q: q));
+    .family<Map<String, dynamic>, String>((ref, q) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.tasks);
+  return ref.watch(myAccountRepoProvider).myTasks(q: q);
+});
 
 // MARSOUD-MOBILE-TASKS-FILTER-01 (2026-09-17) — was ConsumerWidget
 // (stateless). Now stateful so the filter chip row can drive which
@@ -44,6 +48,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   bool _loadingMore = false;
   final Set<int> _completing = {};
   final Set<int> _completedLocally = {};
+  // أ2: optimistic hide + offline-pending marks.
+  final Set<int> _hiddenLocally = {};
+  final Set<int> _pendingOffline = {};
 
   @override
   void initState() {
@@ -80,29 +87,66 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     }
   }
 
+  /// MARSOUD-MOBILE-REALTIME-01 (أ2/أ7) — optimistic complete:
+  /// the row disappears and counters drop instantly, the request
+  /// runs behind it, failure restores the row, «تراجع» (5s)
+  /// reverts the status, and an offline-queued completion stays
+  /// visibly «في الانتظار». No refetch: the response merges
+  /// locally; the central surface bump refreshes يومي/بادجات.
   Future<void> _complete(Map<String, dynamic> t) async {
     final id = (t['id'] as num?)?.toInt();
     if (id == null || _completing.contains(id)) return;
     final company = t['company'];
     final companyId = company is Map ? (company['id'] as num?)?.toInt() : null;
-    setState(() => _completing.add(id));
+    final previousStatus = t['status']?.toString() ?? 'TODO';
+    hapticLight();
+    setState(() {
+      _completing.add(id);
+      _completedLocally.add(id);
+      if (_activeFilter != 'DONE') _hiddenLocally.add(id);
+    });
     try {
-      await ref
+      final result = await ref
           .read(myAccountRepoProvider)
           .setTaskStatus(id, 'DONE', companyId: companyId);
       if (!mounted) return;
+      final queued = result['queued'] == true;
       setState(() {
-        _completedLocally.add(id);
         _completing.remove(id);
+        if (queued) _pendingOffline.add(id);
       });
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('تم إتمام المهمة'),
-        backgroundColor: BrandColors.emerald600,
-      ));
-      ref.invalidate(_tasksProvider(_q));
+      showUndoSnackBar(
+        context,
+        message: queued
+            ? 'تم إتمام المهمة — في الانتظار حتى عودة الاتصال'
+            : 'تم إتمام المهمة',
+        onUndo: () async {
+          if (!mounted) return;
+          setState(() {
+            _completedLocally.remove(id);
+            _hiddenLocally.remove(id);
+            _pendingOffline.remove(id);
+          });
+          try {
+            await ref.read(myAccountRepoProvider).setTaskStatus(
+                id, previousStatus,
+                companyId: companyId);
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(arabicErrorMessage(e)),
+                  backgroundColor: Colors.red.shade600));
+            }
+          }
+        },
+      );
     } catch (e) {
       if (!mounted) return;
-      setState(() => _completing.remove(id));
+      setState(() {
+        _completing.remove(id);
+        _completedLocally.remove(id);
+        _hiddenLocally.remove(id);
+      });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(arabicErrorMessage(e)),
           backgroundColor: Colors.red.shade600));
@@ -150,12 +194,16 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 const <Map<String, dynamic>>[];
         final tasks = [
           for (final t in [...baseTasks, ..._extra])
-            if (_completedLocally.contains((t['id'] as num?)?.toInt()))
-              {...t, 'status': 'DONE', 'is_overdue': false}
-            else
-              t,
+            if (!_hiddenLocally.contains((t['id'] as num?)?.toInt()))
+              if (_completedLocally
+                  .contains((t['id'] as num?)?.toInt()))
+                {...t, 'status': 'DONE', 'is_overdue': false}
+              else
+                t,
         ];
-        final total = (data['total'] as num?)?.toInt() ?? tasks.length;
+        final total = ((data['total'] as num?)?.toInt() ??
+                tasks.length) -
+            _hiddenLocally.length;
         // Group by status.
         final buckets = <String, List<Map<String, dynamic>>>{
           'TODO': [],
@@ -179,46 +227,57 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 ..._order,
                 ...buckets.keys.where((k) => !_order.contains(k)),
               ];
-        return RefreshIndicator(
-          color: BrandColors.emerald600,
-          onRefresh: () async {
-            setState(() => _extra.clear());
-            ref.invalidate(_tasksProvider(_q));
-          },
-          child: ListView(
-            key: const PageStorageKey('tasks-list'),
-            padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
-            children: [
-              RefreshingBar(visible: async.isLoading),
-              InstantSearchField(
+        // ب4: lazy builder — row widgets build only when
+        // scrolled into view (entries are closures).
+        final stamp = cacheStampOf(data);
+        final entries = <Widget Function()>[
+          () => RefreshingBar(visible: async.isLoading),
+          () => LastUpdatedStamp(savedAt: stamp.$1, cached: stamp.$2),
+          if (ref.watch(
+              surfaceProvider.select((s) => s.hasNew(Surface.tasks))))
+            () => NewDataChip(
+                onTap: () => ref
+                    .read(surfaceProvider.notifier)
+                    .bump([Surface.tasks])),
+          if (_pendingOffline.isNotEmpty)
+            () => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    '${_pendingOffline.length} إجراء في الانتظار حتى عودة الاتصال',
+                    style: const TextStyle(
+                        color: BrandColors.slate500,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700),
+                  ),
+                ),
+          () => InstantSearchField(
                 hint: 'ابحث في مهامك…',
                 onSearch: (v) => setState(() {
                   _q = v;
                   _extra.clear();
                 }),
               ),
-              const SizedBox(height: 12),
-              // MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 3) —
-              // tasks screen redesigned: summary header + filter
-              // pills instead of the cramped counter cells.
-              _TasksHeader(
+          () => const SizedBox(height: 12),
+          () => _TasksHeader(
                 total: total,
                 open: tasks.where((t) => t['status'] != 'DONE').length,
-                overdue: tasks.where((t) => t['is_overdue'] == true).length,
+                overdue:
+                    tasks.where((t) => t['is_overdue'] == true).length,
               ),
-              const SizedBox(height: 12),
-              _CountsRow(
+          () => const SizedBox(height: 12),
+          () => _CountsRow(
                 buckets: buckets,
                 activeFilter: _activeFilter,
                 onToggle: (status) {
                   setState(() {
-                    _activeFilter = _activeFilter == status ? null : status;
+                    _activeFilter =
+                        _activeFilter == status ? null : status;
                   });
                 },
               ),
-              const SizedBox(height: 12),
-              if (tasks.isEmpty)
-                SectionCard(
+          () => const SizedBox(height: 12),
+          if (tasks.isEmpty)
+            () => SectionCard(
                   child: EmptyState(
                     icon: Icons.task_alt,
                     message: _q.isNotEmpty
@@ -226,9 +285,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                         : 'ما فيش مهام مسندة لك حالياً. '
                             'ابدأ أول مهمة، أو من قالب جاهز '
                             'داخل نموذج المهمة.',
-                    actionLabel: _q.isNotEmpty
-                        ? 'مسح البحث'
-                        : 'مهمة جديدة',
+                    actionLabel:
+                        _q.isNotEmpty ? 'مسح البحث' : 'مهمة جديدة',
                     actionIcon: _q.isNotEmpty
                         ? Icons.close
                         : Icons.add_task_outlined,
@@ -247,9 +305,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     },
                   ),
                 )
-              else if (_activeFilter != null &&
-                  (buckets[_activeFilter!] ?? const []).isEmpty)
-                SectionCard(
+          else if (_activeFilter != null &&
+              (buckets[_activeFilter!] ?? const []).isEmpty)
+            () => SectionCard(
                   child: EmptyState(
                     icon: Icons.filter_alt_off,
                     message:
@@ -261,17 +319,12 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                         setState(() => _activeFilter = null),
                   ),
                 )
-              else
-                // MARSOUD-MOBILE-SHIP-READY-01 (L2) — render known
-                // buckets first, then any unknown status the backend
-                // ships (e.g. CANCELLED). Was: only the known list.
-                // A backend-added status silently disappeared from
-                // the list.
-                for (final bucket in visibleBuckets)
-                  if ((buckets[bucket] ?? const []).isNotEmpty) ...[
-                    Padding(
-                      padding:
-                          const EdgeInsets.only(top: 6, right: 4, bottom: 4),
+          else
+            for (final bucket in visibleBuckets)
+              if ((buckets[bucket] ?? const []).isNotEmpty) ...[
+                () => Padding(
+                      padding: const EdgeInsets.only(
+                          top: 6, right: 4, bottom: 4),
                       child: Row(
                         children: [
                           Text(
@@ -293,27 +346,77 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                         ],
                       ),
                     ),
-                    for (final t in buckets[bucket]!)
-                      _TaskRow(
-                        t: t,
-                        completing:
-                            _completing.contains((t['id'] as num?)?.toInt()),
-                        onComplete: () => _complete(t),
-                      ),
-                    const SizedBox(height: 12),
-                  ],
-              LoadMoreFooter(
+                for (final t in buckets[bucket]!)
+                  () => _taskEntry(t),
+                () => const SizedBox(height: 12),
+              ],
+          () => LoadMoreFooter(
                 shown: tasks.length,
                 total: total,
                 loading: _loadingMore,
                 onLoadMore: () => _loadMore(tasks.length),
               ),
-            ],
+        ];
+        return RefreshIndicator(
+          color: BrandColors.emerald600,
+          onRefresh: () async {
+            setState(() => _extra.clear());
+            ref.invalidate(_tasksProvider(_q));
+          },
+          child: ListView.builder(
+            key: const PageStorageKey('tasks-list'),
+            padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
+            itemCount: entries.length,
+            itemBuilder: (_, i) => entries[i](),
           ),
         );
       }),
     );
   }
+
+  // أ8: swipe (RTL-aware backgrounds) to complete; no swipe
+  // for done tasks. confirmDismiss never actually dismisses —
+  // the optimistic hide in _complete owns the row's fate.
+  Widget _taskEntry(Map<String, dynamic> t) {
+    final row = _TaskRow(
+      t: t,
+      completing: _completing.contains((t['id'] as num?)?.toInt()),
+      onComplete: () => _complete(t),
+    );
+    if (t['status'] == 'DONE') return row;
+    return Dismissible(
+      key: ValueKey('task-${t['id']}'),
+      direction: DismissDirection.horizontal,
+      background: _swipeBg(AlignmentDirectional.centerStart),
+      secondaryBackground: _swipeBg(AlignmentDirectional.centerEnd),
+      confirmDismiss: (_) async {
+        await _complete(t);
+        return false;
+      },
+      child: row,
+    );
+  }
+
+  Widget _swipeBg(AlignmentDirectional align) => Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        alignment: align,
+        decoration: BoxDecoration(
+          color: BrandColors.emerald600,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.check_circle, color: Colors.white),
+            SizedBox(width: 6),
+            Text('إتمام',
+                style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800)),
+          ],
+        ),
+      );
 
   static const _order = ['TODO', 'IN_PROGRESS', 'REVIEW', 'BLOCKED', 'DONE'];
   static String _statusLabel(String s) => switch (s) {

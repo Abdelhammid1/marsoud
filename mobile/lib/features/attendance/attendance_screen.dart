@@ -4,6 +4,7 @@
 // web's `.btn-primary` gradient feel, plus a monthly summary card.
 import 'package:flutter/foundation.dart';   // kDebugMode + debugPrint
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -16,7 +17,11 @@ import '../../widgets/error_card.dart';
 
 final _attendanceProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>(
-        (ref) => ref.watch(myAccountRepoProvider).attendance());
+        (ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.attendance);
+  return ref.watch(myAccountRepoProvider).attendance();
+});
 
 class AttendanceScreen extends ConsumerStatefulWidget {
   const AttendanceScreen({super.key});

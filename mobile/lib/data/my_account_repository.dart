@@ -5,6 +5,7 @@
 // the first-cut of the app is easy to iterate on; a follow-up ticket
 // (MARSOUD-MOBILE-DTOS) can generate typed models once the payloads
 // have settled.
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
@@ -15,10 +16,10 @@ class MyAccountRepository {
   MyAccountRepository(this._api);
 
   Future<Map<String, dynamic>> account() async =>
-      (await _api.get('/api/v1/my/account')) as Map<String, dynamic>;
+      _api.getCached('my_account', '/api/v1/my/account');
 
   Future<Map<String, dynamic>> attendance() async =>
-      (await _api.get('/api/v1/my/attendance')) as Map<String, dynamic>;
+      _api.getCached('attendance', '/api/v1/my/attendance');
 
   Future<Map<String, dynamic>> checkin({double? lat, double? lng}) async =>
       (await _api.post('/api/v1/my/attendance/checkin', body: {
@@ -84,11 +85,10 @@ class MyAccountRepository {
 
   // ─── Daily reports ─────────────────────────────────────────────
   Future<Map<String, dynamic>> dailyReports() async =>
-      (await _api.get('/api/v1/my/daily-reports')) as Map<String, dynamic>;
+      _api.getCached('daily_reports', '/api/v1/my/daily-reports');
 
   Future<Map<String, dynamic>> dailyReport(int id) async =>
-      (await _api.get('/api/v1/my/daily-reports/$id'))
-          as Map<String, dynamic>;
+      _api.getCached('daily_report_$id', '/api/v1/my/daily-reports/$id');
 
   Future<void> submitDailyReport(int id) async {
     await _api.post('/api/v1/my/daily-reports/$id/submit');
@@ -101,7 +101,7 @@ class MyAccountRepository {
 
   // ─── My archive ────────────────────────────────────────────────
   Future<Map<String, dynamic>> archive() async =>
-      (await _api.get('/api/v1/my/archive')) as Map<String, dynamic>;
+      _api.getCached('archive', '/api/v1/my/archive');
 
   Future<void> restoreArchived(int taskId) async {
     await _api.post('/api/v1/my/archive/$taskId/restore');
@@ -109,7 +109,7 @@ class MyAccountRepository {
 
   // ─── Cash custody ──────────────────────────────────────────────
   Future<Map<String, dynamic>> custody() async =>
-      (await _api.get('/api/v1/my/custody')) as Map<String, dynamic>;
+      _api.getCached('custody', '/api/v1/my/custody');
 
   Future<void> requestCustody({
     required num amount,
@@ -127,8 +127,7 @@ class MyAccountRepository {
   // mobile: detail + lines + expense accounts, add a line
   // (confirm-guarded), attach the receipt photo.
   Future<Map<String, dynamic>> custodyDetail(int custodyId) async =>
-      (await _api.get('/api/v1/my/custody/$custodyId'))
-          as Map<String, dynamic>;
+      _api.getCached('custody_$custodyId', '/api/v1/my/custody/$custodyId');
 
   Future<Map<String, dynamic>> addCustodySettlementLine(
     int custodyId, {
@@ -163,7 +162,7 @@ class MyAccountRepository {
 
   // ─── Item custody ──────────────────────────────────────────────
   Future<Map<String, dynamic>> items() async =>
-      (await _api.get('/api/v1/my/items')) as Map<String, dynamic>;
+      _api.getCached('items', '/api/v1/my/items');
 
   Future<void> requestItem({
     required int itemId,
@@ -177,20 +176,18 @@ class MyAccountRepository {
 
   // ─── Activity log ──────────────────────────────────────────────
   Future<Map<String, dynamic>> activity() async =>
-      (await _api.get('/api/v1/my/activity')) as Map<String, dynamic>;
+      _api.getCached('activity', '/api/v1/my/activity');
 
   // ─── Files (my own uploads) ────────────────────────────────────
   Future<Map<String, dynamic>> files() async =>
-      (await _api.get('/api/v1/misc/files')) as Map<String, dynamic>;
+      _api.getCached('files', '/api/v1/misc/files');
 
   // ─── Support tickets ───────────────────────────────────────────
   Future<Map<String, dynamic>> supportTickets() async =>
-      (await _api.get('/api/v1/misc/support/tickets'))
-          as Map<String, dynamic>;
+      _api.getCached('support', '/api/v1/misc/support/tickets');
 
   Future<Map<String, dynamic>> supportTicket(int id) async =>
-      (await _api.get('/api/v1/misc/support/tickets/$id'))
-          as Map<String, dynamic>;
+      _api.getCached('support_$id', '/api/v1/misc/support/tickets/$id');
 
   Future<Map<String, dynamic>> createSupportTicket({
     required String title,
@@ -235,8 +232,10 @@ class MyAccountRepository {
       _api.getCached('my_day', '/api/v1/me/my-day');
 
   /// MARSOUD-MOBILE-UX18-01 (item 2) — grouped global search.
-  Future<Map<String, dynamic>> globalSearch(String q) async =>
-      (await _api.get('/api/v1/search', query: {'q': q}))
+  Future<Map<String, dynamic>> globalSearch(String q,
+          {CancelToken? cancelToken}) async =>
+      (await _api.get('/api/v1/search',
+              query: {'q': q}, cancelToken: cancelToken))
           as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> taskDetail(int id, {int? companyId}) =>
@@ -297,28 +296,26 @@ class MyAccountRepository {
 
   Future<Map<String, dynamic>> projects(
           {String? q, int limit = 50, int offset = 0}) async =>
-      (await _api.get('/api/v1/projects', query: {
+      _api.getCached('projects', '/api/v1/projects', query: {
         if (q != null && q.isNotEmpty) 'q': q,
         'limit': limit,
         'offset': offset,
-      })) as Map<String, dynamic>;
+      });
 
   Future<Map<String, dynamic>> projectDetail(int id) async =>
-      (await _api.get('/api/v1/projects/$id')) as Map<String, dynamic>;
+      _api.getCached('project_$id', '/api/v1/projects/$id');
 
   Future<Map<String, dynamic>> projectTasks(int id,
       {bool assignedToMe = true}) async =>
-      (await _api.get('/api/v1/projects/$id/tasks',
-              query: {'assigned_to_me': assignedToMe.toString()}))
-          as Map<String, dynamic>;
+      _api.getCached('project_tasks_$id', '/api/v1/projects/$id/tasks',
+          query: {'assigned_to_me': assignedToMe.toString()});
 
   // MARSOUD-MOBILE-TASK-CREATE-01 (2026-09-17) — new endpoints
   // backing the create-task screen: list every assignable user
   // in the active tenant + POST a new task.  Both live on the
   // shared /api/v1/ blueprint (see app/routes/api_v1.py).
   Future<Map<String, dynamic>> companyUsers() async =>
-      (await _api.get('/api/v1/company/users'))
-          as Map<String, dynamic>;
+      _api.getCached('company_users', '/api/v1/company/users');
 
   Future<Map<String, dynamic>> createTask({
     required String title,
@@ -366,8 +363,7 @@ class MyAccountRepository {
 
   // MARSOUD-MOBILE-TRIAL-FIXES-01 (item 11) — web task-form parity.
   Future<Map<String, dynamic>> taskCreateOptions() async =>
-      (await _api.get('/api/v1/tasks/create-options'))
-          as Map<String, dynamic>;
+      _api.getCached('task_options', '/api/v1/tasks/create-options');
 
   Future<Map<String, dynamic>> quickCreateProject(
           Map<String, dynamic> body) async =>
@@ -414,11 +410,13 @@ class MyAccountRepository {
 
   // ─── Notifications ─────────────────────────────────────────────
   Future<Map<String, dynamic>> notifications(
-          {int limit = 50, bool unreadOnly = false}) async =>
-      (await _api.get('/api/v1/notifications', query: {
-        'limit': limit,
-        if (unreadOnly) 'unread_only': 1,
-      })) as Map<String, dynamic>;
+          {int limit = 50, bool unreadOnly = false}) =>
+      // ب2: safe surface, SWR-cached like the other lists.
+      _api.getCached('notifications', '/api/v1/notifications',
+          query: {
+            'limit': limit,
+            if (unreadOnly) 'unread_only': 1,
+          });
 
   Future<int> unreadCount() async {
     final r = await _api.get('/api/v1/notifications/unread-count')
@@ -437,8 +435,7 @@ class MyAccountRepository {
 
   /// Item 18 — «طلباتي وحالتها» + leave balances.
   Future<Map<String, dynamic>> myRequests() async =>
-      (await _api.get('/api/v1/my/requests'))
-          as Map<String, dynamic>;
+      _api.getCached('requests', '/api/v1/my/requests');
 
   Future<Map<String, dynamic>> cancelMyRequest(
           String type, int id) async =>

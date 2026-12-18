@@ -4,6 +4,8 @@
 // MARSOUD-MOBILE-LEAD-CREATE-01 (2026-09-03) — floating "+" now
 // opens an in-page bottom sheet to add a new prospect straight
 // from the phone (hits POST /api/v1/my/leads, same web pipeline).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -13,6 +15,7 @@ import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_state.dart';
 import '../../data/mobile_extras_repository.dart';
+import '../../data/realtime.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
 import '../../widgets/error_card.dart';
@@ -20,18 +23,24 @@ import '../../widgets/ux_helpers.dart';
 
 final _stagesProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
+  ref.keepAliveFor(const Duration(minutes: 5));
   final r = await ref.watch(mobileExtrasRepoProvider).leadStages();
   return (r['stages'] as List).cast<Map<String, dynamic>>();
 });
 
-final _leadOptionsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
-    (ref) => ref.watch(mobileExtrasRepoProvider).leadOptions());
+final _leadOptionsProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
+  ref.keepAliveFor(const Duration(minutes: 5));
+  return ref.watch(mobileExtrasRepoProvider).leadOptions();
+});
 
 // MARSOUD-MOBILE-UX18-01 (items 1+2+4+6) — family key is
 // "status|q"; previous data stays on screen during refresh,
 // paging appends, cards carry call/WhatsApp quick actions.
 final _leadsProvider =
     FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, key) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.leads);
   final parts = key.split('|');
   return ref.watch(mobileExtrasRepoProvider).leads(
         status: parts[0].isEmpty ? null : parts[0],
@@ -52,6 +61,8 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
   Map<String, dynamic>? _lastData;
   final List<Map<String, dynamic>> _extra = [];
   bool _loadingMore = false;
+  // أ3: contacted leads leave «الجداد» instantly.
+  final Set<int> _contactedLocally = {};
 
   String get _key => '${_status ?? ''}|$_q';
 
@@ -122,29 +133,47 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
             final baseLeads =
                 (data['leads'] as List?)?.cast<Map<String, dynamic>>() ??
                     const <Map<String, dynamic>>[];
-            final leads = [...baseLeads, ..._extra];
-            final total = (data['total'] as num?)?.toInt() ?? leads.length;
-            return RefreshIndicator(
-              color: BrandColors.emerald600,
-              onRefresh: () async {
-                setState(() => _extra.clear());
-                ref.invalidate(_leadsProvider(_key));
-              },
-              child: ListView(
-                key: const PageStorageKey('leads-list'),
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
-                children: [
-                  RefreshingBar(visible: leadsAsync.isLoading),
-                  InstantSearchField(
+            final leads = [
+              for (final l in [...baseLeads, ..._extra])
+                if (!(_status == 'NEW_LEAD' &&
+                    _contactedLocally
+                        .contains((l['id'] as num?)?.toInt())))
+                  if (_contactedLocally
+                      .contains((l['id'] as num?)?.toInt()))
+                    {
+                      ...l,
+                      'status': 'CONTACTED',
+                      'status_label_ar': 'تم التواصل',
+                    }
+                  else
+                    l,
+            ];
+            final total = ((data['total'] as num?)?.toInt() ??
+                    leads.length) -
+                (_status == 'NEW_LEAD'
+                    ? _contactedLocally.length
+                    : 0);
+            // ب4: lazy builder entries.
+            final stamp = cacheStampOf(data);
+            final entries = <Widget Function()>[
+              () => RefreshingBar(visible: leadsAsync.isLoading),
+              () => LastUpdatedStamp(
+                  savedAt: stamp.$1, cached: stamp.$2),
+              if (ref.watch(surfaceProvider
+                  .select((s) => s.hasNew(Surface.leads))))
+                () => NewDataChip(
+                    onTap: () => ref
+                        .read(surfaceProvider.notifier)
+                        .bump([Surface.leads])),
+              () => InstantSearchField(
                     hint: 'ابحث باسم العميل أو الهاتف…',
                     onSearch: (v) => setState(() {
                       _q = v;
                       _extra.clear();
                     }),
                   ),
-                  const SizedBox(height: 10),
-                  // Filter chips
-                  stagesAsync.maybeWhen(
+              () => const SizedBox(height: 10),
+              () => stagesAsync.maybeWhen(
                     data: (stages) => _StageChips(
                       stages: stages,
                       selected: _status,
@@ -155,9 +184,9 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                     ),
                     orElse: () => const SizedBox.shrink(),
                   ),
-                  const SizedBox(height: 8),
-                  if (leads.isEmpty)
-                    SectionCard(
+              () => const SizedBox(height: 8),
+              if (leads.isEmpty)
+                () => SectionCard(
                       child: EmptyState(
                         icon: Icons.person_search,
                         message: _q.isNotEmpty
@@ -182,15 +211,32 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                         },
                       ),
                     )
-                  else
-                    for (final l in leads) _LeadCard(lead: l),
-                  LoadMoreFooter(
+              else
+                for (final l in leads)
+                  () => _LeadCard(
+                        lead: l,
+                        onContacted: () => setState(() =>
+                            _contactedLocally
+                                .add((l['id'] as num).toInt())),
+                      ),
+              () => LoadMoreFooter(
                     shown: leads.length,
                     total: total,
                     loading: _loadingMore,
                     onLoadMore: () => _loadMore(leads.length),
                   ),
-                ],
+            ];
+            return RefreshIndicator(
+              color: BrandColors.emerald600,
+              onRefresh: () async {
+                setState(() => _extra.clear());
+                ref.invalidate(_leadsProvider(_key));
+              },
+              child: ListView.builder(
+                key: const PageStorageKey('leads-list'),
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
+                itemCount: entries.length,
+                itemBuilder: (_, i) => entries[i](),
               ),
             );
           }
@@ -673,12 +719,13 @@ class _StageChips extends StatelessWidget {
   }
 }
 
-class _LeadCard extends StatelessWidget {
+class _LeadCard extends ConsumerWidget {
   final Map<String, dynamic> lead;
-  const _LeadCard({required this.lead});
+  final VoidCallback? onContacted;
+  const _LeadCard({required this.lead, this.onContacted});
 
   bool get _followupMissed {
-    final dt = DateTime.tryParse('${lead['next_meeting'] ?? ''}');
+    final dt = parseServerDateTime(lead['next_meeting']);
     if (dt == null) return false;
     final now = DateTime.now();
     return DateTime(dt.year, dt.month, dt.day)
@@ -688,7 +735,7 @@ class _LeadCard extends StatelessWidget {
   String get _digits =>
       '${lead['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
 
-  Future<void> _call(BuildContext context) async {
+  Future<void> _call(BuildContext context, WidgetRef ref) async {
     final ok = await launchUrl(Uri.parse('tel:${lead['phone']}'),
         mode: LaunchMode.externalApplication);
     if (!ok && context.mounted) {
@@ -697,7 +744,7 @@ class _LeadCard extends StatelessWidget {
     }
   }
 
-  Future<void> _whatsapp(BuildContext context) async {
+  Future<void> _whatsapp(BuildContext context, WidgetRef ref) async {
     final target = hasText(lead['whatsapp_username'])
         ? textOr(lead['whatsapp_username'], '').replaceAll('@', '')
         : _digits;
@@ -721,6 +768,17 @@ class _LeadCard extends StatelessWidget {
       ),
     );
     if (confirmed != true) return;
+    // أ3: contact is logged (NEW_LEAD → CONTACTED server-side)
+    // and the card leaves «الجداد» instantly, before WhatsApp
+    // even opens. Guard dialog above stays as-is.
+    onContacted?.call();
+    final leadId = (lead['id'] as num?)?.toInt();
+    if (leadId != null) {
+      unawaited(ref
+          .read(mobileExtrasRepoProvider)
+          .leadWhatsappClick(leadId)
+          .catchError((_) => <String, dynamic>{}));
+    }
     final ok = await launchUrl(Uri.parse('https://wa.me/$target'),
         mode: LaunchMode.externalApplication);
     if (!ok && context.mounted) {
@@ -730,7 +788,7 @@ class _LeadCard extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final id = lead['id'];
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -807,12 +865,12 @@ class _LeadCard extends StatelessWidget {
                   children: [
                     if (hasText(lead['phone']))
                       TextButton.icon(
-                        onPressed: () => _call(context),
+                        onPressed: () => _call(context, ref),
                         icon: const Icon(Icons.call, size: 16),
                         label: const Text('اتصال'),
                       ),
                     TextButton.icon(
-                      onPressed: () => _whatsapp(context),
+                      onPressed: () => _whatsapp(context, ref),
                       icon: const Icon(Icons.chat_bubble_outline, size: 16),
                       label: const Text('واتساب'),
                     ),
