@@ -33,6 +33,9 @@ class MarsoudCompany {
   /// project_manager, accountant, team_member, viewer, employee, client,
   /// ceo. Same source of truth as the web sidebar.
   final String role;
+  // MARSOUD-MOBILE-UX18-01 (item 12) — Arabic role label from
+  // the backend; old cached sessions fall back in the UI.
+  final String? roleLabelAr;
   /// MARSOUD-MOBILE-COMPANY-LOGO-01 (2026-09-17) — absolute URL of
   /// the tenant's own logo, or null when they haven't uploaded one.
   /// Populated by the backend from company.logo_url (external CDN)
@@ -43,12 +46,14 @@ class MarsoudCompany {
     required this.id,
     required this.name,
     required this.role,
+    this.roleLabelAr,
     this.logoUrl,
   });
   factory MarsoudCompany.fromJson(Map<String, dynamic> j) => MarsoudCompany(
         id: j['id'] as int,
         name: (j['name'] ?? '') as String,
         role: (j['role'] ?? 'employee') as String,
+        roleLabelAr: j['role_label_ar'] as String?,
         logoUrl: (j['logo_url'] as String?)?.isNotEmpty == true
             ? j['logo_url'] as String
             : null,
@@ -57,6 +62,7 @@ class MarsoudCompany {
         'id': id,
         'name': name,
         'role': role,
+        if (roleLabelAr != null) 'role_label_ar': roleLabelAr,
         if (logoUrl != null) 'logo_url': logoUrl,
       };
 }

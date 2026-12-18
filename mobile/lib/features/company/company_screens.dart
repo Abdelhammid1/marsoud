@@ -25,6 +25,7 @@ import '../../data/mobile_extras_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 Widget _page(List<Widget> children) => ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
@@ -130,18 +131,46 @@ class CustomersScreen extends ConsumerStatefulWidget {
 
 class _CustomersState extends ConsumerState<CustomersScreen> {
   String _q = '';
+  Map<String, dynamic>? _lastData;
+  final List<Map<String, dynamic>> _extra = [];
+  bool _loadingMore = false;
+
+  Future<void> _loadMore(int shown) async {
+    if (_loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final r = await ref
+          .read(crmRepoProvider)
+          .customers(q: _q, offset: shown);
+      final rows = (r['customers'] as List?)
+              ?.cast<Map<String, dynamic>>() ??
+          const [];
+      if (mounted) setState(() => _extra.addAll(rows));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(arabicErrorMessage(e)),
+            backgroundColor: Colors.red.shade600));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final async = ref.watch(_customersProvider(_q));
+    if (async.hasValue) _lastData = async.value;
+    final data = async.valueOrNull ?? _lastData;
     return _page([
+      RefreshingBar(visible: async.isLoading && data != null),
       _title('العملاء', 'عملاء شركتك الفعليون وأرصدتهم الحالية.'),
-      TextField(
-        decoration: const InputDecoration(
-          hintText: 'ابحث بالاسم أو الهاتف أو البريد',
-          prefixIcon: Icon(Icons.search),
-        ),
-        onSubmitted: (v) => setState(() => _q = v.trim()),
-        textInputAction: TextInputAction.search,
+      InstantSearchField(
+        hint: 'ابحث بالاسم أو الهاتف أو البريد',
+        onSearch: (v) => setState(() {
+          _q = v;
+          _extra.clear();
+        }),
       ),
       const SizedBox(height: 12),
       FilledButton.icon(
@@ -155,29 +184,55 @@ class _CustomersState extends ConsumerState<CustomersScreen> {
         label: const Text('عميل جديد'),
       ),
       const SizedBox(height: 14),
-      async.when(
-        loading: () => const Padding(
-          padding: EdgeInsets.symmetric(vertical: 36),
-          child: Center(child: CircularProgressIndicator()),
-        ),
-        error: (e, _) => SectionCard(
+      if (data == null && async.isLoading)
+        const SkeletonList(rows: 5)
+      else if (data == null && async.hasError)
+        SectionCard(
           icon: Icons.lock_outline,
           title: 'العملاء غير متاحين لحسابك الآن',
-          subtitle: e is ApiException && e.status == 403
+          subtitle: async.error is ApiException &&
+                  (async.error as ApiException).status == 403
               ? 'صلاحيتك أو باقة شركتك لا تشمل عرض العملاء. اطلب تفعيلها من مدير الشركة.'
-              : 'تعذّر تحميل العملاء. اسحب للأسفل للمحاولة مرة أخرى.',
-          child: ModuleCard(
-            icon: Icons.track_changes_outlined,
-            title: 'العملاء المحتملون',
-            subtitle: 'تابع الليدز والمتابعات المتاحة لك',
-            onTap: () => context.go('/leads'),
+              : 'تعذّر تحميل العملاء.',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+    ModuleCard(
+                icon: Icons.track_changes_outlined,
+                title: 'العملاء المحتملون',
+                subtitle: 'تابع الليدز والمتابعات المتاحة لك',
+                onTap: () => context.go('/leads'),
+              ),
+              RetryButton(onRetry: () => ref.invalidate(_customersProvider(_q))),
+            ],
           ),
-        ),
-        data: (m) {
-          final rows = (m['customers'] as List?)
+        )
+      else
+        Builder(builder: (context) {
+          final m = data!;
+          final baseRows = (m['customers'] as List?)
                   ?.cast<Map<String, dynamic>>() ??
-              const [];
+              const <Map<String, dynamic>>[];
+          final rows = [...baseRows, ..._extra];
+          final total =
+              (m['total'] as num?)?.toInt() ?? rows.length;
           if (rows.isEmpty) {
+            // Item 15 — a search with no hits is not «no
+            // customers yet»: say so and offer clearing it.
+            if (_q.isNotEmpty) {
+              return SectionCard(
+                child: EmptyState(
+                  icon: Icons.search_off_outlined,
+                  message: 'لا نتائج لبحثك «$_q» في العملاء.',
+                  actionLabel: 'مسح البحث',
+                  actionIcon: Icons.close,
+                  onAction: () => setState(() {
+                    _q = '';
+                    _extra.clear();
+                  }),
+                ),
+              );
+            }
             return SectionCard(
               icon: Icons.people_outline,
               title: 'لا يوجد عملاء بعد',
@@ -201,10 +256,15 @@ class _CustomersState extends ConsumerState<CustomersScreen> {
                 _CustomerCard(customer: c),
                 _gap(),
               ],
+              LoadMoreFooter(
+                shown: rows.length,
+                total: total,
+                loading: _loadingMore,
+                onLoadMore: () => _loadMore(rows.length),
+              ),
             ],
           );
-        },
-      ),
+        }),
     ]);
   }
 }
@@ -230,6 +290,9 @@ class CustomerDetailScreen extends ConsumerWidget {
           subtitle: 'كل عملاء الشركة',
           onTap: () => context.go('/customers'),
         ),
+        RetryButton(
+            onRetry: () =>
+                ref.invalidate(_customerProvider(customerId))),
       ]),
       data: (m) {
         final c = (m['customer'] as Map?)?.cast<String, dynamic>() ??
@@ -722,7 +785,7 @@ class _CustomerFormSheetState
       return;
     }
     final opening =
-        double.tryParse(_openingBalance.text.trim()) ?? 0;
+        parseArabicNumber(_openingBalance.text.trim()) ?? 0;
     if (!_editing && opening.abs() > 0.001) {
       final ok = await showDialog<bool>(
         context: context,
@@ -758,7 +821,7 @@ class _CustomerFormSheetState
       'tax_number': _tax.text.trim(),
       'sales_rep_id': _salesRepId,
       'commission_rate':
-          double.tryParse(_commission.text.trim()),
+          parseArabicNumber(_commission.text.trim()),
       if (_editing) 'is_active': _active,
       if (!_editing && opening.abs() > 0.001)
         'opening_balance': opening,
@@ -978,24 +1041,113 @@ class ModuleScreen extends StatelessWidget {
 }
 
 // ─── More: every Marsoud module, every card clickable ────────────
-class MoreScreen extends ConsumerWidget {
+// MARSOUD-MOBILE-UX18-01 (item 14, 2026-12-18) — honest
+// navigation: cards the role+plan cannot open are hidden
+// (server access map), instant search filters the grid,
+// waiting-count badges (approvals/notifications/whatsapp),
+// two-column grid, and web-only modules carry their «على
+// الويب» badge on the card itself.
+class _MoreItem {
+  final IconData icon;
+  final String title;
+  final String sub;
+  final String route;
+  final String? capKey; // null = always-safe personal
+  final String? badgeKey;
+  final bool webOnly;
+  const _MoreItem(this.icon, this.title, this.sub, this.route,
+      {this.capKey, this.badgeKey, this.webOnly = false});
+}
+
+const _moreGroups = <(String, List<_MoreItem>)>[
+  ('إدارة علاقات العملاء CRM', [
+    _MoreItem(Icons.track_changes_outlined, 'العملاء المحتملون',
+        'مراحل ومتابعات وأنشطة', '/leads', capKey: 'leads'),
+    _MoreItem(Icons.people_outline, 'العملاء',
+        'بيانات التواصل والأرصدة', '/customers',
+        capKey: 'customers'),
+    _MoreItem(Icons.chat_bubble_outline, 'واتساب الأعمال',
+        'محادثات وقوالب ورد ذكي', '/whatsapp',
+        capKey: 'whatsapp', badgeKey: 'whatsapp'),
+    _MoreItem(Icons.calendar_month_outlined, 'اجتماعاتي',
+        'مواعيد ومتابعات', '/meetings'),
+  ]),
+  ('إدارة العمل', [
+    _MoreItem(Icons.check_circle_outline, 'مهامي',
+        'مهامك المفتوحة والمنجزة', '/tasks'),
+    _MoreItem(Icons.folder_outlined, 'المشاريع',
+        'مشاريع الشركة ومهامها', '/projects',
+        capKey: 'projects'),
+    _MoreItem(Icons.description_outlined, 'العقود وتشغيل المشاريع',
+        'سبرنتات وقبول ودفعات', '/contracts',
+        capKey: 'contracts'),
+    _MoreItem(Icons.archive_outlined, 'أرشيفي',
+        'مهامك المؤرشفة', '/archive'),
+  ]),
+  ('المالية', [
+    _MoreItem(Icons.receipt_long_outlined, 'الفواتير والتحصيل',
+        'فواتير ودفعات وذمم عملاء', '/invoices',
+        capKey: 'invoices'),
+    _MoreItem(Icons.fact_check_outlined, 'الموافقات',
+        'إجازة وسلف وعهد وطلبات شراء تنتظر قرارك', '/approvals',
+        capKey: 'approvals', badgeKey: 'approvals'),
+    _MoreItem(Icons.bar_chart_outlined, 'التقارير',
+        'مبيعات وتحصيل وذمم وتدفق وليدز ومهام', '/reports',
+        capKey: 'reports'),
+    _MoreItem(Icons.account_balance_outlined, 'الخزينة والمحاسبة',
+        'قيود وإقفال فترة', '/module/treasury',
+        capKey: 'treasury', webOnly: true),
+    _MoreItem(Icons.inventory_2_outlined, 'المخزون والمشتريات',
+        'منتجات وموردون وأوامر شراء', '/module/inventory',
+        capKey: 'inventory', webOnly: true),
+  ]),
+  ('الشركة والموظفون', [
+    _MoreItem(Icons.badge_outlined, 'الموارد البشرية',
+        'حضور وإجازات ورواتب وموافقات', '/module/hr',
+        capKey: 'hr', webOnly: true),
+    _MoreItem(Icons.person_outline, 'حسابي',
+        'حضور وطلبات وعهد وملفات', '/home'),
+    _MoreItem(Icons.language_outlined, 'بوابة العميل',
+        'مشاريع وعقود وفواتير العميل', '/module/portal',
+        webOnly: true),
+  ]),
+  ('الذكاء والإعدادات', [
+    _MoreItem(Icons.smart_toy_outlined, 'وكلاء مرصود',
+        'فهيم أفندي · عبدالغفور البرعي · ابن الشركة', '/agents',
+        capKey: 'agents'),
+    _MoreItem(Icons.settings_outlined, 'الإعدادات والصلاحيات',
+        'شركة ومستخدمون وباقة وربط وكلاء', '/module/settings',
+        capKey: 'settings', webOnly: true),
+    _MoreItem(Icons.notifications_none, 'الإشعارات',
+        'تنبيهات مرصود', '/notifications',
+        badgeKey: 'notifications'),
+    _MoreItem(Icons.support_agent_outlined, 'الدعم الفني',
+        'تذاكر ومساعدة فريق مرصود', '/support'),
+  ]),
+];
+
+class MoreScreen extends ConsumerStatefulWidget {
   const MoreScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MoreScreen> createState() => _MoreState();
+}
+
+class _MoreState extends ConsumerState<MoreScreen> {
+  String _q = '';
+
+  @override
+  Widget build(BuildContext context) {
     final session = ref.watch(authProvider).valueOrNull;
     final caps = ref.watch(capabilitiesProvider).valueOrNull;
-    Widget card(IconData icon, String title, String sub, String route,
-            {String? badge}) =>
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: ModuleCard(
-            icon: icon,
-            title: title,
-            subtitle: sub,
-            badge: badge,
-            onTap: () => context.go(route),
-          ),
-        );
+    bool visible(_MoreItem i) {
+      if (i.capKey == null) return true;
+      if (caps == null) return false;
+      return caps.can(i.capKey!);
+    }
+
+    bool matches(_MoreItem i) =>
+        _q.isEmpty || i.title.contains(_q) || i.sub.contains(_q);
+
     Widget head(String t) => Padding(
           padding: const EdgeInsets.fromLTRB(2, 14, 2, 10),
           child: Text(t,
@@ -1005,59 +1157,154 @@ class MoreScreen extends ConsumerWidget {
                 fontWeight: FontWeight.w800,
               )),
         );
+
+    final anyVisible = _moreGroups.any((g) =>
+        g.$2.any((i) => visible(i) && matches(i)));
+
     return _page([
       _title(
         'المزيد',
         '${session?.activeCompany?.name ?? 'شركتك'}'
             '${caps?.planNameAr != null ? ' · باقة ${caps!.planNameAr}' : ''}'
-            ' — كل وحدات مرصود، وتظهر حسب صلاحيتك وباقتك.',
+            ' — وحدات مرصود المتاحة لصلاحيتك وباقتك.',
       ),
-      head('إدارة علاقات العملاء CRM'),
-      card(Icons.track_changes_outlined, 'العملاء المحتملون',
-          'مراحل ومتابعات وأنشطة', '/leads'),
-      if (caps?.can('customers') ?? true)
-        card(Icons.people_outline, 'العملاء', 'بيانات التواصل والأرصدة',
-            '/customers'),
-      card(Icons.chat_bubble_outline, 'واتساب الأعمال',
-          'محادثات وقوالب ورد ذكي', '/whatsapp'),
-      card(Icons.calendar_month_outlined, 'اجتماعاتي', 'مواعيد ومتابعات',
-          '/meetings'),
-      head('إدارة العمل'),
-      card(Icons.check_circle_outline, 'مهامي', 'مهامك المفتوحة والمنجزة',
-          '/tasks'),
-      card(Icons.folder_outlined, 'المشاريع', 'مشاريع الشركة ومهامها',
-          '/projects'),
-      card(Icons.description_outlined, 'العقود وتشغيل المشاريع',
-          'سبرنتات وقبول ودفعات', '/contracts'),
-      card(Icons.archive_outlined, 'أرشيفي', 'مهامك المؤرشفة', '/archive'),
-      head('المالية'),
-      card(Icons.receipt_long_outlined, 'الفواتير والتحصيل',
-          'فواتير ودفعات وذمم عملاء', '/invoices'),
-      card(Icons.fact_check_outlined, 'الموافقات',
-          'إجازة وسلف وعهد وطلبات شراء تنتظر قرارك', '/approvals'),
-      card(Icons.bar_chart_outlined, 'التقارير',
-          'مبيعات وتحصيل وذمم وتدفق وليدز ومهام', '/reports'),
-      card(Icons.account_balance_outlined, 'الخزينة والمحاسبة',
-          'قيود وإقفال فترة', '/module/treasury'),
-      card(Icons.inventory_2_outlined, 'المخزون والمشتريات',
-          'منتجات وموردون وأوامر شراء', '/module/inventory'),
-      head('الشركة والموظفون'),
-      card(Icons.badge_outlined, 'الموارد البشرية',
-          'حضور وإجازات ورواتب وموافقات', '/module/hr'),
-      card(Icons.person_outline, 'حسابي',
-          'حضور وطلبات وعهد وملفات', '/home'),
-      card(Icons.language_outlined, 'بوابة العميل',
-          'مشاريع وعقود وفواتير العميل', '/module/portal'),
-      head('الذكاء والإعدادات'),
-      card(Icons.smart_toy_outlined, 'وكلاء مرصود',
-          'فهيم أفندي · عبدالغفور البرعي · ابن الشركة', '/agents'),
-      card(Icons.settings_outlined, 'الإعدادات والصلاحيات',
-          'شركة ومستخدمون وباقة وربط وكلاء', '/module/settings'),
-      card(Icons.notifications_none, 'الإشعارات', 'تنبيهات مرصود',
-          '/notifications'),
-      card(Icons.support_agent_outlined, 'الدعم الفني',
-          'تذاكر ومساعدة فريق مرصود', '/support'),
+      InstantSearchField(
+        hint: 'ابحث في وحدات مرصود…',
+        onSearch: (v) => setState(() => _q = v),
+      ),
+      if (!anyVisible)
+        SectionCard(
+          child: EmptyState(
+            icon: Icons.search_off_outlined,
+            message: 'لا نتائج لبحثك «$_q» في الوحدات المتاحة لك.',
+            actionLabel: 'مسح البحث',
+            actionIcon: Icons.close,
+            onAction: () => setState(() => _q = ''),
+          ),
+        ),
+      for (final group in _moreGroups)
+        if (group.$2.any((i) => visible(i) && matches(i))) ...[
+          head(group.$1),
+          GridView.count(
+            crossAxisCount: 2,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 1.05,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            children: [
+              for (final item in group.$2)
+                if (visible(item) && matches(item))
+                  _MoreTile(
+                    item: item,
+                    badge: item.badgeKey == null
+                        ? 0
+                        : (caps?.badge(item.badgeKey!) ?? 0),
+                    onTap: () => context.go(item.route),
+                  ),
+            ],
+          ),
+        ],
+      const SizedBox(height: 16),
       const DeveloperFooter(),
     ]);
+  }
+}
+
+class _MoreTile extends StatelessWidget {
+  final _MoreItem item;
+  final int badge;
+  final VoidCallback onTap;
+  const _MoreTile(
+      {required this.item, required this.badge, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: BrandColors.slate200),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: BrandColors.emerald50,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(item.icon,
+                        color: BrandColors.emerald700, size: 21),
+                  ),
+                  const Spacer(),
+                  if (badge > 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: BrandColors.red500,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text('$badge',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          )),
+                    ),
+                  if (item.webOnly)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: BrandColors.slate100,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Text('على الويب',
+                          style: TextStyle(
+                            color: BrandColors.slate500,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          )),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(item.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: BrandColors.navy900,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13.5,
+                    height: 1.35,
+                  )),
+              const SizedBox(height: 3),
+              Expanded(
+                child: Text(item.sub,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: BrandColors.slate500,
+                      fontSize: 11,
+                      height: 1.4,
+                    )),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

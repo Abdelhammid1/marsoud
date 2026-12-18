@@ -13,13 +13,18 @@ class MobileCapabilities {
   final Set<String> permissions;
   final Map<String, bool> access;
   final String? planNameAr;
+  // MARSOUD-MOBILE-UX18-01 (item 14) — waiting counts for
+  // «المزيد» badges (approvals / notifications / whatsapp).
+  final Map<String, int> badges;
   const MobileCapabilities({
     required this.role,
     required this.permissions,
     required this.access,
     this.planNameAr,
+    this.badges = const {},
   });
   bool can(String key) => access[key] ?? false;
+  int badge(String key) => badges[key] ?? 0;
   bool has(String permission) => permissions.contains(permission);
 }
 
@@ -43,5 +48,9 @@ final capabilitiesProvider =
     },
     planNameAr:
         ((data['subscription'] as Map?)?['plan_name_ar'])?.toString(),
+    badges: {
+      for (final e in ((data['badges'] as Map?) ?? const {}).entries)
+        e.key.toString(): (e.value as num?)?.toInt() ?? 0,
+    },
   );
 });

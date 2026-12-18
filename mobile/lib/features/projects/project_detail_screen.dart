@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
+import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/section_card.dart';
@@ -91,12 +92,10 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
                             ? (manager['name'] ?? '—').toString()
                             : '—'),
                     _kv('يبدأ',
-                        (detail['start_date'] as String?)?.substring(0, 10) ??
-                            '—',
+                        dateAr(detail['start_date']),
                         mono: true),
                     _kv('ينتهي',
-                        (detail['end_date'] as String?)?.substring(0, 10) ??
-                            '—',
+                        relativeDateAr(detail['end_date']),
                         mono: true),
                     const SizedBox(height: 10),
                     Row(

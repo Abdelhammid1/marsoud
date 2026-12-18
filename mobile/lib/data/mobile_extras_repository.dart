@@ -12,12 +12,16 @@ class MobileExtrasRepository {
   MobileExtrasRepository(this._api);
 
   // ─── Leads ────────────────────────────────────────────────
-  Future<Map<String, dynamic>> leads({String? status}) {
+  Future<Map<String, dynamic>> leads(
+      {String? status, String? q, int limit = 50, int offset = 0}) {
     // MARSOUD-MOBILE-OFFLINE-01 — cached read; the status filter
     // goes through query so it joins the cache signature (a
     // filtered list never serves as the unfiltered one offline).
     return _api.getCached('leads', '/api/v1/my/leads', query: {
       if (status != null && status.isNotEmpty) 'status': status,
+      if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
+      'limit': limit,
+      'offset': offset,
     });
   }
 
@@ -256,6 +260,25 @@ class MobileExtrasRepository {
         if (leadId != null) 'lead_id': leadId,
       })) as Map<String, dynamic>;
 
+  // MARSOUD-MOBILE-UX18-01 (item 9) — live meeting cards.
+  Future<Map<String, dynamic>> updateMeeting(
+    int meetingId, {
+    required String title,
+    required String startsAt,
+    String? location,
+    String? description,
+  }) async =>
+      (await _api.patch('/api/v1/my/meetings/$meetingId', body: {
+        'title': title,
+        'starts_at': startsAt,
+        'location': location ?? '',
+        'description': description ?? '',
+      })) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> cancelMeeting(int meetingId) async =>
+      (await _api.post('/api/v1/my/meetings/$meetingId/cancel',
+          body: {'confirm': true})) as Map<String, dynamic>;
+
   // ─── Schedules ────────────────────────────────────────────
   Future<Map<String, dynamic>> schedules() async =>
       (await _api.get('/api/v1/my/schedules'))
@@ -264,6 +287,11 @@ class MobileExtrasRepository {
   Future<Map<String, dynamic>> scheduleDetail(int scheduleId) async =>
       (await _api.get('/api/v1/my/schedules/$scheduleId'))
           as Map<String, dynamic>;
+
+  // MARSOUD-MOBILE-UX18-01 (item 9) — pause/resume a schedule.
+  Future<Map<String, dynamic>> toggleSchedule(int scheduleId) async =>
+      (await _api.post('/api/v1/my/schedules/$scheduleId/toggle',
+          body: {'confirm': true})) as Map<String, dynamic>;
 }
 
 final mobileExtrasRepoProvider =

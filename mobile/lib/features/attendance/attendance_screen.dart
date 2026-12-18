@@ -8,9 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../../app/theme.dart';
+import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/gradient_button.dart';
+import '../../widgets/error_card.dart';
 
 final _attendanceProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>(
@@ -195,10 +197,12 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     final async = ref.watch(_attendanceProvider);
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(arabicErrorMessage(e)),
+      error: (e, _) => Padding(
+        padding: const EdgeInsets.all(16),
+        // Item 15 — every error gets «حاول مرة أخرى».
+        child: ErrorCard(
+          error: e,
+          onRetry: () => ref.invalidate(_attendanceProvider),
         ),
       ),
       data: (data) {
@@ -509,7 +513,7 @@ class _CheckinRow extends StatelessWidget {
   const _CheckinRow({required this.c});
   @override
   Widget build(BuildContext context) {
-    final date = (c['date'] as String?)?.substring(0, 10) ?? '—';
+    final date = relativeDateAr(c['date']);
     final inT = _time(c['check_in_time']);
     final outT = _time(c['check_out_time']);
     final worked = c['worked_hours'];

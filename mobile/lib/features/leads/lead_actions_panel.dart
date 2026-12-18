@@ -322,7 +322,7 @@ class _LeadActionsPanelState extends ConsumerState<LeadActionsPanel> {
         'email': email.text.trim(),
         'whatsapp_username': wa.text.trim(),
         'service_needed': service.text.trim(),
-        'expected_value': double.tryParse(expected.text.trim()),
+        'expected_value': parseArabicNumber(expected.text.trim()),
         'systems_needed': systems.toList(),
         'industry': industry,
         'idea_stage': ideaStage,
@@ -658,7 +658,7 @@ class _LeadActionsPanelState extends ConsumerState<LeadActionsPanel> {
             filePath: file.path!,
             filename: file.name,
             status: status,
-            amount: amount.text,
+            amount: parseArabicNumber(amount.text)?.toString() ?? '',
             note: note.text,
           ),
       success: 'تم رفع الملف.',
@@ -745,7 +745,7 @@ class _LeadActionsPanelState extends ConsumerState<LeadActionsPanel> {
             {
               if (status != null) 'status': status,
               if (kind['has_amount'] == true)
-                'amount': amount.text.trim(),
+                'amount': parseArabicNumber(amount.text)?.toString() ?? '',
               'note': note.text.trim(),
             },
           ),
@@ -1431,9 +1431,9 @@ class _NextStepBanner extends StatelessWidget {
       if (next['last_days'] != null)
         'آخر نشاط منذ ${next['last_days']} يوم',
       if (hasText(next['follow_up_date']))
-        'المتابعة: ${textOr(next['follow_up_date']).split('T').first}',
+        'المتابعة: ${relativeDateTimeAr(next['follow_up_date'])}',
       if (hasText(next['meeting']))
-        'الاجتماع: ${textOr(next['meeting']).split('T').first}',
+        'الاجتماع: ${relativeDateTimeAr(next['meeting'])}',
     ];
     return Container(
       padding: const EdgeInsets.all(16),

@@ -69,6 +69,13 @@ class InvoicesRepository {
       (await _api.postOnlineOnly('/api/v1/invoices', body: body))
           as Map<String, dynamic>;
 
+  /// Item 18 — edit a DRAFT invoice (same form as create);
+  /// never queued offline.
+  Future<Map<String, dynamic>> updateDraft(
+          int invoiceId, Map<String, dynamic> body) async =>
+      (await _api.putOnlineOnly('/api/v1/invoices/$invoiceId',
+          body: body)) as Map<String, dynamic>;
+
   Future<Map<String, dynamic>> sendDraft(int invoiceId,
           {bool emailCustomer = true}) async =>
       (await _api.postOnlineOnly('/api/v1/invoices/$invoiceId/send',

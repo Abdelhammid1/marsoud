@@ -123,6 +123,44 @@ class MyAccountRepository {
     });
   }
 
+  // MARSOUD-MOBILE-UX18-01 (item 9) — settle my custody from
+  // mobile: detail + lines + expense accounts, add a line
+  // (confirm-guarded), attach the receipt photo.
+  Future<Map<String, dynamic>> custodyDetail(int custodyId) async =>
+      (await _api.get('/api/v1/my/custody/$custodyId'))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> addCustodySettlementLine(
+    int custodyId, {
+    required num amount,
+    required int expenseAccountId,
+    String? receiptNote,
+  }) async =>
+      (await _api.post(
+        '/api/v1/my/custody/$custodyId/settlement-lines',
+        body: {
+          'amount': amount,
+          'expense_account_id': expenseAccountId,
+          if (receiptNote != null && receiptNote.isNotEmpty)
+            'receipt_note': receiptNote,
+          'confirm': true,
+        },
+      )) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> uploadCustodyReceipt(
+    int custodyId,
+    int lineId, {
+    required String filePath,
+    required String filename,
+  }) async =>
+      (await _api.postFile(
+        '/api/v1/my/custody/$custodyId/settlement-lines/'
+        '$lineId/receipt',
+        field: 'file',
+        filePath: filePath,
+        filename: filename,
+      )) as Map<String, dynamic>;
+
   // ─── Item custody ──────────────────────────────────────────────
   Future<Map<String, dynamic>> items() async =>
       (await _api.get('/api/v1/my/items')) as Map<String, dynamic>;
@@ -178,14 +216,28 @@ class MyAccountRepository {
   Future<Map<String, dynamic>> myTasks({
     String? status,
     bool includeArchived = false,
-    int limit = 100,
+    int limit = 50,
+    int offset = 0,
+    String? q,
   }) =>
       // MARSOUD-MOBILE-OFFLINE-01 — cached read (home + tasks).
+      // MARSOUD-MOBILE-UX18-01 — q + offset (items 2+4).
       _api.getCached('tasks', '/api/v1/me/tasks', query: {
         if (status != null) 'status': status,
         if (includeArchived) 'include_archived': 1,
+        if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
         'limit': limit,
+        'offset': offset,
       });
+
+  /// MARSOUD-MOBILE-UX18-01 (item 3) — «يومي» one endpoint.
+  Future<Map<String, dynamic>> myDay() =>
+      _api.getCached('my_day', '/api/v1/me/my-day');
+
+  /// MARSOUD-MOBILE-UX18-01 (item 2) — grouped global search.
+  Future<Map<String, dynamic>> globalSearch(String q) async =>
+      (await _api.get('/api/v1/search', query: {'q': q}))
+          as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> taskDetail(int id, {int? companyId}) =>
       _api.getCached(
@@ -243,10 +295,12 @@ class MyAccountRepository {
         queueCompanyId: companyId,
       );
 
-  Future<Map<String, dynamic>> projects({String? q, int limit = 50}) async =>
+  Future<Map<String, dynamic>> projects(
+          {String? q, int limit = 50, int offset = 0}) async =>
       (await _api.get('/api/v1/projects', query: {
         if (q != null && q.isNotEmpty) 'q': q,
         'limit': limit,
+        'offset': offset,
       })) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> projectDetail(int id) async =>
@@ -359,9 +413,12 @@ class MyAccountRepository {
           body: {'confirm': true})) as Map<String, dynamic>;
 
   // ─── Notifications ─────────────────────────────────────────────
-  Future<Map<String, dynamic>> notifications({int limit = 50}) async =>
-      (await _api.get('/api/v1/notifications', query: {'limit': limit}))
-          as Map<String, dynamic>;
+  Future<Map<String, dynamic>> notifications(
+          {int limit = 50, bool unreadOnly = false}) async =>
+      (await _api.get('/api/v1/notifications', query: {
+        'limit': limit,
+        if (unreadOnly) 'unread_only': 1,
+      })) as Map<String, dynamic>;
 
   Future<int> unreadCount() async {
     final r = await _api.get('/api/v1/notifications/unread-count')
@@ -372,6 +429,22 @@ class MyAccountRepository {
   Future<void> markRead(int notifId) async {
     await _api.post('/api/v1/notifications/$notifId/read');
   }
+
+  /// Item 13 — «تحديد الكل كمقروء».
+  Future<void> markAllRead() async {
+    await _api.post('/api/v1/notifications/read-all');
+  }
+
+  /// Item 18 — «طلباتي وحالتها» + leave balances.
+  Future<Map<String, dynamic>> myRequests() async =>
+      (await _api.get('/api/v1/my/requests'))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> cancelMyRequest(
+          String type, int id) async =>
+      (await _api.postOnlineOnly(
+          '/api/v1/my/requests/$type/$id/cancel',
+          body: {'confirm': true})) as Map<String, dynamic>;
 }
 
 final myAccountRepoProvider = Provider<MyAccountRepository>((ref) {

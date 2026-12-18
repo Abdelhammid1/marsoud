@@ -12,9 +12,11 @@ class CrmRepository {
 
   // MARSOUD-MOBILE-OFFLINE-01 — cached reads (user+company
   // isolated, 24h, network-failure fallback only).
-  Future<Map<String, dynamic>> customers({String? q, int limit = 50}) {
+  Future<Map<String, dynamic>> customers(
+      {String? q, int limit = 50, int offset = 0}) {
     return _api.getCached('customers', '/api/v1/customers', query: {
       'limit': limit,
+      'offset': offset,
       if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
     });
   }

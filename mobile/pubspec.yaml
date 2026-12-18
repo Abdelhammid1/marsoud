@@ -83,6 +83,8 @@ dependencies:
   # حسابي — the app stays password-based for anyone who doesn't
   # explicitly turn it on.
   local_auth: ^2.3.0
+  share_plus: ^12.0.2
+  path_provider: ^2.1.7
 
 dev_dependencies:
   flutter_test:

@@ -1,5 +1,12 @@
 // MARSOUD-MOBILE-FLUTTER — notifications feed. Card list, mint accents,
 // unread ones have a bold title + emerald dot.
+// MARSOUD-MOBILE-UX18-01 (item 13, 2026-12-18) — «إشعارات تفرغ
+// بسرعة»: «الكل / غير مقروء» filter, «تحديد الكل كمقروء»,
+// instant navigation on tap (mark-read is optimistic +
+// fire-and-forget, never blocks the tap), day grouping and a
+// per-kind icon.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,89 +15,257 @@ import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
+import '../../widgets/error_card.dart';
+import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
-final _notificationsProvider =
-    FutureProvider.autoDispose<Map<String, dynamic>>(
-        (ref) => ref.watch(myAccountRepoProvider).notifications());
-
-class NotificationsScreen extends ConsumerWidget {
+class NotificationsScreen extends ConsumerStatefulWidget {
   const NotificationsScreen({super.key});
+  @override
+  ConsumerState<NotificationsScreen> createState() =>
+      _NotificationsState();
+}
+
+class _NotificationsState
+    extends ConsumerState<NotificationsScreen> {
+  bool _unreadOnly = false;
+  bool _loading = true;
+  bool _hasData = false;
+  bool _markingAll = false;
+  Object? _error;
+  List<Map<String, dynamic>> _items = const [];
+  int _unreadCount = 0;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final async = ref.watch(_notificationsProvider);
-    return async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            arabicErrorMessage(e),
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: BrandColors.slate500),
-          ),
-        ),
-      ),
-      data: (data) {
-        final items = (data['items'] as List?)
-                ?.cast<Map<String, dynamic>>() ??
-            const [];
-        if (items.isEmpty) {
-          return const _EmptyState();
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final data = await ref
+          .read(myAccountRepoProvider)
+          .notifications(unreadOnly: _unreadOnly);
+      if (!mounted) return;
+      setState(() {
+        _items = ((data['items'] as List?) ?? const [])
+            .cast<Map<String, dynamic>>();
+        _unreadCount =
+            (data['unread_count'] as num?)?.toInt() ?? 0;
+        _hasData = true;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _markAll() async {
+    if (_markingAll || _unreadCount == 0) return;
+    setState(() {
+      _markingAll = true;
+      // Optimistic: the list empties of unread immediately.
+      _items = [
+        for (final n in _items) {...n, 'is_read': true},
+      ];
+      _unreadCount = 0;
+      if (_unreadOnly) _items = const [];
+    });
+    try {
+      await ref.read(myAccountRepoProvider).markAllRead();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(arabicErrorMessage(e))));
+        _load();
+      }
+    } finally {
+      if (mounted) setState(() => _markingAll = false);
+    }
+  }
+
+  void _open(Map<String, dynamic> n) {
+    // Instant navigation: mark read optimistically and in the
+    // background; the tap never waits for the network.
+    if (n['is_read'] != true) {
+      setState(() {
+        _items = [
+          for (final x in _items)
+            if (x['id'] == n['id'])
+              {...x, 'is_read': true}
+            else
+              x,
+        ];
+        if (_unreadCount > 0) _unreadCount--;
+        if (_unreadOnly) {
+          _items = _items
+              .where((x) => x['is_read'] != true)
+              .toList();
         }
-        return RefreshIndicator(
-          color: BrandColors.emerald600,
-          onRefresh: () async => ref.invalidate(_notificationsProvider),
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
-            itemCount: items.length,
-            itemBuilder: (context, i) => _NotificationTile(
-              n: items[i],
-              onTap: () async {
-                // MARSOUD-MOBILE-NOTIF-TAP-01 (2026-09-03) — used to
-                // only mark-as-read. Now also navigates to the
-                // notification's `link_url` when the mobile app
-                // knows how to render that surface. The same
-                // whitelist as push deep-links.
-                if (items[i]['is_read'] != true) {
-                  try {
-                    final nid = items[i]['id'];
-                    if (nid is num) {
-                      await ref
-                          .read(myAccountRepoProvider)
-                          .markRead(nid.toInt());
-                    }
-                  } catch (_) {}
-                  ref.invalidate(_notificationsProvider);
-                }
-                // Item 1: never route the raw web link — it may
-                // carry a hid (/tasks/3XvoHd9k) or be absolute.
-                // The backend resolves it to a numeric mobile
-                // route (with owning company) in mobile_link_url.
-                final target =
-                    items[i]['mobile_link_url']?.toString();
-                final hasWebLink =
-                    hasText(items[i]['link_url']);
-                if (!hasText(target) && !hasWebLink) return;
-                if (hasText(target) && context.mounted) {
-                  context.push(target!);
-                } else if (context.mounted) {
-                  // Rendered on desktop only — tell the user so
-                  // they don't think the tap is broken.
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'هذا الإشعار يفتح على نسخة الويب فقط حاليًا.'),
-                    ),
-                  );
-                }
-              },
-            ),
+      });
+      final nid = n['id'];
+      if (nid is num) {
+        unawaited(ref
+            .read(myAccountRepoProvider)
+            .markRead(nid.toInt())
+            .catchError((_) {}));
+      }
+    }
+    final target = n['mobile_link_url']?.toString();
+    final hasWebLink = hasText(n['link_url']);
+    if (hasText(target)) {
+      context.push(target!);
+    } else if (hasWebLink) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'هذا الإشعار يفتح على نسخة الويب فقط حاليًا.'),
+        ),
+      );
+    }
+  }
+
+  String _groupOf(Map<String, dynamic> n) {
+    final dt = DateTime.tryParse('${n['created_at'] ?? ''}');
+    if (dt == null) return 'أقدم';
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(dt.year, dt.month, dt.day);
+    final diff = today.difference(day).inDays;
+    if (diff <= 0) return 'اليوم';
+    if (diff == 1) return 'أمس';
+    return 'أقدم';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RefreshIndicator(
+      color: BrandColors.emerald600,
+      onRefresh: _load,
+      child: ListView(
+        key: const PageStorageKey('notifications-list'),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+        children: [
+          RefreshingBar(visible: _loading && _hasData),
+          Row(
+            children: [
+              ChoiceChip(
+                label: const Text('الكل'),
+                selected: !_unreadOnly,
+                onSelected: (_) {
+                  setState(() => _unreadOnly = false);
+                  _load();
+                },
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                label: Text(_unreadCount > 0
+                    ? 'غير مقروء ($_unreadCount)'
+                    : 'غير مقروء'),
+                selected: _unreadOnly,
+                onSelected: (_) {
+                  setState(() => _unreadOnly = true);
+                  _load();
+                },
+              ),
+              const Spacer(),
+              if (_unreadCount > 0)
+                TextButton.icon(
+                  onPressed: _markingAll ? null : _markAll,
+                  icon: const Icon(Icons.done_all, size: 18),
+                  label: const Text('تحديد الكل كمقروء'),
+                ),
+            ],
           ),
-        );
-      },
+          const SizedBox(height: 14),
+          if (_loading && !_hasData)
+            const SkeletonList(rows: 5)
+          else if (_error != null && !_hasData)
+            ErrorCard(error: _error, onRetry: _load)
+          else if (_items.isEmpty)
+            SectionCard(
+              child: EmptyState(
+                icon: Icons.notifications_none,
+                message: _unreadOnly
+                    ? 'لا توجد إشعارات غير مقروءة — كل شيء تحت السيطرة.'
+                    : 'لا توجد إشعارات جديدة. كل شيء تحت السيطرة.',
+                actionLabel:
+                    _unreadOnly ? 'عرض كل الإشعارات' : null,
+                actionIcon: Icons.notifications_outlined,
+                onAction: _unreadOnly
+                    ? () {
+                        setState(() => _unreadOnly = false);
+                        _load();
+                      }
+                    : null,
+              ),
+            )
+          else
+            for (final group in const ['اليوم', 'أمس', 'أقدم'])
+              if (_items.any((n) => _groupOf(n) == group)) ...[
+                Padding(
+                  padding:
+                      const EdgeInsets.fromLTRB(2, 6, 2, 8),
+                  child: Text(group,
+                      style: const TextStyle(
+                        color: BrandColors.slate500,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                      )),
+                ),
+                for (final n in _items)
+                  if (_groupOf(n) == group)
+                    _NotificationTile(
+                        n: n, onTap: () => _open(n)),
+              ],
+        ],
+      ),
     );
   }
+}
+
+IconData _kindIcon(Map<String, dynamic> n) {
+  final kind = n['kind'];
+  final value = kind is Map
+      ? '${kind['value'] ?? ''}'
+      : '${kind ?? ''}';
+  final link = '${n['mobile_link_url'] ?? n['link_url'] ?? ''}';
+  if (value.contains('TASK') || link.contains('/tasks')) {
+    return Icons.check_circle_outline;
+  }
+  if (value.contains('LEAD') || link.contains('/leads')) {
+    return Icons.track_changes_outlined;
+  }
+  if (value.contains('INVOICE') || link.contains('/invoices')) {
+    return Icons.receipt_long_outlined;
+  }
+  if (value.contains('CONTRACT') ||
+      link.contains('/contracts')) {
+    return Icons.description_outlined;
+  }
+  if (value.contains('WHATSAPP') ||
+      link.contains('/whatsapp')) {
+    return Icons.chat_bubble_outline;
+  }
+  if (value.contains('APPROV') ||
+      link.contains('/approvals')) {
+    return Icons.fact_check_outlined;
+  }
+  if (value.contains('MENTION')) {
+    return Icons.alternate_email;
+  }
+  return n['is_read'] == true
+      ? Icons.notifications_none
+      : Icons.notifications_active;
 }
 
 class _NotificationTile extends StatelessWidget {
@@ -132,9 +307,7 @@ class _NotificationTile extends StatelessWidget {
                   ),
                   alignment: Alignment.center,
                   child: Icon(
-                    read
-                        ? Icons.notifications_none
-                        : Icons.notifications_active,
+                    _kindIcon(n),
                     color: read
                         ? BrandColors.slate400
                         : BrandColors.emerald700,
@@ -189,7 +362,7 @@ class _NotificationTile extends StatelessWidget {
                       ],
                       const SizedBox(height: 6),
                       Text(
-                        _relative(n['created_at']),
+                        relativeDateTimeAr(n['created_at']),
                         style: const TextStyle(
                           color: BrandColors.slate400,
                           fontSize: 11,
@@ -202,52 +375,6 @@ class _NotificationTile extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  static String _relative(dynamic iso) {
-    if (iso is! String || iso.length < 16) return '';
-    // Cheap human date — dd/MM HH:mm.
-    return '${iso.substring(8, 10)}/${iso.substring(5, 7)} '
-        '${iso.substring(11, 16)}';
-  }
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState();
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 80,
-            height: 80,
-            decoration: BoxDecoration(
-              color: BrandColors.emerald50,
-              borderRadius: BorderRadius.circular(24),
-            ),
-            alignment: Alignment.center,
-            child: const Icon(Icons.notifications_none,
-                color: BrandColors.emerald700, size: 40),
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'لا توجد إشعارات جديدة',
-            style: TextStyle(
-              color: BrandColors.navy900,
-              fontWeight: FontWeight.w700,
-              fontSize: 15,
-            ),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'كل شيء تحت السيطرة.',
-            style: TextStyle(color: BrandColors.slate500, fontSize: 12),
-          ),
-        ],
       ),
     );
   }

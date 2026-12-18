@@ -21,13 +21,10 @@ import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
-String _when(Object? v) {
-  final s = (v ?? '').toString();
-  if (s.length < 16) return '';
-  return '${s.substring(8, 10)}/${s.substring(5, 7)} '
-      '${s.substring(11, 16)}';
-}
+// MARSOUD-MOBILE-UX18-01 (item 12) — relative Arabic time.
+String _when(Object? v) => relativeDateTimeAr(v);
 
 Map<String, dynamic> _map(Object? v) =>
     (v as Map?)?.cast<String, dynamic>() ?? const {};
@@ -105,8 +102,11 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
   String _filter = 'all';
   String _q = '';
   bool _loading = true;
+  bool _hasData = false;
+  bool _loadingMore = false;
   Object? _error;
   Map<String, dynamic> _data = const {};
+  final List<Map<String, dynamic>> _extra = [];
 
   @override
   void initState() {
@@ -114,10 +114,14 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
     _load();
   }
 
+  // MARSOUD-MOBILE-UX18-01 (item 1) — refresh/filter/search
+  // keep the previous conversations on screen; only the very
+  // first load shows a skeleton.
   Future<void> _load() async {
     setState(() {
       _loading = true;
       _error = null;
+      _extra.clear();
     });
     try {
       final data = await ref.read(whatsappRepoProvider).conversations(
@@ -127,6 +131,7 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
       if (!mounted) return;
       setState(() {
         _data = data;
+        _hasData = true;
         _loading = false;
       });
     } catch (e) {
@@ -135,6 +140,28 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
         _error = e;
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _loadMore(int shown) async {
+    if (_loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final data = await ref.read(whatsappRepoProvider).conversations(
+            filter: _filter,
+            q: _q,
+            offset: shown,
+          );
+      if (!mounted) return;
+      setState(() => _extra.addAll(_maps(data['conversations'])));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(_errorText(e, 'تعذّر تحميل المزيد.')),
+            backgroundColor: Colors.red.shade600));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
     }
   }
 
@@ -164,7 +191,6 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
     final window = _map(conv['window']);
     final lead = _map(conv['lead']);
     final customer = _map(conv['customer']);
-    final assignee = _map(conv['assigned_to']);
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(18),
@@ -227,14 +253,22 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
+                    // Item 5: at most two tags on the card —
+                    // the most decision-relevant ones.
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        if (customer.isNotEmpty)
+                        if (conv['needs_reply'] == true)
+                          _tag('بلا رد', BrandColors.red50,
+                              BrandColors.red700)
+                        else if (conv['opted_out'] == true)
+                          _tag('أوقف الرسائل', BrandColors.slate100,
+                              BrandColors.slate500)
+                        else if (customer.isNotEmpty)
                           _tag('عميل', BrandColors.blue100,
-                              BrandColors.blue700),
-                        if (lead.isNotEmpty)
+                              BrandColors.blue700)
+                        else if (lead.isNotEmpty)
                           _tag('عميل محتمل', BrandColors.emerald100,
                               BrandColors.emerald700),
                         _tag(
@@ -246,17 +280,6 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
                               ? BrandColors.amber700
                               : BrandColors.red700,
                         ),
-                        if (conv['needs_reply'] == true)
-                          _tag('بلا رد', BrandColors.red50,
-                              BrandColors.red700),
-                        if (conv['opted_out'] == true)
-                          _tag('أوقف الرسائل', BrandColors.slate100,
-                              BrandColors.slate500),
-                        if (assignee.isNotEmpty)
-                          _tag(
-                              'مع ${(assignee['name'] ?? '').toString()}',
-                              BrandColors.slate100,
-                              BrandColors.slate500),
                       ],
                     ),
                   ],
@@ -330,11 +353,28 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
               ? 'عندما يراسلك عميل على رقم الشركة ستظهر محادثته '
                   'هنا، مربوطة بالليد أو العميل إن وُجد.'
               : 'لا محادثات بهذا الفلتر الآن. جرّب فلترًا آخر.',
-      child: ModuleCard(
-        icon: Icons.track_changes_outlined,
-        title: 'العملاء المحتملون',
-        subtitle: 'متابعات وأنشطة الليدز',
-        onTap: () => context.go('/leads'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_q.isNotEmpty || _filter != 'all') ...[
+            FilledButton.icon(
+              onPressed: () {
+                _q = '';
+                _filter = 'all';
+                _load();
+              },
+              icon: const Icon(Icons.clear_all),
+              label: const Text('عرض كل المحادثات'),
+            ),
+            const SizedBox(height: 10),
+          ],
+          ModuleCard(
+            icon: Icons.track_changes_outlined,
+            title: 'العملاء المحتملون',
+            subtitle: 'متابعات وأنشطة الليدز',
+            onTap: () => context.go('/leads'),
+          ),
+        ],
       ),
     );
   }
@@ -342,7 +382,8 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
   @override
   Widget build(BuildContext context) {
     final counts = _map(_data['filter_counts']);
-    final rows = _maps(_data['conversations']);
+    final rows = [..._maps(_data['conversations']), ..._extra];
+    final total = (_data['total'] as num?)?.toInt() ?? rows.length;
     final integration = _map(_data['integration']);
     final unanswered =
         (counts['unanswered'] as num?)?.toInt() ?? 0;
@@ -351,8 +392,10 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
+        key: const PageStorageKey('whatsapp-list'),
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
         children: [
+          RefreshingBar(visible: _loading && _hasData),
           _title(
             'واتساب الأعمال',
             number.isNotEmpty
@@ -360,18 +403,13 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
                 : 'محادثات عملائك مربوطة بالليد والعميل، '
                     'مع قوالب ورد ذكي باعتمادك.',
           ),
-          if (_error == null && !_loading)
-            _integrationBanner(integration),
-          TextField(
-            decoration: const InputDecoration(
-              hintText: 'ابحث باسم العميل أو الرقم',
-              prefixIcon: Icon(Icons.search),
-            ),
-            onSubmitted: (v) {
-              _q = v.trim();
+          if (_hasData) _integrationBanner(integration),
+          InstantSearchField(
+            hint: 'ابحث باسم العميل أو الرقم',
+            onSearch: (v) {
+              _q = v;
               _load();
             },
-            textInputAction: TextInputAction.search,
           ),
           const SizedBox(height: 12),
           SizedBox(
@@ -408,12 +446,9 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 36),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_error != null)
+          if (_loading && !_hasData)
+            const SkeletonList(rows: 5)
+          else if (_error != null && !_hasData)
             SectionCard(
               icon: Icons.lock_outline,
               title: 'واتساب غير متاح لحسابك الآن',
@@ -422,22 +457,35 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
                   ? 'صلاحيتك أو باقة شركتك لا تشمل واتساب الأعمال. '
                       'اطلب تفعيلها من مدير الشركة.'
                   : _errorText(_error,
-                      'تعذّر تحميل المحادثات. اسحب للأسفل للمحاولة مرة أخرى.'),
-              child: ModuleCard(
-                icon: Icons.people_outline,
-                title: 'العملاء',
-                subtitle: 'بيانات عملائك الحالية',
-                onTap: () => context.go('/customers'),
+                      'تعذّر تحميل المحادثات.'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+    ModuleCard(
+                    icon: Icons.people_outline,
+                    title: 'العملاء',
+                    subtitle: 'بيانات عملائك الحالية',
+                    onTap: () => context.go('/customers'),
+                  ),
+                  RetryButton(onRetry: _load),
+                ],
               ),
             )
           else if (rows.isEmpty)
             _emptyState(integration)
-          else
+          else ...[
             for (final conv in rows) ...[
               _chatCard(conv),
               const SizedBox(height: 10),
             ],
-                  ],
+            LoadMoreFooter(
+              shown: rows.length,
+              total: total,
+              loading: _loadingMore,
+              onLoadMore: () => _loadMore(rows.length),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -456,11 +504,13 @@ class WhatsAppConversationScreen extends ConsumerStatefulWidget {
 class _WhatsAppConversationState
     extends ConsumerState<WhatsAppConversationScreen> {
   bool _loading = true;
+  bool _hasData = false;
   bool _busy = false;
   Object? _error;
   Map<String, dynamic> _data = const {};
   final _replyCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
 
   @override
   void initState() {
@@ -471,10 +521,13 @@ class _WhatsAppConversationState
   @override
   void dispose() {
     _replyCtrl.dispose();
+    _scrollCtrl.dispose();
     _noteCtrl.dispose();
     super.dispose();
   }
 
+  // Item 1+5: refresh keeps the thread (and scroll place);
+  // first open lands at the last message.
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -485,10 +538,20 @@ class _WhatsAppConversationState
           .read(whatsappRepoProvider)
           .conversation(widget.conversationId);
       if (!mounted) return;
+      final first = !_hasData;
       setState(() {
         _data = data;
+        _hasData = true;
         _loading = false;
       });
+      if (first) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scrollCtrl.hasClients) {
+            _scrollCtrl.jumpTo(
+                _scrollCtrl.position.maxScrollExtent);
+          }
+        });
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -496,6 +559,132 @@ class _WhatsAppConversationState
         _loading = false;
       });
     }
+  }
+
+  // Item 5: quick replies only FILL the field — sending still
+  // goes through the explicit confirmation dialog.
+  static const _quickReplies = [
+    'أهلاً بيك، تحت أمرك.',
+    'تمام، وصلت رسالتك وهنرد عليك قريب.',
+    'ممكن تبعتلنا التفاصيل؟',
+    'شكرًا لتواصلك معانا.',
+  ];
+
+  Widget _composer({
+    required bool canReply,
+    required bool windowOpen,
+  }) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(
+            top: BorderSide(color: BrandColors.slate200)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: !canReply
+            ? const Row(
+                children: [
+                  Icon(Icons.lock_outline,
+                      size: 18, color: BrandColors.slate500),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'عرض فقط — صلاحيتك لا تشمل الرد.',
+                      style: TextStyle(
+                          color: BrandColors.slate500,
+                          fontSize: 12.5),
+                    ),
+                  ),
+                ],
+              )
+            : !windowOpen
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'مهلة الرد الحر منتهية — أرسل قالبًا معتمدًا، '
+                        'وبعد رد العميل تقدر ترد بنص حر.',
+                        style: TextStyle(
+                            color: BrandColors.slate500,
+                            fontSize: 12,
+                            height: 1.6),
+                      ),
+                      const SizedBox(height: 8),
+                      GradientButton(
+                        label: 'إرسال قالب معتمد',
+                        icon: Icons.description_outlined,
+                        onPressed: _busy ? null : _pickTemplate,
+                      ),
+                    ],
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final q in _quickReplies) ...[
+                              ActionChip(
+                                label: Text(q),
+                                onPressed: _busy
+                                    ? null
+                                    : () {
+                                        final cur =
+                                            _replyCtrl.text.trim();
+                                        _replyCtrl.text = cur.isEmpty
+                                            ? q
+                                            : '$cur $q';
+                                        _replyCtrl.selection =
+                                            TextSelection.collapsed(
+                                                offset: _replyCtrl
+                                                    .text.length);
+                                      },
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _replyCtrl,
+                              maxLines: 3,
+                              minLines: 1,
+                              decoration: const InputDecoration(
+                                hintText: 'اكتب ردك للعميل…',
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton(
+                            tooltip: 'قالب معتمد',
+                            onPressed:
+                                _busy ? null : _pickTemplate,
+                            icon: const Icon(
+                                Icons.description_outlined),
+                          ),
+                          FilledButton.icon(
+                            onPressed: _busy ? null : _sendReply,
+                            icon: const Icon(Icons.send_outlined,
+                                size: 18),
+                            label: const Text('مراجعة وإرسال'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+      ),
+    );
   }
 
   void _snack(String text) {
@@ -703,12 +892,29 @@ class _WhatsAppConversationState
   Future<void> _fillTemplate(Map<String, dynamic> template) async {
     final variables = _maps(template['variables']);
     final buttons = _maps(template['buttons']);
+    // MARSOUD-MOBILE-UX18-01 (item 10) — prefill the customer
+    // name variable from the conversation; validation stays
+    // inside the dialog so typed values are never lost.
+    final conv = _map(_data['conversation']);
+    final customerName = textOr(
+        _map(conv['customer'])['name'] ??
+            _map(conv['lead'])['client_name'] ??
+            conv['display_name'],
+        '');
     final ctrls = [
-      for (final _ in variables) TextEditingController(),
+      for (final v in variables)
+        TextEditingController(
+          text: (textOr(v['label_ar'], '').contains('اسم') &&
+                  customerName.isNotEmpty)
+              ? customerName
+              : '',
+        ),
     ];
+    final errors = List<String?>.filled(variables.length, null);
     final params = await showDialog<List<String>>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialog) => AlertDialog(
         scrollable: true,
         title: Text(
             (template['title_ar'] ?? template['name'] ?? '').toString()),
@@ -738,7 +944,10 @@ class _WhatsAppConversationState
                     labelText: (variables[i]['label_ar'] ??
                             'قيمة ${i + 1}')
                         .toString(),
+                    errorText: errors[i],
                   ),
+                  onChanged: (_) =>
+                      setDialog(() => errors[i] = null),
                 ),
               ],
             ],
@@ -750,19 +959,28 @@ class _WhatsAppConversationState
             child: const Text('إلغاء'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(
-                dialogContext,
-                ctrls.map((c) => c.text.trim()).toList()),
+            onPressed: () {
+              var valid = true;
+              for (var i = 0; i < ctrls.length; i++) {
+                if (ctrls[i].text.trim().isEmpty) {
+                  errors[i] = 'القيمة مطلوبة.';
+                  valid = false;
+                }
+              }
+              if (!valid) {
+                setDialog(() {});
+                return;
+              }
+              Navigator.pop(dialogContext,
+                  ctrls.map((c) => c.text.trim()).toList());
+            },
             child: const Text('مراجعة وتأكيد'),
           ),
         ],
+        ),
       ),
     );
     if (params == null || !mounted) return;
-    if (params.any((p) => p.isEmpty)) {
-      _snack('املأ كل قيم القالب قبل الإرسال.');
-      return;
-    }
     var rendered = (template['body_text'] ?? '').toString();
     for (var i = 0; i < params.length; i++) {
       rendered = rendered.replaceAll('{{${i + 1}}}', params[i]);
@@ -940,7 +1158,7 @@ class _WhatsAppConversationState
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if ((m['template_name'] ?? '').toString().isNotEmpty)
-              Text('قالب: ${textOr(m['template_name'])}',
+              Text('رسالة قالب معتمد',
                   style: TextStyle(
                     color: out ? Colors.white70 : BrandColors.slate400,
                     fontSize: 10.5,
@@ -972,7 +1190,7 @@ class _WhatsAppConversationState
               ),
             ),
             if ((m['error_message'] ?? '').toString().isNotEmpty)
-              Text((m['error_message'] ?? '').toString(),
+              const Text('تعذّر تسليم هذه الرسالة. راجع ربط الرقم أو أعد المحاولة.',
                   style: const TextStyle(
                     color: BrandColors.red700,
                     fontSize: 11,
@@ -985,10 +1203,10 @@ class _WhatsAppConversationState
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+    if (_loading && !_hasData) {
+      return const SkeletonList(rows: 5);
     }
-    if (_error != null) {
+    if (_error != null && !_hasData) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
         children: [
@@ -1001,11 +1219,17 @@ class _WhatsAppConversationState
                 ? 'صلاحيتك أو باقة شركتك لا تشمل واتساب الأعمال.'
                 : _errorText(_error,
                     'قد تكون المحادثة مسندة لموظف آخر أو خارج شركتك.'),
-            child: ModuleCard(
-              icon: Icons.chat_bubble_outline,
-              title: 'كل المحادثات',
-              subtitle: 'العودة إلى صندوق واتساب',
-              onTap: () => context.go('/whatsapp'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ModuleCard(
+                  icon: Icons.chat_bubble_outline,
+                  title: 'كل المحادثات',
+                  subtitle: 'العودة إلى صندوق واتساب',
+                  onTap: () => context.go('/whatsapp'),
+                ),
+                RetryButton(onRetry: _load),
+              ],
             ),
           ),
                   ],
@@ -1024,11 +1248,18 @@ class _WhatsAppConversationState
     final lead = _map(conv['lead']);
     final customer = _map(conv['customer']);
     final assignee = _map(conv['assigned_to']);
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
-        children: [
+    return Column(
+      children: [
+        RefreshingBar(visible: _loading && _hasData),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _load,
+            child: ListView(
+              controller: _scrollCtrl,
+              key: PageStorageKey(
+                  'whatsapp-conv-${widget.conversationId}'),
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
+              children: [
           _title(
             textOr(conv['display_name'], 'محادثة واتساب'),
             '${textOr(conv['wa_id'], 'رقم غير متاح')} · ${textOr(conv['status_label_ar'], 'حالة المحادثة')}'
@@ -1114,58 +1345,6 @@ class _WhatsAppConversationState
             )
           else
             for (final m in messages) _bubble(m),
-          const SizedBox(height: 14),
-          if (!canReply)
-            const SectionCard(
-              icon: Icons.lock_outline,
-              title: 'عرض فقط',
-              subtitle: 'صلاحيتك تسمح بعرض المحادثة دون الرد. '
-                  'اطلب صلاحية الرد من مدير الشركة.',
-              child: SizedBox.shrink(),
-            )
-          else if (windowOpen) ...[
-            TextField(
-              controller: _replyCtrl,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                hintText: 'اكتب ردك للعميل…',
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: GradientButton(
-                    label: 'مراجعة وإرسال الرد',
-                    icon: Icons.send_outlined,
-                    onPressed: _busy ? null : _sendReply,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _pickTemplate,
-                  icon: const Icon(Icons.description_outlined),
-                  label: const Text('قالب'),
-                ),
-              ],
-            ),
-          ] else ...[
-            GradientButton(
-              label: 'إرسال قالب معتمد',
-              icon: Icons.description_outlined,
-              onPressed: _busy ? null : _pickTemplate,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'الرد الحر غير متاح خارج مهلة الـ24 ساعة. '
-              'أرسل قالبًا معتمدًا، وبعد رد العميل تقدر ترد بنص حر.',
-              style: TextStyle(
-                color: BrandColors.slate500,
-                fontSize: 12,
-                height: 1.6,
-              ),
-            ),
-          ],
           const SizedBox(height: 18),
           ModuleCard(
             icon: Icons.assignment_ind_outlined,
@@ -1220,8 +1399,12 @@ class _WhatsAppConversationState
               label: const Text('إضافة ملاحظة داخلية'),
             ),
           ],
-                  ],
-      ),
+              ],
+            ),
+          ),
+        ),
+        _composer(canReply: canReply, windowOpen: windowOpen),
+      ],
     );
   }
 }

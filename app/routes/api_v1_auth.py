@@ -137,10 +137,13 @@ def _company_public(c, role=None):
             base = current_app.config.get("SITE_URL", "").rstrip("/")
             rel = str(logo_path).lstrip("/")
             logo_url = f"{base}/{rel}" if base else f"/{rel}"
+    from app.services.permissions import ROLE_LABELS_AR
     return {
         "id": c.id,
         "name": c.name,
         "role": role,
+        # MARSOUD-MOBILE-UX18-01 (item 12) — Arabic role label.
+        "role_label_ar": ROLE_LABELS_AR.get(role, "عضو الشركة"),
         "logo_url": logo_url,
     }
 

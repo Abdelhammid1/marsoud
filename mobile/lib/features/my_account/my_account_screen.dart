@@ -22,7 +22,9 @@ import '../../app/theme.dart';
 import '../../app/env.dart';
 import '../../data/api_client.dart';
 import '../../data/biometric_service.dart';
+import '../../data/auth_state.dart';
 import '../../data/my_account_repository.dart';
+import '../../data/pdf_share.dart';
 import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
 
@@ -462,7 +464,7 @@ class _MyDataGrid extends StatelessWidget {
       _KV('المسمى الوظيفي', emp['job_title']?.toString() ?? '—'),
       _KV('نوع العقد', _enumLabel(emp['contract_type'])),
       _KV('تاريخ التعيين',
-          (emp['start_date'] as String?)?.substring(0, 10) ?? '—',
+          dateAr(emp['start_date']),
           mono: true),
       _KV('مدة الخدمة', tenure, highlight: true),
       _KV('الراتب الأساسي', _money(emp['basic_salary']),
@@ -682,7 +684,7 @@ class _RequestsMiniTable extends StatelessWidget {
                   child: Directionality(
                     textDirection: TextDirection.ltr,
                     child: Text(
-                      '${(r['start_date'] as String? ?? '').substring(0, 10)} → ${(r['end_date'] as String? ?? '').substring(0, 10)}',
+                      '${dateAr(r['start_date'])} → ${dateAr(r['end_date'])}',
                       style: const TextStyle(
                         fontSize: 11,
                         color: BrandColors.slate500,
@@ -917,7 +919,7 @@ class _AdvancesBody extends StatelessWidget {
         }),
         const SizedBox(height: 10),
         Text(
-          'صُرفت يوم ${disb?.substring(0, 10) ?? '—'} — مقسّطة على '
+          'صُرفت ${relativeDateAr(disb)} — مقسّطة على '
           '${months ?? '?'} ${months == 1 ? 'شهر' : 'شهور'}. لا يمكن '
           'طلب سلفة جديدة قبل سداد الحالية.',
           style: const TextStyle(
@@ -1032,11 +1034,11 @@ class _AdvanceRequestsTable extends StatelessWidget {
 }
 
 // ═════ Payslips table ══════════════════════════════════════════════
-class _PayslipsTable extends StatelessWidget {
+class _PayslipsTable extends ConsumerWidget {
   final List<Map<String, dynamic>> slips;
   const _PayslipsTable({required this.slips});
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (slips.isEmpty) {
       return const Text(
         'لا توجد قسائم بعد.',
@@ -1067,6 +1069,8 @@ class _PayslipsTable extends StatelessWidget {
           DataColumn(label: Text('الإضافات'), numeric: true),
           DataColumn(label: Text('الخصومات'), numeric: true),
           DataColumn(label: Text('الصافي'), numeric: true),
+          // Item 18 — payslip PDF share.
+          DataColumn(label: Text('PDF')),
         ],
         rows: [
           for (final s in slips.take(12))
@@ -1088,6 +1092,29 @@ class _PayslipsTable extends StatelessWidget {
               DataCell(Text(
                 ((s['net'] as num?)?.toDouble() ?? 0).toStringAsFixed(2),
                 style: const TextStyle(fontWeight: FontWeight.w800),
+              )),
+              DataCell(IconButton(
+                tooltip: 'مشاركة قسيمة PDF',
+                icon: const Icon(Icons.picture_as_pdf_outlined,
+                    color: BrandColors.emerald700),
+                onPressed: () async {
+                  final ok = await confirmSharePdf(context,
+                      title: 'مشاركة قسيمة الراتب',
+                      summary:
+                          'هنجهّز PDF قسيمة '
+                          '${s['period_year']}/${s['period_month']} '
+                          'ونفتح مشاركة الجهاز. لن يُرسل شيء '
+                          'تلقائيًا — إنت تختار لمن تبعته.');
+                  if (!ok || !context.mounted) return;
+                  await sharePdfFromApi(
+                    context,
+                    ref.read(apiClientProvider),
+                    path: '/api/v1/my/payslip/${s['id']}',
+                    filename:
+                        'payslip-${s['period_year']}-${s['period_month']}.pdf',
+                    shareText: 'قسيمة راتب من مرصود',
+                  );
+                },
               )),
             ]),
         ],

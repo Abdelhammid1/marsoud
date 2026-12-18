@@ -5,9 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
-import '../../data/api_client.dart';
+import '../../utils/format.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 
 final _reportsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
     (ref) => ref.watch(myAccountRepoProvider).dailyReports());
@@ -19,11 +20,14 @@ class DailyReportsScreen extends ConsumerWidget {
     final async = ref.watch(_reportsProvider);
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(arabicErrorMessage(e)),
-          )),
+      error: (e, _) => Padding(
+        padding: const EdgeInsets.all(16),
+        // Item 15 — every error gets «حاول مرة أخرى».
+        child: ErrorCard(
+          error: e,
+          onRetry: () => ref.invalidate(_reportsProvider),
+        ),
+      ),
       data: (data) {
         final reports = (data['reports'] as List?)
                 ?.cast<Map<String, dynamic>>() ??
@@ -70,7 +74,7 @@ class _ReportRow extends StatelessWidget {
   const _ReportRow({required this.r});
   @override
   Widget build(BuildContext context) {
-    final date = (r['report_date'] as String?)?.substring(0, 10) ?? '—';
+    final date = relativeDateAr(r['report_date']);
     final status = r['status'];
     final val = status is Map ? status['value'] : status;
     final isDraft = val == 'DRAFT';

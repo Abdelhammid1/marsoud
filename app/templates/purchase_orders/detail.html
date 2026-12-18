@@ -142,7 +142,7 @@
     <div class="pt-3 border-t border-slate-200 space-y-1 text-xs text-slate-500">
       <div>أنشأه: <strong>{{ po.requested_by.full_name if po.requested_by else '—' }}</strong> · {{ po.created_at.strftime('%Y-%m-%d %H:%M') if po.created_at else '—' }}</div>
       {% if po.approved_at %}
-      <div>اعتمده: <strong>{{ po.approved_by.full_name if po.approved_by else '—' }}</strong> · {{ po.approved_at.strftime('%Y-%m-%d %H:%M') }}</div>
+      <div>{{ 'رفضه' if st == 'REJECTED' else 'اعتمده' }}: <strong>{{ po.approved_by.full_name if po.approved_by else '—' }}</strong> · {{ po.approved_at.strftime('%Y-%m-%d %H:%M') }}</div>
       {% endif %}
     </div>
   </div>

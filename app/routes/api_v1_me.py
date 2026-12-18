@@ -504,6 +504,152 @@ def advance_new():
         return _err(str(e), 400)
 
 
+# ─── My requests: status tracking (item 18) ─────────────────────
+# MARSOUD-MOBILE-UX18-01 (2026-12-18) — «طلباتي وحالتها»: one
+# list of everything the employee submitted (leave / permission
+# / advance / cash+item custody) with plain-Arabic status, the
+# reviewer's note when decided, leave balances, and cancel for
+# a still-pending own request where the model has a CANCELLED
+# state (leave/permission via their services; advance/custody
+# requests have no CANCELLED state, so they are not cancellable
+# here rather than faking a rejection).
+_MY_REQUEST_STATUS_AR = {
+    "PENDING": "بانتظار قرار المدير",
+    "APPROVED": "تمت الموافقة",
+    "REJECTED": "تم الرفض",
+    "CANCELLED": "ألغيتها",
+}
+
+
+def _my_request_row(type_key, label_ar, row, title, subtitle,
+                    can_cancel):
+    status = row.status.value if row.status else None
+    return {
+        "type": type_key,
+        "type_label_ar": label_ar,
+        "id": row.id,
+        "title": title,
+        "subtitle": subtitle,
+        "status": status,
+        "status_label_ar": _MY_REQUEST_STATUS_AR.get(
+            status, status),
+        "review_note": getattr(row, "review_note", None),
+        "reviewed_at": (row.reviewed_at.isoformat()
+                        if getattr(row, "reviewed_at", None)
+                        else None),
+        "created_at": (row.created_at.isoformat()
+                       if row.created_at else None),
+        "can_cancel": bool(can_cancel and status == "PENDING"),
+    }
+
+
+@bp.route("/requests", methods=["GET"])
+def my_requests():
+    emp = _my_employee_or_404()
+    if not emp:
+        return _no_employee()
+    from app.services.currency import currency_name_ar
+    cur = currency_name_ar(g.active_company.base_currency)
+    rows = []
+    for r in (LeaveRequest.query.filter_by(employee_id=emp.id)
+              .order_by(LeaveRequest.created_at.desc())
+              .limit(50).all()):
+        rows.append(_my_request_row(
+            "leave", "إجازة", r,
+            f"إجازة {r.leave_type.name if r.leave_type else ''}",
+            f"{r.start_date.isoformat()} إلى "
+            f"{r.end_date.isoformat()} · "
+            f"{float(r.days_count or 0):g} يوم",
+            can_cancel=True))
+    for r in (LatePermissionRequest.query
+              .filter_by(employee_id=emp.id)
+              .order_by(LatePermissionRequest.created_at.desc())
+              .limit(50).all()):
+        rows.append(_my_request_row(
+            "permission", "استئذان", r, "طلب استئذان",
+            f"{r.request_date.isoformat()} · "
+            f"{float(r.hours_count or 0):g} ساعة",
+            can_cancel=True))
+    for r in (AdvanceRequest.query.filter_by(employee_id=emp.id)
+              .order_by(AdvanceRequest.created_at.desc())
+              .limit(50).all()):
+        rows.append(_my_request_row(
+            "advance", "سلفة", r, "طلب سلفة",
+            f"{float(r.amount or 0):,.2f} {cur}",
+            can_cancel=False))
+    for r in (CashCustodyRequest.query
+              .filter_by(employee_id=emp.id)
+              .order_by(CashCustodyRequest.created_at.desc())
+              .limit(50).all()):
+        rows.append(_my_request_row(
+            "cash_custody", "عهدة نقدية", r, "طلب عهدة نقدية",
+            f"{float(r.amount or 0):,.2f} {cur} · {r.purpose}",
+            can_cancel=False))
+    for r in (ItemCustodyRequest.query
+              .filter_by(employee_id=emp.id)
+              .order_by(ItemCustodyRequest.created_at.desc())
+              .limit(50).all()):
+        rows.append(_my_request_row(
+            "item_custody", "عهدة عينية", r,
+            f"عهدة عينية — {r.item.name if r.item else ''}",
+            r.purpose or "", can_cancel=False))
+    rows.sort(key=lambda x: x["created_at"] or "", reverse=True)
+    balances = LeaveBalance.query.filter_by(
+        employee_id=emp.id, year=date.today().year).all()
+    return jsonify({
+        "requests": rows[:100],
+        "leave_balances": [S.leave_balance_brief(b)
+                           for b in balances],
+    })
+
+
+@bp.route("/requests/<type_key>/<int:req_id>/cancel",
+          methods=["POST"])
+def my_request_cancel(type_key, req_id):
+    """Cancel my own still-pending leave/permission request.
+    Confirm-guarded; decided or other people's requests are
+    refused (employee-scoped query)."""
+    emp = _my_employee_or_404()
+    if not emp:
+        return _no_employee()
+    body = _body()
+    if body.get("confirm") is not True:
+        return _err("يلزم تأكيد صريح قبل إلغاء الطلب", 400,
+                    code="confirmation_required",
+                    summary="إلغاء طلبك المنتظر قرار المدير")
+    if type_key == "leave":
+        row = LeaveRequest.query.filter_by(
+            id=req_id, employee_id=emp.id).first()
+        if row is None:
+            return _err("not_found", 404)
+        if row.status != LeaveRequestStatus.PENDING:
+            return _err("هذا الطلب محسوم بالفعل ولا يمكن إلغاؤه",
+                        422, code="already_decided")
+        from app.services.leave import cancel_leave_request
+        cancel_leave_request(
+            row, reviewer_id=current_user.id,
+            review_note="ألغاه صاحب الطلب من التطبيق")
+    elif type_key == "permission":
+        row = LatePermissionRequest.query.filter_by(
+            id=req_id, employee_id=emp.id).first()
+        if row is None:
+            return _err("not_found", 404)
+        if row.status != PermissionStatus.PENDING:
+            return _err("هذا الطلب محسوم بالفعل ولا يمكن إلغاؤه",
+                        422, code="already_decided")
+        from app.services.violation import (
+            cancel_permission_request)
+        cancel_permission_request(
+            row, reviewer_id=current_user.id,
+            review_note="ألغاه صاحب الطلب من التطبيق")
+    else:
+        return _err(
+            "إلغاء هذا النوع غير متاح من التطبيق — "
+            "اطلبه من مديرك", 422, code="not_cancellable")
+    return jsonify({"ok": True,
+                    "message": "تم إلغاء طلبك."})
+
+
 # ─── Attendance ───────────────────────────────────────────────────────
 @bp.route("/attendance", methods=["GET"])
 def attendance_month():
@@ -714,19 +860,130 @@ def custody_list():
     })
 
 
+def _my_custody_or_none(custody_id, emp):
+    return CashCustody.query.filter_by(
+        id=custody_id, company_id=emp.company_id,
+        holder_type=CustodyHolderType.EMPLOYEE,
+        employee_id=emp.id,
+    ).first()
+
+
+def _custody_detail_payload(c):
+    """MARSOUD-MOBILE-UX18-01 (item 9) — custody detail with
+    settlement lines + postable expense accounts so the holder
+    can settle from mobile (same service as web)."""
+    from app.models import Account, AccountType
+    accounts = Account.query.filter_by(
+        company_id=c.company_id, is_postable=True,
+        type=AccountType.EXPENSE,
+    ).order_by(Account.code).all()
+    return {
+        "custody": S.cash_custody_brief(c),
+        "settlement_lines": [{
+            "id": line.id,
+            "amount": float(line.amount or 0),
+            "expense_account_id": line.expense_account_id,
+            "expense_account_name": (
+                line.expense_account.name_ar
+                or line.expense_account.name
+                if getattr(line, "expense_account", None) else None),
+            "receipt_note": line.receipt_note,
+            "created_at": (line.created_at.isoformat()
+                           if getattr(line, "created_at", None)
+                           else None),
+        } for line in (c.settlement_lines or [])],
+        "expense_accounts": [{
+            "id": a.id,
+            "code": a.code,
+            "name": a.name_ar or a.name,
+        } for a in accounts],
+    }
+
+
 @bp.route("/custody/<int:custody_id>", methods=["GET"])
 def custody_detail(custody_id):
     emp = _my_employee_or_404()
     if not emp:
         return _no_employee()
-    c = CashCustody.query.filter_by(
-        id=custody_id, company_id=emp.company_id,
-        holder_type=CustodyHolderType.EMPLOYEE,
-        employee_id=emp.id,
-    ).first()
+    c = _my_custody_or_none(custody_id, emp)
     if not c:
         return _err("not_found", 404)
-    return jsonify({"custody": S.cash_custody_brief(c)})
+    return jsonify(_custody_detail_payload(c))
+
+
+@bp.route("/custody/<int:custody_id>/settlement-lines",
+          methods=["POST"])
+def custody_settlement_line_new(custody_id):
+    """Add one settlement (expense receipt) line to my own
+    custody. Financial action: confirm guard required; the
+    journal still posts once at close_settlement (web)."""
+    from app.services.cash_custody import (
+        add_settlement_line, CustodyError)
+    emp = _my_employee_or_404()
+    if not emp:
+        return _no_employee()
+    c = _my_custody_or_none(custody_id, emp)
+    if not c:
+        return _err("not_found", 404)
+    body = _body()
+    if body.get("confirm") is not True:
+        return _err("confirmation_required", 400,
+                    summary="إضافة بند تسوية للعهدة")
+    try:
+        line = add_settlement_line(
+            c,
+            expense_account_id=int(body.get("expense_account_id")),
+            amount=body.get("amount"),
+            receipt_note=body.get("receipt_note"),
+            actor_id=current_user.id,
+        )
+    except (CustodyError, TypeError, ValueError) as e:
+        return _err(str(e), 400)
+    payload = _custody_detail_payload(c)
+    payload["ok"] = True
+    payload["line_id"] = line.id
+    return jsonify(payload), 201
+
+
+@bp.route("/custody/<int:custody_id>/settlement-lines/"
+          "<int:line_id>/receipt", methods=["POST"])
+def custody_settlement_receipt(custody_id, line_id):
+    """Attach a receipt photo/PDF to a settlement line of my
+    own custody (Document source CASH_CUSTODY_SETTLEMENT,
+    same pattern as web)."""
+    from app.services.opsflow_extras import (
+        save_document, DocumentError)
+    from app.models import DocumentSourceType, DocumentVisibility
+    emp = _my_employee_or_404()
+    if not emp:
+        return _no_employee()
+    c = _my_custody_or_none(custody_id, emp)
+    if not c:
+        return _err("not_found", 404)
+    line = next((l for l in (c.settlement_lines or [])
+                 if l.id == line_id), None)
+    if line is None:
+        return _err("line_not_found", 404)
+    file_storage = request.files.get("file")
+    if file_storage is None or not file_storage.filename:
+        return _err("file_required", 400)
+    try:
+        doc = save_document(
+            company_id=c.company_id,
+            source_type=DocumentSourceType.CASH_CUSTODY_SETTLEMENT,
+            source_id=line.id,
+            file_storage=file_storage,
+            visibility=DocumentVisibility.INTERNAL,
+            uploaded_by_id=current_user.id,
+            name=file_storage.filename,
+        )
+    except DocumentError as e:
+        return _err(str(e), 400)
+    return jsonify({"ok": True, "receipt": {
+        "id": doc.id, "name": doc.name,
+        "mimetype": doc.mimetype,
+        "size_bytes": doc.size_bytes,
+    }}), 201
 
 
 @bp.route("/custody/request", methods=["POST"])

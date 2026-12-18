@@ -32,6 +32,7 @@ import '../features/notifications/notifications_screen.dart';
 import '../features/projects/project_detail_screen.dart';
 import '../features/projects/projects_screen.dart';
 import '../features/reports/reports_screen.dart';
+import '../features/search/search_screen.dart';
 import '../features/requests/requests_screen.dart';
 import '../features/schedule/schedule_screen.dart';
 import '../features/splash/splash_screen.dart';
@@ -149,6 +150,13 @@ final routerProvider = Provider<GoRouter>((ref) {
                   state.uri.queryParameters['customer_id'] ?? ''),
             ),
           ),
+          // Item 18 — edit a DRAFT invoice (same form).
+          GoRoute(
+            path: '/invoices/:id/edit',
+            builder: (context, state) => InvoiceNewScreen(
+              editInvoiceId: _routeId(state),
+            ),
+          ),
           GoRoute(
             path: '/invoices/:id',
             builder: (context, state) => InvoiceDetailScreen(
@@ -189,6 +197,9 @@ final routerProvider = Provider<GoRouter>((ref) {
               agentKey: state.pathParameters['key']!,
             ),
           ),
+          // MARSOUD-MOBILE-UX18-01 (item 2) — global search.
+          GoRoute(path: '/search',
+              builder: (_, __) => const SearchScreen()),
           GoRoute(path: '/more', builder: (_, __) => const MoreScreen()),
           GoRoute(
             path: '/module/:key',
@@ -252,8 +263,13 @@ final routerProvider = Provider<GoRouter>((ref) {
             ),
           ),
           // MARSOUD-MOBILE-TKT-01 (2026-08-18)
-          GoRoute(path: '/leads',
-              builder: (_, __) => const LeadsScreen()),
+          GoRoute(
+            path: '/leads',
+            builder: (context, state) => LeadsScreen(
+              openCreate:
+                  state.uri.queryParameters['new'] == '1',
+            ),
+          ),
           GoRoute(
             path: '/leads/:id',
             builder: (context, state) => LeadDetailScreen(

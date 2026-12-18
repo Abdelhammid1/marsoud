@@ -7,10 +7,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
+import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 
 class DailyReportDetailScreen extends ConsumerStatefulWidget {
   final int reportId;
@@ -120,10 +122,15 @@ class _DailyReportDetailScreenState
           return const Center(child: CircularProgressIndicator());
         }
         if (snap.hasError) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(arabicErrorMessage(snap.error!)),
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: ErrorCard(
+              error: snap.error,
+              onRetry: () => setState(() {
+                _future = ref
+                    .read(myAccountRepoProvider)
+                    .dailyReport(widget.reportId);
+              }),
             ),
           );
         }
@@ -150,7 +157,7 @@ class _DailyReportDetailScreenState
           }
         });
         final date =
-            (r['report_date'] as String?)?.substring(0, 10) ?? '—';
+            relativeDateAr(r['report_date']);
         return ListView(
           padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
           children: [

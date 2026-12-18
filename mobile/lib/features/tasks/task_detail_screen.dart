@@ -11,6 +11,7 @@ import '../../utils/rich_text.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/mention_field.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 
 class TaskDetailScreen extends ConsumerStatefulWidget {
   final int taskId;
@@ -170,7 +171,13 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
           return const Center(child: CircularProgressIndicator());
         }
         if (snap.hasError) {
-          return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text(arabicErrorMessage(snap.error!), textAlign: TextAlign.center)));
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: ErrorCard(
+              error: snap.error,
+              onRetry: () => setState(_reload),
+            ),
+          );
         }
         final t = snap.data!['task'] as Map<String, dynamic>;
         final status = t['status']?.toString() ?? 'TODO';
@@ -191,7 +198,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
             const [];
         final project = t['project'];
         final _dl = t['deadline']?.toString();
-    final deadline = (_dl != null && _dl.length >= 10) ? _dl.substring(0, 10) : _dl;
+    final deadline = _dl == null ? null : relativeDateAr(_dl);
         return ListView(
           padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
           children: [
@@ -448,8 +455,7 @@ class _CommentRow extends StatelessWidget {
         ? (c['user']['name'] ?? '—').toString()
         : '—';
     final content = stripMentionTokens(c['content']?.toString() ?? '');
-    final _rawAt = c['created_at']?.toString() ?? '';
-    final at = _rawAt.length >= 16 ? _rawAt.substring(0, 16) : _rawAt;
+    final at = relativeDateTimeAr(c['created_at']);
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),
@@ -469,7 +475,7 @@ class _CommentRow extends StatelessWidget {
                     fontSize: 12,
                   )),
               const Spacer(),
-              Text(at.replaceAll('T', ' '),
+              Text(at,
                   style: const TextStyle(
                     color: BrandColors.slate400,
                     fontSize: 10,

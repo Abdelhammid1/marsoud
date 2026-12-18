@@ -7,9 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
-import '../../data/api_client.dart';
+import '../../utils/format.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/error_card.dart';
 
 final _filesProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
     (ref) => ref.watch(myAccountRepoProvider).files());
@@ -21,10 +22,12 @@ class FilesScreen extends ConsumerWidget {
     final async = ref.watch(_filesProvider);
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(arabicErrorMessage(e)),
+      error: (e, _) => Padding(
+        padding: const EdgeInsets.all(16),
+        // Item 15 — every error gets «حاول مرة أخرى».
+        child: ErrorCard(
+          error: e,
+          onRetry: () => ref.invalidate(_filesProvider),
         ),
       ),
       data: (data) {
@@ -44,7 +47,7 @@ class FilesScreen extends ConsumerWidget {
                 child: files.isEmpty
                     ? const EmptyState(
                         icon: Icons.folder_open,
-                        message: 'لا يوجد ملفات في مجلدك بعد.',
+                        message: 'لا ملفات في مجلدك بعد. الملفات اللي الشركة تشاركها معك هتظهر هنا للفتح والتحميل.',
                       )
                     : Column(
                         children: [
@@ -68,7 +71,7 @@ class _FileRow extends StatelessWidget {
     final name = f['filename']?.toString() ?? '—';
     final size = f['size_human']?.toString() ?? '—';
     final mime = f['mimetype']?.toString() ?? '';
-    final createdAt = (f['created_at'] as String?)?.substring(0, 10) ?? '';
+    final createdAt = relativeDateTimeAr(f['created_at']);
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),

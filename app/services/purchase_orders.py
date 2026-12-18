@@ -131,6 +131,12 @@ def reject_po(po, *, reason, actor_id):
             f"لا يمكن رفض أمر شراء في حالة {po.status_ar}")
     po.status = PurchaseOrderStatus.REJECTED
     po.rejected_reason = reason
+    # MARSOUD-MOBILE-UX18-01 (item 16, 2026-12-18) — record WHO
+    # decided + when (the only decider fields on the row), so
+    # «حسمتها» history includes rejections, not just approvals.
+    # The web detail labels it by status («رفضه» when REJECTED).
+    po.approved_by_id = actor_id
+    po.approved_at = datetime.utcnow()
     db.session.commit()
     _log(po, "UPDATE", extra={"outcome": "rejected", "reason": reason})
     return po

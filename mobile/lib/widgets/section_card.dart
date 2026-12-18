@@ -70,13 +70,26 @@ class SectionCard extends StatelessWidget {
 }
 
 /// Small centered empty-state — matches the web `text-slate-400 py-8`.
+/// MARSOUD-MOBILE-UX18-01 (item 15, 2026-12-18) — guided empty
+/// state: one sentence + ONE clear action button (+ an optional
+/// secondary, e.g. a ready template), never a dead end.
 class EmptyState extends StatelessWidget {
   final String message;
   final IconData icon;
+  final String? actionLabel;
+  final IconData actionIcon;
+  final VoidCallback? onAction;
+  final String? secondaryLabel;
+  final VoidCallback? onSecondary;
   const EmptyState({
     super.key,
     required this.message,
     this.icon = Icons.inbox_outlined,
+    this.actionLabel,
+    this.actionIcon = Icons.add,
+    this.onAction,
+    this.secondaryLabel,
+    this.onSecondary,
   });
   @override
   Widget build(BuildContext context) {
@@ -104,6 +117,27 @@ class EmptyState extends StatelessWidget {
               height: 1.6,
             ),
           ),
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: onAction,
+              icon: Icon(actionIcon, size: 18),
+              label: Text(actionLabel!,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w800)),
+              style: FilledButton.styleFrom(
+                backgroundColor: BrandColors.emerald600,
+                minimumSize: const Size(0, 44),
+              ),
+            ),
+          ],
+          if (secondaryLabel != null && onSecondary != null) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: onSecondary,
+              child: Text(secondaryLabel!),
+            ),
+          ],
         ],
       ),
     );
