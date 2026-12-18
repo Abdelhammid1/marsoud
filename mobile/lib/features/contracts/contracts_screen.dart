@@ -60,11 +60,8 @@ String _minuteKindAr(Object? raw) => switch ('$raw') {
 String _dateTimeAr(Object? raw) {
   final text = textOr(raw, '');
   if (text.isEmpty) return 'بدون تاريخ مسجل';
-  final parsed = DateTime.tryParse(text);
-  if (parsed == null) return text.split('T').first;
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${two(parsed.day)}-${two(parsed.month)}-${parsed.year} · '
-      '${two(parsed.hour)}:${two(parsed.minute)}';
+  final rel = relativeDateTimeAr(text);
+  return rel.isEmpty ? 'بدون تاريخ مسجل' : rel;
 }
 
 ({IconData icon, Color color}) _eventStyle(String type) {

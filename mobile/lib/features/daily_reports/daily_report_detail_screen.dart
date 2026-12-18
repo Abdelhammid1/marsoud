@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
+import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/gradient_button.dart';
@@ -150,7 +151,7 @@ class _DailyReportDetailScreenState
           }
         });
         final date =
-            (r['report_date'] as String?)?.substring(0, 10) ?? '—';
+            relativeDateAr(r['report_date']);
         return ListView(
           padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
           children: [

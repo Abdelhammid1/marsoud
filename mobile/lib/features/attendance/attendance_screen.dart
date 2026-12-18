@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../../app/theme.dart';
+import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/gradient_button.dart';
@@ -509,7 +510,7 @@ class _CheckinRow extends StatelessWidget {
   const _CheckinRow({required this.c});
   @override
   Widget build(BuildContext context) {
-    final date = (c['date'] as String?)?.substring(0, 10) ?? '—';
+    final date = relativeDateAr(c['date']);
     final inT = _time(c['check_in_time']);
     final outT = _time(c['check_out_time']);
     final worked = c['worked_hours'];

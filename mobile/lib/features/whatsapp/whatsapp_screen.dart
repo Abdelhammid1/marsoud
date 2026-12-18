@@ -23,12 +23,8 @@ import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
 import '../../widgets/ux_helpers.dart';
 
-String _when(Object? v) {
-  final s = (v ?? '').toString();
-  if (s.length < 16) return '';
-  return '${s.substring(8, 10)}/${s.substring(5, 7)} '
-      '${s.substring(11, 16)}';
-}
+// MARSOUD-MOBILE-UX18-01 (item 12) — relative Arabic time.
+String _when(Object? v) => relativeDateTimeAr(v);
 
 Map<String, dynamic> _map(Object? v) =>
     (v as Map?)?.cast<String, dynamic>() ?? const {};

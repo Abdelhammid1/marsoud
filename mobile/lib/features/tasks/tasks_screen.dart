@@ -424,8 +424,7 @@ class _TaskRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final title = t['title']?.toString() ?? '—';
     final _dl = t['deadline']?.toString();
-    final deadline =
-        (_dl != null && _dl.length >= 10) ? _dl.substring(0, 10) : _dl;
+    final deadline = _dl == null ? null : relativeDateAr(_dl);
     final isOverdue = t['is_overdue'] == true;
     final project = t['project'];
     final priority = t['priority']?.toString();

@@ -86,7 +86,7 @@ class _ActionRow extends StatelessWidget {
   const _ActionRow({required this.a});
   @override
   Widget build(BuildContext context) {
-    final at = (a['created_at'] as String?) ?? '';
+    final at = relativeDateTimeAr(a['created_at']);
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
+import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/section_card.dart';
@@ -70,7 +71,7 @@ class _ReportRow extends StatelessWidget {
   const _ReportRow({required this.r});
   @override
   Widget build(BuildContext context) {
-    final date = (r['report_date'] as String?)?.substring(0, 10) ?? '—';
+    final date = relativeDateAr(r['report_date']);
     final status = r['status'];
     final val = status is Map ? status['value'] : status;
     final isDraft = val == 'DRAFT';

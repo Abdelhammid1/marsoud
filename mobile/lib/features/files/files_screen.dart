@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
+import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/section_card.dart';
@@ -68,7 +69,7 @@ class _FileRow extends StatelessWidget {
     final name = f['filename']?.toString() ?? '—';
     final size = f['size_human']?.toString() ?? '—';
     final mime = f['mimetype']?.toString() ?? '';
-    final createdAt = (f['created_at'] as String?)?.substring(0, 10) ?? '';
+    final createdAt = relativeDateTimeAr(f['created_at']);
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),

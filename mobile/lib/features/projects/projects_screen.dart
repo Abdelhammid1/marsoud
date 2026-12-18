@@ -135,7 +135,7 @@ class _ProjectRow extends StatelessWidget {
     final todo = (counts['todo'] as num?)?.toInt() ?? 0;
     final progresss = (counts['in_progress'] as num?)?.toInt() ?? 0;
     final total = done + todo + progresss;
-    final endDate = (p['end_date'] as String?)?.substring(0, 10);
+    final endDate = relativeDateAr(p['end_date']);
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -201,7 +201,7 @@ class _ProjectRow extends StatelessWidget {
                         fontSize: 11,
                       )),
                   const Spacer(),
-                  if (endDate != null) ...[
+                  if (endDate.isNotEmpty) ...[
                     const Icon(Icons.calendar_month,
                         size: 12, color: BrandColors.slate500),
                     const SizedBox(width: 4),

@@ -91,17 +91,50 @@ Widget _chip(String text, Color bg, Color fg) => Container(
               color: fg, fontSize: 10.5, fontWeight: FontWeight.w800)),
     );
 
+// MARSOUD-MOBILE-UX18-01 (item 12) — AI quota as a plain
+// percentage with a progress bar, no raw token counts.
+double? _quotaFraction(Map<String, dynamic> quota) {
+  if (quota['unlimited'] == true) return null;
+  final used = (quota['used_tokens'] as num?)?.toDouble() ?? 0;
+  final limit = (quota['limit_tokens'] as num?)?.toDouble() ?? 0;
+  if (limit <= 0) return null;
+  return (used / limit).clamp(0, 1).toDouble();
+}
+
 String _quotaText(Map<String, dynamic> quota) {
   if (quota['unlimited'] == true) {
-    return 'حصة توكنات الذكاء هذا الشهر: بلا حد في باقتك';
+    return 'حصة الذكاء هذا الشهر: بلا حد في باقتك';
   }
-  final used = quota['used_tokens'] ?? 0;
-  final limit = quota['limit_tokens'] ?? 0;
+  final frac = _quotaFraction(quota);
   if (quota['exhausted'] == true) {
-    return 'حصة توكنات الذكاء هذا الشهر انتهت ($used من $limit) — '
+    return 'حصة الذكاء هذا الشهر انتهت — '
         'تتجدد مع الشهر الجديد أو بترقية الباقة.';
   }
-  return 'حصة توكنات الذكاء هذا الشهر: $used من $limit';
+  if (frac == null) return 'حصة الذكاء هذا الشهر متاحة';
+  return 'استخدمت ${(frac * 100).round()}% من حصة الذكاء هذا الشهر';
+}
+
+Widget _quotaBar(Map<String, dynamic> quota,
+    {bool onDark = false}) {
+  final frac = _quotaFraction(quota);
+  if (frac == null) return const SizedBox.shrink();
+  return Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(99),
+      child: LinearProgressIndicator(
+        value: frac,
+        minHeight: 7,
+        backgroundColor:
+            onDark ? Colors.white24 : BrandColors.slate100,
+        color: frac >= 0.9
+            ? BrandColors.red500
+            : frac >= 0.7
+                ? BrandColors.amber700
+                : BrandColors.emerald500,
+      ),
+    ),
+  );
 }
 
 // ─── Agents list ─────────────────────────────────────────────────
@@ -252,6 +285,7 @@ class _AgentsState extends ConsumerState<AgentsScreen> {
                                 fontSize: 12,
                                 height: 1.6,
                               )),
+                          _quotaBar(quota, onDark: true),
                         ],
                       ),
                     ),
@@ -524,7 +558,7 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
       if (!mounted) return;
       setState(() => _sending = false);
       final message = e.status == 429
-          ? 'حصة توكنات الذكاء انتهت هذا الشهر — تتجدد مع الشهر '
+          ? 'حصة الذكاء انتهت هذا الشهر — تتجدد مع الشهر '
               'الجديد أو بترقية الباقة من مدير الشركة.'
           : e.userMessage;
       ScaffoldMessenger.of(context)

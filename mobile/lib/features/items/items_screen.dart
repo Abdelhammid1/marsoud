@@ -255,8 +255,8 @@ class _ItemCustodyRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final name = textOr(c['item_name'], '—');
     final handed =
-        (c['handed_over_on'] as String?)?.substring(0, 10) ?? '—';
-    final settled = (c['settled_on'] as String?)?.substring(0, 10) ?? '—';
+        relativeDateAr(c['handed_over_on']);
+    final settled = relativeDateAr(c['settled_on']);
     final status = c['status'];
     final statusVal = status is Map ? status['value'] : status;
     late final StatusBadge b;
@@ -314,7 +314,7 @@ class _ItemCustodyRow extends StatelessWidget {
               const Icon(Icons.download,
                   size: 12, color: BrandColors.slate500),
               const SizedBox(width: 4),
-              Text('استلمت: $handed',
+              Text('استلمت: ${handed.isEmpty ? '—' : handed}',
                   style: const TextStyle(
                     color: BrandColors.slate500,
                     fontSize: 11,
@@ -323,7 +323,7 @@ class _ItemCustodyRow extends StatelessWidget {
               const Icon(Icons.check_circle_outline,
                   size: 12, color: BrandColors.slate500),
               const SizedBox(width: 4),
-              Text('سُويت: $settled',
+              Text('سُويت: ${settled.isEmpty ? '—' : settled}',
                   style: const TextStyle(
                     color: BrandColors.slate500,
                     fontSize: 11,

@@ -206,12 +206,7 @@ class _NotificationTile extends StatelessWidget {
     );
   }
 
-  static String _relative(dynamic iso) {
-    if (iso is! String || iso.length < 16) return '';
-    // Cheap human date — dd/MM HH:mm.
-    return '${iso.substring(8, 10)}/${iso.substring(5, 7)} '
-        '${iso.substring(11, 16)}';
-  }
+  static String _relative(dynamic iso) => relativeDateTimeAr(iso);
 }
 
 class _EmptyState extends StatelessWidget {

@@ -462,7 +462,7 @@ class _MyDataGrid extends StatelessWidget {
       _KV('المسمى الوظيفي', emp['job_title']?.toString() ?? '—'),
       _KV('نوع العقد', _enumLabel(emp['contract_type'])),
       _KV('تاريخ التعيين',
-          (emp['start_date'] as String?)?.substring(0, 10) ?? '—',
+          dateAr(emp['start_date']),
           mono: true),
       _KV('مدة الخدمة', tenure, highlight: true),
       _KV('الراتب الأساسي', _money(emp['basic_salary']),
@@ -682,7 +682,7 @@ class _RequestsMiniTable extends StatelessWidget {
                   child: Directionality(
                     textDirection: TextDirection.ltr,
                     child: Text(
-                      '${(r['start_date'] as String? ?? '').substring(0, 10)} → ${(r['end_date'] as String? ?? '').substring(0, 10)}',
+                      '${dateAr(r['start_date'])} → ${dateAr(r['end_date'])}',
                       style: const TextStyle(
                         fontSize: 11,
                         color: BrandColors.slate500,
@@ -917,7 +917,7 @@ class _AdvancesBody extends StatelessWidget {
         }),
         const SizedBox(height: 10),
         Text(
-          'صُرفت يوم ${disb?.substring(0, 10) ?? '—'} — مقسّطة على '
+          'صُرفت ${relativeDateAr(disb)} — مقسّطة على '
           '${months ?? '?'} ${months == 1 ? 'شهر' : 'شهور'}. لا يمكن '
           'طلب سلفة جديدة قبل سداد الحالية.',
           style: const TextStyle(

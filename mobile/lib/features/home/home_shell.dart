@@ -17,6 +17,7 @@ import '../../data/auth_state.dart';
 import '../../data/my_account_repository.dart';
 import '../../data/capabilities.dart';
 import '../../data/push_service.dart';
+import '../../utils/format.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/offline_banner.dart';
 
@@ -686,7 +687,7 @@ Future<void> _pickCompany(
                       color: BrandColors.navy900,
                       fontWeight: FontWeight.w700,
                     )),
-                subtitle: Text(c.role,
+                subtitle: Text(c.roleLabelAr ?? roleLabelAr(c.role),
                     style: const TextStyle(
                       color: BrandColors.slate500, fontSize: 11,
                     )),

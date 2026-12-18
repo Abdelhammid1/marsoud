@@ -285,14 +285,14 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                 onPressed: () =>
                     _pickDate(start, (d) => setDialog(() => start = d)),
                 icon: const Icon(Icons.event_outlined),
-                label: Text('البداية: ${_fmtDate(start)}'),
+                label: Text('البداية: ${dateAr(start)}'),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: () =>
                     _pickDate(end, (d) => setDialog(() => end = d)),
                 icon: const Icon(Icons.event_available_outlined),
-                label: Text('النهاية: ${_fmtDate(end)}'),
+                label: Text('النهاية: ${dateAr(end)}'),
               ),
             ],
           ),
@@ -361,7 +361,7 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                 icon: const Icon(Icons.event_outlined),
                 label: Text(target == null
                     ? 'تاريخ مستهدف (اختياري)'
-                    : 'المستهدف: ${_fmtDate(target!)}'),
+                    : 'المستهدف: ${dateAr(target!)}'),
               ),
             ],
           ),
@@ -728,7 +728,7 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                         child: Text(
                           _deadline == null
                               ? 'اضغط لاختيار تاريخ'
-                              : _fmtDate(_deadline!),
+                              : relativeDateAr(_deadline!),
                           style: TextStyle(
                             color: _deadline == null
                                 ? BrandColors.slate400
@@ -973,7 +973,7 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                             icon: const Icon(Icons.event_outlined),
                             label: Text(_scheduleStart == null
                                 ? 'تاريخ البدء'
-                                : 'البدء: ${_fmtDate(_scheduleStart!)}'),
+                                : 'البدء: ${dateAr(_scheduleStart!)}'),
                           ),
                           if (_scheduleMode == 'DAILY')
                             OutlinedButton.icon(
@@ -983,7 +983,7 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                                   Icons.event_available_outlined),
                               label: Text(_scheduleEnd == null
                                   ? 'تاريخ الانتهاء'
-                                  : 'الانتهاء: ${_fmtDate(_scheduleEnd!)}'),
+                                  : 'الانتهاء: ${dateAr(_scheduleEnd!)}'),
                             ),
                           OutlinedButton.icon(
                             onPressed: () async {
@@ -1050,7 +1050,7 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                                   i < _excludeDates.length;
                                   i++)
                                 InputChip(
-                                  label: Text(_fmtDate(_excludeDates[i])),
+                                  label: Text(dateAr(_excludeDates[i])),
                                   onDeleted: () => setState(
                                       () => _excludeDates.removeAt(i)),
                                 ),
