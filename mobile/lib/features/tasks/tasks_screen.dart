@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
+import '../../data/auth_state.dart';
 import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
@@ -42,6 +43,21 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   bool _loadingMore = false;
   final Set<int> _completing = {};
   final Set<int> _completedLocally = {};
+
+  @override
+  void initState() {
+    super.initState();
+    // Item 1: paint the last cached copy instantly, refresh
+    // runs behind it.
+    ref
+        .read(apiClientProvider)
+        .peekCache('tasks', query: {'limit': 50, 'offset': 0})
+        .then((cached) {
+      if (mounted && cached != null && _lastData == null) {
+        setState(() => _lastData = cached);
+      }
+    });
+  }
 
   Future<void> _loadMore(int shown) async {
     if (_loadingMore) return;

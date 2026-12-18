@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
+import '../../data/auth_state.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
@@ -58,6 +59,14 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
     super.initState();
     // Item 3: «عميل محتمل جديد» from home opens the form
     // directly, not just the list.
+    ref
+        .read(apiClientProvider)
+        .peekCache('leads', query: {'limit': 50, 'offset': 0})
+        .then((cached) {
+      if (mounted && cached != null && _lastData == null) {
+        setState(() => _lastData = cached);
+      }
+    });
     if (widget.openCreate) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _openCreateSheet(context);
