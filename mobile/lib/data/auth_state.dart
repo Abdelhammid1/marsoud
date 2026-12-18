@@ -115,13 +115,19 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
 
   Future<void> _restore() async {
     try {
-      final tok = await _storage.read(key: _kTokenKey);
+      // ب5 — session reads in parallel instead of serially.
+      final reads = await Future.wait([
+        _storage.read(key: _kTokenKey),
+        _storage.read(key: _kUserKey),
+        _storage.read(key: _kCompaniesKey),
+      ]);
+      final tok = reads[0];
       if (tok == null || tok.isEmpty) {
         state = const AsyncValue.data(null);
         return;
       }
-      final userJson = await _storage.read(key: _kUserKey);
-      final companiesJson = await _storage.read(key: _kCompaniesKey);
+      final userJson = reads[1];
+      final companiesJson = reads[2];
       final prefs = await SharedPreferences.getInstance();
       final cid = prefs.getInt(_kActiveCidKey);
       final user = MarsoudUser.fromJson(json.decode(userJson ?? '{}'));
@@ -149,12 +155,14 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
     if (previous != null && previous.user.id != s.user.id) {
       await OfflineCache.clearAll();
     }
-    await _storage.write(key: _kTokenKey, value: s.token);
-    await _storage.write(
-        key: _kUserKey, value: json.encode(s.user.toJson()));
-    await _storage.write(
-        key: _kCompaniesKey,
-        value: json.encode(s.companies.map((c) => c.toJson()).toList()));
+    await Future.wait([
+      _storage.write(key: _kTokenKey, value: s.token),
+      _storage.write(
+          key: _kUserKey, value: json.encode(s.user.toJson())),
+      _storage.write(
+          key: _kCompaniesKey,
+          value: json.encode(s.companies.map((c) => c.toJson()).toList())),
+    ]);
     final prefs = await SharedPreferences.getInstance();
     if (s.activeCompanyId != null) {
       await prefs.setInt(_kActiveCidKey, s.activeCompanyId!);
@@ -181,9 +189,11 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
     // MARSOUD-MOBILE-OFFLINE-01 — logout (including forced 401
     // logout) wipes cached reads and queued actions.
     await OfflineCache.clearAll();
-    await _storage.delete(key: _kTokenKey);
-    await _storage.delete(key: _kUserKey);
-    await _storage.delete(key: _kCompaniesKey);
+    await Future.wait([
+      _storage.delete(key: _kTokenKey),
+      _storage.delete(key: _kUserKey),
+      _storage.delete(key: _kCompaniesKey),
+    ]);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kActiveCidKey);
     state = const AsyncValue.data(null);

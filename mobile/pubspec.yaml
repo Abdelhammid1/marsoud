@@ -20,7 +20,6 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-  cupertino_icons: ^1.0.8
 
   # Networking
   dio: ^5.7.0

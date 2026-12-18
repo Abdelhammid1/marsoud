@@ -20,6 +20,8 @@
 //
 // On success: pop back to /tasks with a "تم إنشاء المهمة" snackbar
 // + invalidate the tasks list provider so the new row shows.
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,7 +29,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
+import '../../data/auth_state.dart';
+import '../../data/form_drafts.dart';
 import '../../data/my_account_repository.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../utils/format.dart';
 import '../../utils/rich_text.dart';
 import '../../widgets/section_card.dart';
@@ -79,13 +84,92 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
   DateTime? _deadline;
   bool _submitting = false;
   bool _meDefaulted = false;
+  // ب6 — new-task draft (never for copy-from: that starts from
+  // the copied task, not a stale draft).
+  final _draftSaver = DraftAutosaver();
+  Map<String, dynamic>? _pendingDraft;
+  bool _submitted = false;
+
+  bool get _dirty =>
+      _title.text.trim().isNotEmpty ||
+      _description.text.trim().isNotEmpty ||
+      _notes.text.trim().isNotEmpty ||
+      _files.isNotEmpty;
+
+  Map<String, dynamic> _draftData() => {
+        'title': _title.text,
+        'description': _description.text,
+        'notes': _notes.text,
+        'priority': _priority,
+        'project_id': _projectId,
+        'assignee_ids': _assigneeIds.toList(),
+        'deadline': _deadline?.toIso8601String(),
+      };
+
+  (int?, int?) get _ids {
+    final session = ref.read(authProvider).valueOrNull;
+    return (session?.user.id, session?.activeCompanyId);
+  }
+
+  void _queueDraft() {
+    if (widget.copyFromId != null || _submitted) return;
+    _draftSaver.schedule(() async {
+      final (uid, cid) = _ids;
+      await FormDrafts.save(
+        userId: uid,
+        companyId: cid,
+        entity: 'task_new',
+        fields: _draftData(),
+      );
+    });
+  }
+
+  Future<void> _clearDraft() async {
+    final (uid, cid) = _ids;
+    await FormDrafts.clear(
+        userId: uid, companyId: cid, entity: 'task_new');
+  }
   String? _error;
   String? _titleError;
 
   @override
   void initState() {
     super.initState();
-    if (widget.copyFromId != null) _loadCopy();
+    if (widget.copyFromId != null) {
+      _loadCopy();
+    } else {
+      () async {
+        final (uid, cid) = _ids;
+        return FormDrafts.load(
+            userId: uid, companyId: cid, entity: 'task_new');
+      }()
+          .then((d) {
+        if (d != null && mounted && !_dirty) {
+          setState(() => _pendingDraft = d);
+        }
+      });
+    }
+    for (final c in [_title, _description, _notes]) {
+      c.addListener(_queueDraft);
+    }
+  }
+
+  void _applyDraft(Map<String, dynamic> d) {
+    setState(() {
+      _pendingDraft = null;
+      _title.text = (d['title'] ?? '').toString();
+      _description.text = (d['description'] ?? '').toString();
+      _notes.text = (d['notes'] ?? '').toString();
+      _priority = (d['priority'] ?? 'MEDIUM').toString();
+      _projectId = (d['project_id'] as num?)?.toInt();
+      _assigneeIds
+        ..clear()
+        ..addAll(((d['assignee_ids'] as List?) ?? const [])
+            .map((e) => (e as num?)?.toInt())
+            .whereType<int>());
+      _deadline = DateTime.tryParse((d['deadline'] ?? '').toString());
+      _meDefaulted = _assigneeIds.isNotEmpty;
+    });
   }
 
   Future<void> _loadCopy() async {
@@ -119,6 +203,7 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
     _description.dispose();
     _notes.dispose();
     _assigneeSearch.dispose();
+    _draftSaver.dispose();
     super.dispose();
   }
 
@@ -435,7 +520,14 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
             (t['project_id'] as num?)?.toInt() == _projectId ||
             (t['id'] as num?)?.toInt() == _parentTaskId)
         .toList();
-    return Scaffold(
+    return PopScope(
+      canPop: !_dirty || _submitted,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final leave = await confirmLeaveDirty(context);
+        if (leave && context.mounted) Navigator.of(context).pop();
+      },
+      child: Scaffold(
       // MARSOUD-MOBILE-UX18-01 (item 7) — sticky save bar.
       bottomNavigationBar: StickySaveBar(
         label: _scheduleMode == 'NONE' ? 'إنشاء المهمة' : 'جدولة المهمة',
@@ -453,6 +545,8 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
       ),
       body: SafeArea(
         child: SingleChildScrollView(
+          keyboardDismissBehavior:
+              ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -473,6 +567,16 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                 style: const TextStyle(
                     color: BrandColors.slate500, fontSize: 12, height: 1.6),
               ),
+              if (_pendingDraft != null) ...[
+                const SizedBox(height: 12),
+                ResumeDraftBar(
+                  onResume: () => _applyDraft(_pendingDraft!),
+                  onDiscard: () {
+                    setState(() => _pendingDraft = null);
+                    _clearDraft();
+                  },
+                ),
+              ],
               const SizedBox(height: 16),
               if (templates.isNotEmpty) ...[
                 SectionCard(
@@ -1086,6 +1190,7 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
           ),
         ),
       ),
+      ),
     );
   }
 
@@ -1146,6 +1251,10 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
             scheduleExcludeDates: _excludeDates.map(_fmtDate).toList(),
           );
       if (!mounted) return;
+      _submitted = true;
+      _clearDraft();
+      bumpSurfaces([Surfaces.tasks, Surfaces.myDay, Surfaces.badges],
+          detail: {'task_id': r['task_id']});
       if (r['scheduled'] == true) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(textOr(r['message'], 'تمت جدولة المهمة.'))));
@@ -1153,30 +1262,42 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
         return;
       }
       final id = (r['task_id'] as num?)?.toInt();
-      var failed = 0;
-      if (id != null && _files.isNotEmpty) {
-        for (final f in _files) {
-          try {
-            await ref.read(myAccountRepoProvider).uploadTaskAttachment(
-                  id,
-                  filePath: f.path!,
-                  filename: f.name,
-                );
-          } catch (_) {
-            failed++;
-          }
-        }
-      }
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(failed == 0
+      // أ5 — close immediately; attachments upload in the
+      // background with a follow-up message (root messenger
+      // survives navigation). Failure is reported, never silent.
+      final messenger = ScaffoldMessenger.of(context);
+      final repo = ref.read(myAccountRepoProvider);
+      final files = List.of(_files);
+      messenger.showSnackBar(SnackBar(
+        content: Text(files.isEmpty
             ? 'تم إنشاء المهمة.'
-            : 'تم إنشاء المهمة، وتعذّر رفع $failed مرفق.'),
+            : 'تم إنشاء المهمة، وجارٍ رفع ${files.length} مرفق في الخلفية…'),
       ));
       if (id != null) {
         context.go('/tasks/$id');
       } else {
         context.go('/tasks');
+      }
+      if (id != null && files.isNotEmpty) {
+        unawaited(() async {
+          var failed = 0;
+          for (final f in files) {
+            try {
+              await repo.uploadTaskAttachment(id,
+                  filePath: f.path!, filename: f.name);
+            } catch (_) {
+              failed++;
+            }
+          }
+          messenger.showSnackBar(SnackBar(
+            content: Text(failed == 0
+                ? 'اكتمل رفع مرفقات المهمة.'
+                : 'تعذّر رفع $failed مرفق للمهمة — افتحها وحاول من جديد.'),
+            backgroundColor:
+                failed == 0 ? null : Colors.red.shade600,
+          ));
+          bumpSurfaces([Surfaces.tasks]);
+        }());
       }
     } catch (e) {
       if (!mounted) return;

@@ -107,9 +107,7 @@ String enumLabelAr(Object? value, [String fallback = 'حالة أخرى']) {
 /// never a raw ISO date in a card. [overdueWord] lets a lead
 /// follow-up say «متابعة فاتت منذ يومين» instead.
 String relativeDateAr(Object? value, {String overdueWord = 'متأخرة'}) {
-  final dt = value is DateTime
-      ? value
-      : DateTime.tryParse('${value ?? ''}');
+  final dt = _asDate(value);
   if (dt == null) return '';
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
@@ -165,9 +163,21 @@ const _monthsAr = [
   'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
 ];
 
-DateTime? _asDate(Object? value) => value is DateTime
-    ? value
-    : DateTime.tryParse('${value ?? ''}'.trim());
+/// MARSOUD-MOBILE-REALTIME-SCREENS-01 (Abdelhamid 2026-12-18) —
+/// server timestamps are UTC naive («2026-12-18T11:00:00» with no
+/// zone). Parsing them as local made fresh items read «منذ 3
+/// ساعات» in Riyadh (UTC+3). A timestamp WITH a time and no zone
+/// is UTC; a bare date stays a plain calendar date.
+DateTime? _asDate(Object? value) {
+  if (value is DateTime) return value;
+  var s = '${value ?? ''}'.trim();
+  if (s.isEmpty) return null;
+  final hasTime = s.contains('T') || s.contains(' ');
+  final hasZone =
+      s.endsWith('Z') || RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(s);
+  if (hasTime && !hasZone) s = '${s.replaceFirst(' ', 'T')}Z';
+  return DateTime.tryParse(s)?.toLocal();
+}
 
 /// «18 ديسمبر 2026» — a plain Arabic date, never raw ISO
 /// (item 12). Blank/unparseable stays blank.
@@ -259,10 +269,7 @@ String roleLabelAr(Object? value) {
 /// naive; parse as UTC then compare in local time.
 String ageAr(Object? value) {
   if (value == null) return '';
-  var s = '$value'.trim();
-  if (s.isEmpty) return '';
-  if (!s.endsWith('Z') && !s.contains('+')) s = '${s}Z';
-  final dt = DateTime.tryParse(s)?.toLocal();
+  final dt = _asDate(value);
   if (dt == null) return '';
   final diff = DateTime.now().difference(dt);
   if (diff.isNegative || diff.inMinutes < 2) return 'الآن';

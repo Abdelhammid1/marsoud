@@ -12,7 +12,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
+import '../../data/auth_state.dart';
 import '../../data/crm_repository.dart';
+import '../../data/form_drafts.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../data/invoices_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
@@ -107,15 +110,60 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
     _InstallmentDraft(DateTime.now().add(const Duration(days: 30))),
   ];
 
+  // ب6 — automatic draft (user+company+entity), resume bar,
+  // dirty-leave confirm. Only for a NEW invoice; editing a
+  // server draft already persists on save.
+  final _autosaver = DraftAutosaver();
+  Map<String, dynamic>? _pendingDraft;
+  bool _dirty = false;
+  String get _draftEntity => 'invoice_new';
+  (int?, int?) get _ids {
+    final session = ref.read(authProvider).valueOrNull;
+    return (session?.user.id, session?.activeCompanyId);
+  }
+
+  void _touchDraft() {
+    if (_editing) return;
+    _dirty = true;
+    _autosaver.schedule(() async {
+      final (uid, cid) = _ids;
+      await FormDrafts.save(
+        userId: uid,
+        companyId: cid,
+        entity: _draftEntity,
+        fields: _body(send: false),
+      );
+    });
+  }
+
+  Future<void> _checkDraft() async {
+    if (_editing) return;
+    final (uid, cid) = _ids;
+    final draft = await FormDrafts.load(
+        userId: uid, companyId: cid, entity: _draftEntity);
+    if (draft != null && mounted) {
+      setState(() => _pendingDraft = draft);
+    }
+  }
+
+  Future<void> _clearDraft() async {
+    final (uid, cid) = _ids;
+    await FormDrafts.clear(
+        userId: uid, companyId: cid, entity: _draftEntity);
+    _dirty = false;
+  }
+
   @override
   void initState() {
     super.initState();
     _customerId = widget.initialCustomerId;
     _load();
+    _checkDraft();
   }
 
   @override
   void dispose() {
+    _autosaver.dispose();
     _taxRate.dispose();
     _notes.dispose();
     _internalNotes.dispose();
@@ -138,15 +186,19 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
       _error = null;
     });
     try {
-      final data =
-          await ref.read(invoicesRepoProvider).createOptions();
+      // ب3 — options + existing draft in parallel, not serially.
+      final results = await Future.wait([
+        ref.read(invoicesRepoProvider).createOptions(),
+        if (_editing && !preserveForm)
+          ref.read(invoicesRepoProvider).invoice(widget.editInvoiceId!)
+        else
+          Future<Map<String, dynamic>>.value(const {}),
+      ]);
+      final data = results[0];
       Map<String, dynamic>? existing;
       if (_editing && !preserveForm) {
-        final r = await ref
-            .read(invoicesRepoProvider)
-            .invoice(widget.editInvoiceId!);
         existing =
-            (r['invoice'] as Map).cast<String, dynamic>();
+            (results[1]['invoice'] as Map).cast<String, dynamic>();
         if (existing['status'] != 'DRAFT') {
           if (!mounted) return;
           setState(() {
@@ -201,8 +253,8 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
       _dueDate =
           DateTime.tryParse('${inv['due_date']}') ?? _dueDate;
       _taxRate.text = numText(inv['tax_rate']);
-      _notes.text = textOr(inv['notes']);
-      _internalNotes.text = textOr(inv['internal_notes']);
+      _notes.text = textOr(inv['notes'], '');
+      _internalNotes.text = textOr(inv['internal_notes'], '');
       _sendReminders = inv['send_reminders'] != false;
       _invoiceDiscountType =
           textOr(inv['invoice_discount_type'], 'NONE');
@@ -221,11 +273,11 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
               (raw['cost_center_id'] as num?)?.toInt()
           ..discountType =
               textOr(raw['discount_type'], 'NONE');
-        item.description.text = textOr(raw['description']);
+        item.description.text = textOr(raw['description'], '');
         item.quantity.text = numText(raw['quantity']);
         item.unitPrice.text = numText(raw['unit_price']);
         item.discountValue.text = numText(raw['discount_value']);
-        item.serials.text = textOr(raw['serial_numbers']);
+        item.serials.text = textOr(raw['serial_numbers'], '');
         _items.add(item);
       }
       if (_items.isEmpty) _items.add(_ItemDraft());
@@ -519,19 +571,21 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
         await ref.read(invoicesRepoProvider).updateDraft(
             widget.editInvoiceId!, _body(send: false));
         if (!mounted) return;
+        bumpSurfaces([Surfaces.invoices, Surfaces.customers]);
         _snack('تم حفظ تعديلات المسودة.');
         context.go('/invoices/${widget.editInvoiceId}');
         return;
       }
       if (_editing && send) {
-        // Save edits first, then send through the guarded
-        // draft-send path (confirm already shown above).
-        await ref.read(invoicesRepoProvider).updateDraft(
-            widget.editInvoiceId!, _body(send: false));
-        await ref.read(invoicesRepoProvider).sendDraft(
-            widget.editInvoiceId!,
+        // أ5 — save + send in ONE guarded request (confirm
+        // already shown above); safe fallback inside the repo
+        // for an older server.
+        await ref.read(invoicesRepoProvider).updateAndSendDraft(
+            widget.editInvoiceId!, _body(send: false),
             emailCustomer: _emailCustomer);
         if (!mounted) return;
+        bumpSurfaces([Surfaces.invoices, Surfaces.customers,
+            Surfaces.myDay, Surfaces.badges]);
         _snack('تم حفظ التعديلات وإرسال الفاتورة.');
         context.go('/invoices/${widget.editInvoiceId}');
         return;
@@ -540,6 +594,9 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
           .read(invoicesRepoProvider)
           .createInvoice(_body(send: send));
       final id = ((r['invoice'] as Map?)?['id'] as num?)?.toInt();
+      await _clearDraft();
+      bumpSurfaces([Surfaces.invoices, Surfaces.customers,
+          Surfaces.myDay, Surfaces.badges]);
       if (!mounted) return;
       _snack(send
           ? 'تم إنشاء الفاتورة وإرسالها.'
@@ -567,7 +624,13 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
           minLines: lines,
           maxLines: lines == 1 ? 1 : lines + 2,
           keyboardType: keyboard,
-          onChanged: onChanged,
+          // ب6 — keyboard chain + draft autosave on typing.
+          textInputAction:
+              lines == 1 ? TextInputAction.next : TextInputAction.newline,
+          onChanged: (v) {
+            _touchDraft();
+            onChanged?.call(v);
+          },
           decoration: InputDecoration(labelText: label),
         ),
       );
@@ -862,12 +925,35 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
     final base = textOr(_options['base_currency']).toUpperCase();
     // MARSOUD-MOBILE-UX18-01 (item 7) — live total + save
     // actions pinned under the form.
-    return Column(
+    return PopScope(
+      canPop: !_dirty,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || !_dirty) return;
+        if (await confirmLeaveDirty(context) && context.mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: Column(
       children: [
         Expanded(
           child: ListView(
+      keyboardDismissBehavior:
+          ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
       children: [
+        if (_pendingDraft != null)
+          ResumeDraftBar(
+            onResume: () {
+              final draft = _pendingDraft!;
+              setState(() => _pendingDraft = null);
+              _prefill(draft);
+              _dirty = true;
+            },
+            onDiscard: () {
+              setState(() => _pendingDraft = null);
+              _clearDraft();
+            },
+          ),
         Text(_editing ? 'تعديل مسودة $_editNumber' : 'فاتورة جديدة',
             style: TextStyle(
                 fontSize: 22,
@@ -1179,6 +1265,7 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
           ),
         ),
       ],
+      ),
     );
   }
 }

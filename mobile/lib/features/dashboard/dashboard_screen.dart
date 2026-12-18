@@ -18,6 +18,7 @@ import '../../data/auth_state.dart';
 import '../../data/capabilities.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../data/my_account_repository.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../utils/format.dart';
 import '../../widgets/error_card.dart';
 import '../../widgets/ux_helpers.dart';
@@ -37,19 +38,51 @@ final _meetingsSummary =
   return ref.watch(mobileExtrasRepoProvider).meetings(days: 7);
 });
 
-class DashboardScreen extends ConsumerWidget {
+class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
+  @override
+  ConsumerState<DashboardScreen> createState() =>
+      _DashboardState();
+}
+
+class _DashboardState extends ConsumerState<DashboardScreen> {
+  void Function()? _unlisten;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final session = ref.watch(authProvider).valueOrNull;
+  void initState() {
+    super.initState();
+    // أ5/ب3 — writes elsewhere bump myDay/badges; home refreshes
+    // its two providers then, instead of polling. (No /home
+    // aggregate exists yet — my-day is already one endpoint;
+    // meetings summary is the second request. Documented for
+    // the central-layer merge.)
+    _unlisten = SurfaceBus.instance.listen(Surfaces.myDay, () {
+      if (!mounted) return;
+      ref.invalidate(_myDayProvider);
+      ref.invalidate(_meetingsSummary);
+    });
+  }
+
+  @override
+  void dispose() {
+    _unlisten?.call();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // ب4 — select() so the 30s unread poll / session stream do
+    // not rebuild the whole home when nothing visible changed.
+    final firstName = ref.watch(authProvider.select(
+        (a) => a.valueOrNull?.user.name.split(' ').first ?? ''));
     // Item 14 — home hides modules/actions the role+plan
     // cannot open (server access map), same as drawer/More.
     final caps = ref.watch(capabilitiesProvider).valueOrNull;
     bool can(String k) => caps?.can(k) ?? false;
     final myDayAsync = ref.watch(_myDayProvider);
     final meetingsAsync = ref.watch(_meetingsSummary);
-    final unreadAsync = ref.watch(unreadCountProvider);
+    final unread = ref.watch(unreadCountProvider
+        .select((a) => a.valueOrNull ?? 0));
     final sections = (myDayAsync.valueOrNull?['sections'] as List?)
             ?.cast<Map<String, dynamic>>() ??
         const <Map<String, dynamic>>[];
@@ -77,7 +110,7 @@ class DashboardScreen extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text(
-              'أهلاً، ${session?.user.name.split(' ').first ?? ''} ',
+              'أهلاً، $firstName ',
               style: const TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
@@ -170,7 +203,7 @@ class DashboardScreen extends ConsumerWidget {
               _KpiTile(
                 icon: Icons.notifications_none,
                 label: 'إشعارات لم تُقرأ',
-                value: (unreadAsync.valueOrNull ?? 0).toString(),
+                value: unread.toString(),
                 accent: BrandColors.red700,
                 onTap: () => context.go('/notifications'),
               ),

@@ -21,7 +21,9 @@ import '../../data/api_client.dart';
 import '../../data/auth_state.dart';
 import '../../data/capabilities.dart';
 import '../../data/crm_repository.dart';
+import '../../data/form_drafts.dart';
 import '../../data/mobile_extras_repository.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../utils/format.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
@@ -58,17 +60,29 @@ Widget _gap() => const SizedBox(height: 10);
 
 // ─── CRM hub ─────────────────────────────────────────────────────
 final _crmCounts = FutureProvider.autoDispose<Map<String, int>>((ref) async {
-  var leads = -1;
-  var customers = -1;
+  // ب3 — one counters request; safe fallback to two parallel
+  // limit=1 reads on an older server (never 50 leads to count).
   try {
-    final m = await ref.watch(mobileExtrasRepoProvider).leads();
-    leads = (m['leads'] as List?)?.length ?? 0;
-  } catch (_) {}
-  try {
-    final m = await ref.watch(crmRepoProvider).customers(limit: 1);
-    customers = (m['total'] as num?)?.toInt() ?? 0;
-  } catch (_) {}
-  return {'leads': leads, 'customers': customers};
+    final m = await ref.watch(crmRepoProvider).crmCounts();
+    return {
+      'leads': (m['leads'] as num?)?.toInt() ?? -1,
+      'customers': (m['customers'] as num?)?.toInt() ?? -1,
+    };
+  } catch (_) {
+    final results = await Future.wait([
+      ref
+          .watch(mobileExtrasRepoProvider)
+          .leads(limit: 1)
+          .then((m) => (m['total'] as num?)?.toInt() ?? -1)
+          .catchError((_) => -1),
+      ref
+          .watch(crmRepoProvider)
+          .customers(limit: 1)
+          .then((m) => (m['total'] as num?)?.toInt() ?? -1)
+          .catchError((_) => -1),
+    ]);
+    return {'leads': results[0], 'customers': results[1]};
+  }
 });
 
 final _customerOptionsProvider =
@@ -118,11 +132,10 @@ class CrmScreen extends ConsumerWidget {
 }
 
 // ─── Customers ───────────────────────────────────────────────────
-final _customersProvider = FutureProvider.autoDispose
-    .family<Map<String, dynamic>, String>((ref, q) {
-  return ref.watch(crmRepoProvider).customers(q: q);
-});
-
+// MARSOUD-MOBILE-REALTIME-SCREENS-01 (أ5/ب2/ب4) — local state
+// like invoices: instant cached paint, lazy builder, and
+// create/edit/delete merge into the list underneath with no
+// POST-then-GET round trip.
 class CustomersScreen extends ConsumerStatefulWidget {
   const CustomersScreen({super.key});
   @override
@@ -131,21 +144,108 @@ class CustomersScreen extends ConsumerStatefulWidget {
 
 class _CustomersState extends ConsumerState<CustomersScreen> {
   String _q = '';
-  Map<String, dynamic>? _lastData;
-  final List<Map<String, dynamic>> _extra = [];
+  bool _loading = true;
+  bool _hasData = false;
+  Object? _error;
+  List<Map<String, dynamic>> _rows = const [];
+  int _total = 0;
   bool _loadingMore = false;
+  void Function()? _unlisten;
 
-  Future<void> _loadMore(int shown) async {
+  @override
+  void initState() {
+    super.initState();
+    _unlisten = SurfaceBus.instance.listen(Surfaces.customers, () {
+      if (!mounted) return;
+      final detail =
+          SurfaceBus.instance.lastDetail(Surfaces.customers);
+      final deletedId = detail?['deleted_customer_id'];
+      final customer =
+          (detail?['customer'] as Map?)?.cast<String, dynamic>();
+      if (deletedId != null) {
+        setState(() {
+          _rows = _rows.where((r) => r['id'] != deletedId).toList();
+          if (_total > 0) _total -= 1;
+        });
+      } else if (customer != null && _hasData) {
+        setState(() {
+          final i = _rows.indexWhere((r) => r['id'] == customer['id']);
+          if (i >= 0) {
+            _rows = [..._rows]..[i] = {..._rows[i], ...customer};
+          } else if (_q.isEmpty) {
+            _rows = [customer, ..._rows];
+            _total += 1;
+          }
+        });
+      } else {
+        _load(silent: true);
+      }
+    });
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _unlisten?.call();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!_hasData && !silent) {
+      final cached = await ref.read(apiClientProvider).peekCache(
+            'customers',
+            query: {
+              'limit': 50,
+              'offset': 0,
+              if (_q.trim().isNotEmpty) 'q': _q.trim(),
+            },
+          );
+      if (cached != null && mounted && !_hasData) {
+        setState(() {
+          _rows = ((cached['customers'] as List?) ?? const [])
+              .cast<Map<String, dynamic>>();
+          _total = (cached['total'] as num?)?.toInt() ?? _rows.length;
+          _hasData = true;
+        });
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final m = await ref.read(crmRepoProvider).customers(q: _q);
+      if (!mounted) return;
+      setState(() {
+        _rows = ((m['customers'] as List?) ?? const [])
+            .cast<Map<String, dynamic>>();
+        _total = (m['total'] as num?)?.toInt() ?? _rows.length;
+        _hasData = true;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadMore() async {
     if (_loadingMore) return;
     setState(() => _loadingMore = true);
     try {
       final r = await ref
           .read(crmRepoProvider)
-          .customers(q: _q, offset: shown);
-      final rows = (r['customers'] as List?)
-              ?.cast<Map<String, dynamic>>() ??
-          const [];
-      if (mounted) setState(() => _extra.addAll(rows));
+          .customers(q: _q, offset: _rows.length);
+      if (!mounted) return;
+      setState(() => _rows = [
+            ..._rows,
+            ...((r['customers'] as List?) ?? const [])
+                .cast<Map<String, dynamic>>(),
+          ]);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -157,115 +257,122 @@ class _CustomersState extends ConsumerState<CustomersScreen> {
     }
   }
 
+  Future<void> _newCustomer() async {
+    // The form returns the saved customer; the surface bump
+    // merges it into this list — no refetch.
+    await _openCustomerForm(context);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final async = ref.watch(_customersProvider(_q));
-    if (async.hasValue) _lastData = async.value;
-    final data = async.valueOrNull ?? _lastData;
-    return _page([
-      RefreshingBar(visible: async.isLoading && data != null),
+    final header = <Widget>[
+      RefreshingBar(visible: _loading && _hasData),
       _title('العملاء', 'عملاء شركتك الفعليون وأرصدتهم الحالية.'),
       InstantSearchField(
         hint: 'ابحث بالاسم أو الهاتف أو البريد',
-        onSearch: (v) => setState(() {
+        onSearch: (v) {
           _q = v;
-          _extra.clear();
-        }),
+          _load();
+        },
       ),
       const SizedBox(height: 12),
       FilledButton.icon(
-        onPressed: () async {
-          final saved = await _openCustomerForm(context);
-          if (saved == true && mounted) {
-            ref.invalidate(_customersProvider(_q));
-          }
-        },
+        onPressed: _newCustomer,
         icon: const Icon(Icons.person_add_alt_1),
         label: const Text('عميل جديد'),
       ),
       const SizedBox(height: 14),
-      if (data == null && async.isLoading)
-        const SkeletonList(rows: 5)
-      else if (data == null && async.hasError)
-        SectionCard(
-          icon: Icons.lock_outline,
-          title: 'العملاء غير متاحين لحسابك الآن',
-          subtitle: async.error is ApiException &&
-                  (async.error as ApiException).status == 403
-              ? 'صلاحيتك أو باقة شركتك لا تشمل عرض العملاء. اطلب تفعيلها من مدير الشركة.'
-              : 'تعذّر تحميل العملاء.',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-    ModuleCard(
-                icon: Icons.track_changes_outlined,
-                title: 'العملاء المحتملون',
-                subtitle: 'تابع الليدز والمتابعات المتاحة لك',
-                onTap: () => context.go('/leads'),
+    ];
+    Widget stateSliver(Widget child) => SliverPadding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 28),
+          sliver: SliverToBoxAdapter(child: child),
+        );
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: CustomScrollView(
+        key: const PageStorageKey('customers-list'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        keyboardDismissBehavior:
+            ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: header,
               ),
-              RetryButton(onRetry: () => ref.invalidate(_customersProvider(_q))),
-            ],
+            ),
           ),
-        )
-      else
-        Builder(builder: (context) {
-          final m = data!;
-          final baseRows = (m['customers'] as List?)
-                  ?.cast<Map<String, dynamic>>() ??
-              const <Map<String, dynamic>>[];
-          final rows = [...baseRows, ..._extra];
-          final total =
-              (m['total'] as num?)?.toInt() ?? rows.length;
-          if (rows.isEmpty) {
-            // Item 15 — a search with no hits is not «no
-            // customers yet»: say so and offer clearing it.
-            if (_q.isNotEmpty) {
-              return SectionCard(
-                child: EmptyState(
-                  icon: Icons.search_off_outlined,
-                  message: 'لا نتائج لبحثك «$_q» في العملاء.',
-                  actionLabel: 'مسح البحث',
-                  actionIcon: Icons.close,
-                  onAction: () => setState(() {
-                    _q = '';
-                    _extra.clear();
-                  }),
+          if (_loading && !_hasData)
+            stateSliver(const SkeletonList(rows: 5))
+          else if (_error != null && !_hasData)
+            stateSliver(SectionCard(
+              icon: Icons.lock_outline,
+              title: 'العملاء غير متاحين لحسابك الآن',
+              subtitle: _error is ApiException &&
+                      (_error as ApiException).status == 403
+                  ? 'صلاحيتك أو باقة شركتك لا تشمل عرض العملاء. اطلب تفعيلها من مدير الشركة.'
+                  : 'تعذّر تحميل العملاء.',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ModuleCard(
+                    icon: Icons.track_changes_outlined,
+                    title: 'العملاء المحتملون',
+                    subtitle: 'تابع الليدز والمتابعات المتاحة لك',
+                    onTap: () => context.go('/leads'),
+                  ),
+                  RetryButton(onRetry: _load),
+                ],
+              ),
+            ))
+          else if (_rows.isEmpty)
+            stateSliver(_q.isNotEmpty
+                ? SectionCard(
+                    child: EmptyState(
+                      icon: Icons.search_off_outlined,
+                      message: 'لا نتائج لبحثك «$_q» في العملاء.',
+                      actionLabel: 'مسح البحث',
+                      actionIcon: Icons.close,
+                      onAction: () {
+                        _q = '';
+                        _load();
+                      },
+                    ),
+                  )
+                : SectionCard(
+                    icon: Icons.people_outline,
+                    title: 'لا يوجد عملاء بعد',
+                    subtitle:
+                        'أضف أول عميل من هنا، أو حوّل عميلًا محتملًا ربحته إلى عميل فعلي.',
+                    child: FilledButton.icon(
+                      onPressed: _newCustomer,
+                      icon: const Icon(Icons.person_add_alt_1),
+                      label: const Text('إضافة أول عميل'),
+                    ),
+                  ))
+          else ...[
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 0),
+              sliver: SliverList.builder(
+                itemCount: _rows.length,
+                itemBuilder: (context, i) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _CustomerCard(customer: _rows[i]),
                 ),
-              );
-            }
-            return SectionCard(
-              icon: Icons.people_outline,
-              title: 'لا يوجد عملاء بعد',
-              subtitle:
-                  'أضف أول عميل من هنا، أو حوّل عميلًا محتملًا ربحته إلى عميل فعلي.',
-              child: FilledButton.icon(
-                onPressed: () async {
-                  final saved = await _openCustomerForm(context);
-                  if (saved == true && mounted) {
-                    ref.invalidate(_customersProvider(_q));
-                  }
-                },
-                icon: const Icon(Icons.person_add_alt_1),
-                label: const Text('إضافة أول عميل'),
               ),
-            );
-          }
-          return Column(
-            children: [
-              for (final c in rows) ...[
-                _CustomerCard(customer: c),
-                _gap(),
-              ],
-              LoadMoreFooter(
-                shown: rows.length,
-                total: total,
-                loading: _loadingMore,
-                onLoadMore: () => _loadMore(rows.length),
-              ),
-            ],
-          );
-        }),
-    ]);
+            ),
+            stateSliver(LoadMoreFooter(
+              shown: _rows.length,
+              total: _total,
+              loading: _loadingMore,
+              onLoadMore: _loadMore,
+            )),
+          ],
+        ],
+      ),
+    );
   }
 }
 
@@ -311,8 +418,11 @@ class CustomerDetailScreen extends ConsumerWidget {
         }
 
         Future<void> edit() async {
+          // Merged via the customers surface bump; the detail
+          // provider is invalidated only as a silent refresh
+          // behind the already-updated list.
           final saved = await _openCustomerForm(context, initial: c);
-          if (saved == true) {
+          if (saved != null) {
             ref.invalidate(_customerProvider(customerId));
           }
         }
@@ -697,9 +807,9 @@ class _CustomerCard extends StatelessWidget {
   }
 }
 
-Future<bool?> _openCustomerForm(BuildContext context,
+Future<Map<String, dynamic>?> _openCustomerForm(BuildContext context,
     {Map<String, dynamic>? initial}) {
-  return showModalBottomSheet<bool>(
+  return showModalBottomSheet<Map<String, dynamic>>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
@@ -743,11 +853,65 @@ class _CustomerFormSheetState
   late int? _salesRepId =
       (widget.initial?['sales_rep_id'] as num?)?.toInt();
   bool _saving = false;
+  // ب6 — draft for a NEW customer (edit persists on save).
+  final _autosaver = DraftAutosaver();
+  Map<String, dynamic>? _pendingDraft;
 
   bool get _editing => widget.initial?['id'] != null;
 
+  (int?, int?) get _ids {
+    final session = ref.read(authProvider).valueOrNull;
+    return (session?.user.id, session?.activeCompanyId);
+  }
+
+  Map<String, dynamic> _draftFields() => {
+        'name': _name.text,
+        'contact_person': _contact.text,
+        'phone': _phone.text,
+        'email': _email.text,
+        'whatsapp_username': _wa.text,
+        'address': _address.text,
+        'tax_number': _tax.text,
+        'commission_rate': _commission.text,
+      };
+
+  void _touchDraft() {
+    if (_editing) return;
+    _autosaver.schedule(() async {
+      final (uid, cid) = _ids;
+      await FormDrafts.save(
+          userId: uid,
+          companyId: cid,
+          entity: 'customer_new',
+          fields: _draftFields());
+    });
+  }
+
+  Future<void> _clearDraft() async {
+    if (_editing) return;
+    final (uid, cid) = _ids;
+    await FormDrafts.clear(
+        userId: uid, companyId: cid, entity: 'customer_new');
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_editing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final (uid, cid) = _ids;
+        final draft = await FormDrafts.load(
+            userId: uid, companyId: cid, entity: 'customer_new');
+        if (draft != null && mounted) {
+          setState(() => _pendingDraft = draft);
+        }
+      });
+    }
+  }
+
   @override
   void dispose() {
+    _autosaver.dispose();
     for (final c in [
       _name,
       _contact,
@@ -773,6 +937,9 @@ class _CustomerFormSheetState
           keyboardType: keyboard,
           minLines: lines,
           maxLines: lines == 1 ? 1 : lines + 2,
+          textInputAction:
+              lines == 1 ? TextInputAction.next : TextInputAction.newline,
+          onChanged: (_) => _touchDraft(),
           decoration: InputDecoration(labelText: label),
         ),
       );
@@ -827,14 +994,18 @@ class _CustomerFormSheetState
         'opening_balance': opening,
     };
     try {
-      if (_editing) {
-        await ref.read(crmRepoProvider).updateCustomer(
-            (widget.initial!['id'] as num).toInt(), body);
-      } else {
-        await ref.read(crmRepoProvider).createCustomer(body);
-      }
+      final r = _editing
+          ? await ref.read(crmRepoProvider).updateCustomer(
+              (widget.initial!['id'] as num).toInt(), body)
+          : await ref.read(crmRepoProvider).createCustomer(body);
+      await _clearDraft();
       if (!mounted) return;
-      Navigator.pop(context, true);
+      // أ5 — return the saved customer so the list/detail merge
+      // it locally instead of refetching.
+      Navigator.pop(
+          context,
+          (r['customer'] as Map?)?.cast<String, dynamic>() ??
+              <String, dynamic>{});
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(_editing
             ? 'تم حفظ تعديلات العميل.'
@@ -870,6 +1041,28 @@ class _CustomerFormSheetState
                 color: BrandColors.slate500, height: 1.6),
           ),
           const SizedBox(height: 16),
+          if (_pendingDraft != null)
+            ResumeDraftBar(
+              onResume: () {
+                final d = _pendingDraft!;
+                setState(() {
+                  _pendingDraft = null;
+                  _name.text = textOr(d['name'], '');
+                  _contact.text = textOr(d['contact_person'], '');
+                  _phone.text = textOr(d['phone'], '');
+                  _email.text = textOr(d['email'], '');
+                  _wa.text = textOr(d['whatsapp_username'], '');
+                  _address.text = textOr(d['address'], '');
+                  _tax.text = textOr(d['tax_number'], '');
+                  _commission.text =
+                      textOr(d['commission_rate'], '');
+                });
+              },
+              onDiscard: () {
+                setState(() => _pendingDraft = null);
+                _clearDraft();
+              },
+            ),
           _field(_name, 'اسم العميل *'),
           _field(_contact, 'جهة الاتصال'),
           _field(_phone, 'الهاتف',

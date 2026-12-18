@@ -776,11 +776,19 @@ def daily_reports_list():
     emp = _my_employee_or_404()
     if not emp:
         return _no_employee()
-    rows = EmployeeDailyReport.query.filter_by(
-        employee_id=emp.id,
-    ).order_by(EmployeeDailyReport.report_date.desc()).all()
+    # أ5/ب3 — bounded list (was every report ever, .all()).
+    try:
+        limit = min(max(int(request.args.get("limit", 60)), 1), 100)
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        return _err("limit/offset must be integers", 400)
+    q = EmployeeDailyReport.query.filter_by(employee_id=emp.id)
+    total = q.count()
+    rows = (q.order_by(EmployeeDailyReport.report_date.desc())
+            .offset(offset).limit(limit).all())
     return jsonify({
-        "count": len(rows),
+        "count": len(rows), "total": total,
+        "limit": limit, "offset": offset,
         "reports": [S.daily_report_brief(r) for r in rows],
     })
 
@@ -794,8 +802,13 @@ def daily_report_detail(report_id):
     r = db.session.get(EmployeeDailyReport, report_id)
     if not r or r.employee_id != emp.id:
         return _err("not_found", 404)
-    # Same DRAFT-refresh pattern as the web view.
-    if r.status == DailyReportStatus.DRAFT:
+    # DRAFT refresh, but not a full digest rebuild (activity
+    # aggregation + write) on EVERY open: only when the body is
+    # empty or the report is for today/yesterday, when activity
+    # can still land. Older drafts are stable.
+    if r.status == DailyReportStatus.DRAFT and (
+            not (r.body or "").strip()
+            or r.report_date >= date.today() - timedelta(days=1)):
         try:
             build_digest(r.company_id, r.employee_id, r.report_date)
             db.session.commit()
@@ -832,6 +845,12 @@ def daily_report_submit(report_id):
         return _err("not_found", 404)
     if r.status == DailyReportStatus.SUBMITTED:
         return _err("already_submitted", 400)
+    # أ5 — notes ride the submit request (one call instead of
+    # save-notes then submit then refetch).
+    body = _body()
+    if "employee_notes" in body:
+        r.employee_notes = (
+            body.get("employee_notes") or "").strip() or None
     submit_report(r.id, current_user.id)
     db.session.commit()
     db.session.refresh(r)
@@ -995,7 +1014,7 @@ def custody_request_new():
     body = _body()
     try:
         due = _iso_date(body.get("needed_by_date"))
-        request_custody(
+        req = request_custody(
             emp.company_id,
             CustodyHolderType.EMPLOYEE, emp.id,
             body.get("amount"),
@@ -1003,7 +1022,12 @@ def custody_request_new():
             needed_by_date=due,
             created_by=current_user.id,
         )
-        return jsonify({"ok": True}), 201
+        # أ5 — return the created request so the app merges it
+        # locally instead of refetching the whole custody page.
+        return jsonify({
+            "ok": True,
+            "request": S.cash_custody_request_brief(req),
+        }), 201
     except (CustodyError, ValueError, TypeError, KeyError) as e:
         return _err(str(e), 400)
 

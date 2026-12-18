@@ -16,6 +16,7 @@ import '../../data/api_client.dart';
 import '../../data/auth_state.dart';
 import '../../data/invoices_repository.dart';
 import '../../data/pdf_share.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
@@ -112,13 +113,71 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
   Map<String, dynamic> _data = const {};
   final List<Map<String, dynamic>> _extra = [];
 
+  void Function()? _unlisten;
+
   @override
   void initState() {
     super.initState();
+    // أ1/أ5 — a payment/send/create anywhere bumps 'invoices';
+    // this list refreshes silently underneath instead of
+    // showing stale rows on return.
+    _unlisten = SurfaceBus.instance.listen(Surfaces.invoices, () {
+      if (!mounted) return;
+      // Merge the changed row locally when the writer sent it;
+      // only fall back to a silent reload otherwise.
+      final brief = (SurfaceBus.instance
+              .lastDetail(Surfaces.invoices)?['invoice'] as Map?)
+          ?.cast<String, dynamic>();
+      if (brief != null && _hasData) {
+        setState(() {
+          final rows = ((_data['invoices'] as List?) ?? const [])
+              .cast<Map<String, dynamic>>()
+              .map((r) => r['id'] == brief['id']
+                  ? {...r, ...brief}
+                  : r)
+              .toList();
+          _data = {..._data, 'invoices': rows};
+          for (var i = 0; i < _extra.length; i++) {
+            if (_extra[i]['id'] == brief['id']) {
+              _extra[i] = {..._extra[i], ...brief};
+            }
+          }
+        });
+      } else {
+        _load(silent: true);
+      }
+    });
     _load();
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    _unlisten?.call();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!_hasData && !silent) {
+      // ب2 — paint last real data instantly while refreshing.
+      final cached = await ref.read(apiClientProvider).peekCache(
+            'invoices',
+            query: {
+              'filter': _filter,
+              'limit': 50,
+              'offset': 0,
+              if (_q.trim().isNotEmpty) 'q': _q.trim(),
+              if (widget.customerId != null)
+                'customer_id': widget.customerId,
+            },
+          );
+      if (cached != null && mounted && !_hasData) {
+        setState(() {
+          _data = cached;
+          _hasData = true;
+        });
+      }
+    }
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -311,12 +370,8 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
       ..._extra,
     ];
     final total = (_data['total'] as num?)?.toInt() ?? rows.length;
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        key: const PageStorageKey('invoices-list'),
-        padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
-        children: [
+    // ب4 — lazy builder: 50 cards are no longer built at once.
+    final header = <Widget>[
           RefreshingBar(visible: _loading && _hasData),
           _title('الفواتير',
               'متابعة الإصدار والتحصيل والترحيل. الفاتورة المرسلة لا تُرحّل محاسبيًا إلا عند أول دفعة.'),
@@ -374,10 +429,30 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
             ),
           ),
           const SizedBox(height: 14),
+        ];
+    Widget stateSliver(Widget child) => SliverPadding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 28),
+          sliver: SliverToBoxAdapter(child: child),
+        );
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: CustomScrollView(
+        key: const PageStorageKey('invoices-list'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: header,
+              ),
+            ),
+          ),
           if (_loading && !_hasData)
-            const SkeletonList(rows: 5)
+            stateSliver(const SkeletonList(rows: 5))
           else if (_error != null && !_hasData)
-            SectionCard(
+            stateSliver(SectionCard(
               icon: Icons.lock_outline,
               title: 'الفواتير غير متاحة لحسابك الآن',
               subtitle: _error is ApiException &&
@@ -396,9 +471,9 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
                   RetryButton(onRetry: _load),
                 ],
               ),
-            )
+            ))
           else if (rows.isEmpty)
-            SectionCard(
+            stateSliver(SectionCard(
               icon: Icons.receipt_long_outlined,
               title: 'لا توجد فواتير هنا بعد',
               subtitle: _q.isNotEmpty
@@ -439,20 +514,26 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
                   ),
                 ],
               ),
-            )
+            ))
           else ...[
-            for (final inv in rows) ...[
-              _invoiceCard(inv),
-              const SizedBox(height: 10),
-            ],
-            LoadMoreFooter(
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 0),
+              sliver: SliverList.builder(
+                itemCount: rows.length,
+                itemBuilder: (context, i) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _invoiceCard(rows[i]),
+                ),
+              ),
+            ),
+            stateSliver(LoadMoreFooter(
               shown: rows.length,
               total: total,
               loading: _loadingMore,
               onLoadMore: () => _loadMore(rows.length),
-            ),
+            )),
           ],
-                  ],
+        ],
       ),
     );
   }
@@ -493,6 +574,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
       if (!mounted) return;
       setState(() {
         _inv = (data['invoice'] as Map).cast<String, dynamic>();
+        _hasData = true;
         _loading = false;
       });
     } catch (e) {
@@ -590,12 +672,21 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
             emailCustomer: emailCustomer,
           );
       if (!mounted) return;
+      // أ5 — merge the returned invoice locally; no second GET.
+      // Financial/external action: waited for the server behind
+      // the confirm guard, then updates instantly.
+      final brief = (r['invoice'] as Map?)?.cast<String, dynamic>();
+      setState(() {
+        if (brief != null) _inv = {..._inv, ...brief};
+      });
+      bumpSurfaces([Surfaces.invoices, Surfaces.customers,
+          Surfaces.myDay, Surfaces.badges],
+          detail: {'invoice': brief});
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(r['emailed'] == true
             ? 'تم إرسال الفاتورة وإشعار العميل بالبريد.'
             : 'تم إرسال الفاتورة.'),
       ));
-      await _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -852,6 +943,26 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
             notifyCustomer: notify,
           );
       if (!mounted) return;
+      // أ5 — merge payment + updated invoice from the response
+      // itself (first-payment recognition state included); the
+      // list underneath refreshes via the surface bump.
+      final brief =
+          (result['invoice'] as Map?)?.cast<String, dynamic>();
+      final payment =
+          (result['payment'] as Map?)?.cast<String, dynamic>();
+      setState(() {
+        _inv = {
+          ..._inv,
+          ...?brief,
+          'payments': [
+            ...((_inv['payments'] as List?) ?? const []),
+            if (payment != null)
+              {...payment, 'method': methodName},
+          ],
+        };
+      });
+      bumpSurfaces([Surfaces.invoices],
+          detail: {'invoice': brief});
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(result['recognized_now'] == true
@@ -859,7 +970,6 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
               : 'تم تسجيل الدفعة بنجاح.'),
         ),
       );
-      await _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

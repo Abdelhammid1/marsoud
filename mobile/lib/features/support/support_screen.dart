@@ -10,18 +10,42 @@ import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/section_card.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../widgets/error_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 final _ticketsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
     (ref) => ref.watch(myAccountRepoProvider).supportTickets());
 
-class SupportScreen extends ConsumerWidget {
+class SupportScreen extends ConsumerStatefulWidget {
   const SupportScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SupportScreen> createState() => _SupportState();
+}
+
+class _SupportState extends ConsumerState<SupportScreen> {
+  // أ5 — created ticket merges into the list instantly.
+  final List<Map<String, dynamic>> _added = [];
+
+  Future<void> _newTicket() async {
+    final created =
+        await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const _NewTicketSheet(),
+    );
+    if (created != null && mounted) {
+      setState(() => _added.insert(0, created));
+      bumpSurfaces([Surfaces.support, Surfaces.badges]);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final async = ref.watch(_ticketsProvider);
     return async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const SkeletonList(rows: 5),
       error: (e, _) => Padding(
         padding: const EdgeInsets.all(16),
         // Item 15 — every error gets «حاول مرة أخرى».
@@ -31,9 +55,14 @@ class SupportScreen extends ConsumerWidget {
         ),
       ),
       data: (data) {
-        final items = (data['tickets'] as List?)
+        final base = (data['tickets'] as List?)
                 ?.cast<Map<String, dynamic>>() ??
-            const [];
+            const <Map<String, dynamic>>[];
+        final items = [
+          for (final t in _added)
+            if (!base.any((b) => b['id'] == t['id'])) t,
+          ...base,
+        ];
         return RefreshIndicator(
           color: BrandColors.emerald600,
           onRefresh: () async => ref.invalidate(_ticketsProvider),
@@ -48,15 +77,7 @@ class SupportScreen extends ConsumerWidget {
                 child: GradientButton(
                   label: 'فتح تذكرة جديدة',
                   icon: Icons.add,
-                  onPressed: () async {
-                    final created = await showModalBottomSheet<bool>(
-                      context: context,
-                      isScrollControlled: true,
-                      backgroundColor: Colors.transparent,
-                      builder: (_) => const _NewTicketSheet(),
-                    );
-                    if (created == true) ref.invalidate(_ticketsProvider);
-                  },
+                  onPressed: _newTicket,
                 ),
               ),
               const SizedBox(height: 12),
@@ -71,19 +92,7 @@ class SupportScreen extends ConsumerWidget {
                             'وفريق الدعم هيرد عليك هنا.',
                         actionLabel: 'فتح تذكرة جديدة',
                         actionIcon: Icons.add,
-                        onAction: () async {
-                          final created =
-                              await showModalBottomSheet<bool>(
-                            context: context,
-                            isScrollControlled: true,
-                            backgroundColor: Colors.transparent,
-                            builder: (_) =>
-                                const _NewTicketSheet(),
-                          );
-                          if (created == true) {
-                            ref.invalidate(_ticketsProvider);
-                          }
-                        },
+                        onAction: _newTicket,
                       )
                     : Column(
                         children: [
@@ -108,7 +117,7 @@ class SupportScreen extends ConsumerWidget {
                                       ticketId:
                                           (t['id'] as num).toInt()),
                                 );
-                                ref.invalidate(_ticketsProvider);
+                                bumpSurfaces([Surfaces.support]);
                               },
                             ),
                         ],
@@ -295,13 +304,20 @@ class _NewTicketSheetState extends ConsumerState<_NewTicketSheet> {
     }
     setState(() => _submitting = true);
     try {
-      await ref.read(myAccountRepoProvider).createSupportTicket(
+      final r = await ref.read(myAccountRepoProvider).createSupportTicket(
             title: _title.text.trim(),
             description: _desc.text.trim(),
             priority: _priority,
           );
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      Navigator.of(context).pop(
+          (r['ticket'] as Map?)?.cast<String, dynamic>() ??
+              <String, dynamic>{
+                'title': _title.text.trim(),
+                'status': 'OPEN',
+                'priority': _priority,
+                'comment_count': 0,
+              });
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -456,7 +472,26 @@ class _TicketDetailSheetState
       ),
     );
     if (ok != true || !mounted) return;
-    setState(() => _sending = true);
+    // أ5 — optimistic reply bubble (confirm guard already
+    // passed); rolled back if the server refuses.
+    final previous = _ticket;
+    setState(() {
+      _sending = true;
+      if (_ticket != null) {
+        _ticket = {
+          ..._ticket!,
+          'comments': [
+            ...((_ticket!['comments'] as List?) ?? const []),
+            {
+              'user_name': 'أنت',
+              'content': text,
+              'created_at': DateTime.now().toIso8601String(),
+              'pending': true,
+            },
+          ],
+        };
+      }
+    });
     try {
       final r = await ref.read(myAccountRepoProvider).supportComment(
             ticketId: widget.ticketId,
@@ -469,11 +504,15 @@ class _TicketDetailSheetState
             (r['ticket'] as Map?)?.cast<String, dynamic>() ?? _ticket;
         _sending = false;
       });
+      bumpSurfaces([Surfaces.support, Surfaces.badges]);
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('تم إرسال ردك لفريق الدعم.')));
     } catch (e) {
       if (!mounted) return;
-      setState(() => _sending = false);
+      setState(() {
+        _ticket = previous;
+        _sending = false;
+      });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(arabicErrorMessage(e)),
           backgroundColor: Colors.red.shade600));
@@ -556,7 +595,7 @@ class _TicketDetailSheetState
                             children: [
                               Text(
                                 '${textOr(c['user_name'], 'فريق الدعم')} · '
-                                '${relativeDateTimeAr(c['created_at'])}',
+                                '${c['pending'] == true ? 'جارٍ الإرسال…' : relativeDateTimeAr(c['created_at'])}',
                                 style: const TextStyle(
                                     color: BrandColors.slate500,
                                     fontSize: 11,
@@ -588,6 +627,8 @@ class _TicketDetailSheetState
                       controller: _reply,
                       minLines: 1,
                       maxLines: 4,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _send(),
                       decoration: const InputDecoration(
                         hintText: 'اكتب ردك لفريق الدعم…',
                       ),

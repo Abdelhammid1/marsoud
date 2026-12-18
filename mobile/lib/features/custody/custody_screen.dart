@@ -11,18 +11,28 @@ import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/section_card.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../widgets/error_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 final _custodyProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
     (ref) => ref.watch(myAccountRepoProvider).custody());
 
-class CustodyScreen extends ConsumerWidget {
+class CustodyScreen extends ConsumerStatefulWidget {
   const CustodyScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CustodyScreen> createState() => _CustodyState();
+}
+
+class _CustodyState extends ConsumerState<CustodyScreen> {
+  // أ5 — a new request merges into «طلباتي» instantly.
+  final List<Map<String, dynamic>> _addedRequests = [];
+
+  @override
+  Widget build(BuildContext context) {
     final async = ref.watch(_custodyProvider);
     return async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const SkeletonList(rows: 5),
       error: (e, _) => Padding(
         padding: const EdgeInsets.all(16),
         // Item 15 — every error gets «حاول مرة أخرى».
@@ -35,9 +45,14 @@ class CustodyScreen extends ConsumerWidget {
         final custodies = (data['custodies'] as List?)
                 ?.cast<Map<String, dynamic>>() ??
             const [];
-        final requests = (data['requests'] as List?)
+        final baseRequests = (data['requests'] as List?)
                 ?.cast<Map<String, dynamic>>() ??
-            const [];
+            const <Map<String, dynamic>>[];
+        final requests = [
+          for (final r in _addedRequests)
+            if (!baseRequests.any((b) => b['id'] == r['id'])) r,
+          ...baseRequests,
+        ];
         return RefreshIndicator(
           color: BrandColors.emerald600,
           onRefresh: () async => ref.invalidate(_custodyProvider),
@@ -48,7 +63,13 @@ class CustodyScreen extends ConsumerWidget {
                 icon: Icons.payments_outlined,
                 title: 'طلب عهدة جديدة',
                 child: _NewRequestForm(
-                  onSubmit: () => ref.invalidate(_custodyProvider),
+                  onSubmit: (request) {
+                    if (request != null) {
+                      setState(() => _addedRequests.insert(0, request));
+                    }
+                    bumpSurfaces([Surfaces.custody, Surfaces.approvals,
+                        Surfaces.badges]);
+                  },
                 ),
               ),
               const SizedBox(height: 12),
@@ -96,7 +117,7 @@ class CustodyScreen extends ConsumerWidget {
 }
 
 class _NewRequestForm extends ConsumerStatefulWidget {
-  final VoidCallback onSubmit;
+  final ValueChanged<Map<String, dynamic>?> onSubmit;
   const _NewRequestForm({required this.onSubmit});
   @override
   ConsumerState<_NewRequestForm> createState() => _NewRequestFormState();
@@ -136,7 +157,7 @@ class _NewRequestFormState extends ConsumerState<_NewRequestForm> {
     }
     setState(() => _submitting = true);
     try {
-      await ref.read(myAccountRepoProvider).requestCustody(
+      final r = await ref.read(myAccountRepoProvider).requestCustody(
             amount: amt,
             purpose: purpose,
             neededByDate: _neededBy != null
@@ -147,7 +168,8 @@ class _NewRequestFormState extends ConsumerState<_NewRequestForm> {
       _amount.clear();
       _purpose.clear();
       setState(() => _neededBy = null);
-      widget.onSubmit();
+      widget.onSubmit(
+          (r['request'] as Map?)?.cast<String, dynamic>());
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('تم إرسال الطلب للاعتماد.'),
       ));
@@ -177,6 +199,7 @@ class _NewRequestFormState extends ConsumerState<_NewRequestForm> {
                     textDirection: TextDirection.ltr,
                     child: TextField(
                       controller: _amount,
+                      textInputAction: TextInputAction.next,
                       keyboardType: const TextInputType.numberWithOptions(
                           decimal: true),
                       textAlign: TextAlign.left,
@@ -226,6 +249,7 @@ class _NewRequestFormState extends ConsumerState<_NewRequestForm> {
         const SizedBox(height: 4),
         TextField(
           controller: _purpose,
+          textInputAction: TextInputAction.done,
           decoration: const InputDecoration(
             hintText: 'مثلاً: مصاريف انتقال + إقامة لمشروع الفرع',
           ),
@@ -634,6 +658,7 @@ class _CustodyDetailSheetState
         _busy = false;
         _changed = true;
       });
+      bumpSurfaces([Surfaces.custody]);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('تم إرفاق صورة الإيصال بالبند.')));
     } catch (e) {
@@ -720,6 +745,7 @@ class _CustodyDetailSheetState
         _changed = true;
         _data = r;
       });
+      bumpSurfaces([Surfaces.custody, Surfaces.approvals]);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(receiptFailed
               ? 'حُفظ بند التسوية، وتعذّر رفع صورة الإيصال — جرّب تاني من نفس الشاشة.'

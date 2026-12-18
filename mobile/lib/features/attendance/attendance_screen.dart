@@ -12,7 +12,9 @@ import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/gradient_button.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../widgets/error_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 final _attendanceProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>(
@@ -27,6 +29,8 @@ class AttendanceScreen extends ConsumerStatefulWidget {
 
 class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
   bool _submitting = false;
+  // أ5 — merged check-in/out row shown instantly, no refetch.
+  Map<String, dynamic>? _mergedCheckin;
 
   // Track WHY GPS acquisition failed so we can show the user a
   // specific message instead of the generic "gps مطلوب" that
@@ -168,6 +172,12 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
           ? await repo.checkin(lat: loc.lat, lng: loc.lng)
           : await repo.checkout(lat: loc.lat, lng: loc.lng);
       final lateRecorded = r['late_recorded'] == true;
+      final row =
+          (r['checkin'] as Map?)?.cast<String, dynamic>();
+      if (mounted && row != null) {
+        setState(() => _mergedCheckin = row);
+      }
+      bumpSurfaces([Surfaces.attendance, Surfaces.myDay]);
       messenger.showSnackBar(SnackBar(
         content: Text(checkin
             ? (lateRecorded
@@ -175,7 +185,6 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                 : 'تم تسجيل الحضور.')
             : 'تم تسجيل الانصراف.'),
       ));
-      ref.invalidate(_attendanceProvider);
     } on ApiException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.userMessage)));
     } catch (e) {
@@ -196,7 +205,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
   Widget build(BuildContext context) {
     final async = ref.watch(_attendanceProvider);
     return async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const SkeletonList(rows: 4),
       error: (e, _) => Padding(
         padding: const EdgeInsets.all(16),
         // Item 15 — every error gets «حاول مرة أخرى».
@@ -206,9 +215,17 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
         ),
       ),
       data: (data) {
-        final checkins = (data['checkins'] as List?)
+        var checkins = (data['checkins'] as List?)
                 ?.cast<Map<String, dynamic>>() ??
-            const [];
+            const <Map<String, dynamic>>[];
+        if (_mergedCheckin != null) {
+          final merged = _mergedCheckin!;
+          final i =
+              checkins.indexWhere((c) => c['id'] == merged['id']);
+          checkins = i >= 0
+              ? ([...checkins]..[i] = {...checkins[i], ...merged})
+              : [merged, ...checkins];
+        }
         final todayHasCheckin = checkins.isNotEmpty &&
             checkins.first['check_in_time'] != null;
         final todayHasCheckout = checkins.isNotEmpty &&

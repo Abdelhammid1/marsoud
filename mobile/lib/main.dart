@@ -3,6 +3,8 @@
 // Loads env config, wires Riverpod, and hands off to MarsoudApp. Everything
 // interesting lives under lib/app/ (shell), lib/data/ (API), and
 // lib/features/ (screens).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -25,10 +27,13 @@ Future<void> main() async {
         ),
       );
   Env.assertConfigured();
-  // MARSOUD-MOBILE-TKT-05 (2026-08-18) — Firebase must be
-  // initialized before any FirebaseMessaging call. Best-effort:
-  // silently no-ops if google-services.json is missing so the
-  // app still starts on a dev machine.
-  await initializeFirebase();
   runApp(const ProviderScope(child: MarsoudApp()));
+  // MARSOUD-MOBILE-REALTIME-SCREENS-01 (plan ب5) — Firebase used
+  // to block the first frame. It is best-effort (silently no-ops
+  // without google-services.json) and PushService registration
+  // happens after login, so initialize it after the first frame
+  // instead of holding the splash on it.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(initializeFirebase());
+  });
 }

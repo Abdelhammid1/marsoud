@@ -9,20 +9,63 @@ import '../../data/api_client.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../widgets/error_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 final _schedulesProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
   return ref.watch(mobileExtrasRepoProvider).schedules();
 });
 
-class ScheduleScreen extends ConsumerWidget {
+class ScheduleScreen extends ConsumerStatefulWidget {
   const ScheduleScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ScheduleScreen> createState() => _ScheduleState();
+}
+
+class _ScheduleState extends ConsumerState<ScheduleScreen> {
+  // أ5 — optimistic toggle overlay (reversible): flips instantly
+  // after the confirm guard, rolls back if the server refuses.
+  final Map<Object?, Map<String, dynamic>> _overlay = {};
+
+  Future<void> _toggleOptimistic(Map<String, dynamic> s) async {
+    final id = s['id'];
+    final previous = _overlay[id];
+    setState(() => _overlay[id] = {
+          ...s,
+          'active': s['active'] != true,
+        });
+    try {
+      final r = await ref
+          .read(mobileExtrasRepoProvider)
+          .toggleSchedule((id as num).toInt());
+      final saved =
+          (r['schedule'] as Map?)?.cast<String, dynamic>();
+      if (mounted && saved != null) {
+        setState(() => _overlay[id] = saved);
+      }
+      bumpSurfaces([Surfaces.schedule, Surfaces.tasks]);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        if (previous == null) {
+          _overlay.remove(id);
+        } else {
+          _overlay[id] = previous;
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(arabicErrorMessage(e)),
+          backgroundColor: Colors.red.shade600));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final async = ref.watch(_schedulesProvider);
     return async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const SkeletonList(rows: 5),
       error: (e, _) => Padding(
         padding: const EdgeInsets.all(16),
         // Item 15 — every error gets «حاول مرة أخرى».
@@ -32,9 +75,11 @@ class ScheduleScreen extends ConsumerWidget {
         ),
       ),
       data: (data) {
-        final rows = (data['schedules'] as List?)
-                ?.cast<Map<String, dynamic>>() ??
-            const [];
+        final rows = ((data['schedules'] as List?)
+                    ?.cast<Map<String, dynamic>>() ??
+                const <Map<String, dynamic>>[])
+            .map((s) => {...s, ...?_overlay[s['id']]})
+            .toList();
         return RefreshIndicator(
           color: BrandColors.emerald600,
           onRefresh: () async => ref.invalidate(_schedulesProvider),
@@ -66,8 +111,7 @@ class ScheduleScreen extends ConsumerWidget {
                 for (final s in rows)
                     _ScheduleCard(
                       schedule: s,
-                      onChanged: () =>
-                          ref.invalidate(_schedulesProvider),
+                      onToggle: () => _toggleOptimistic(s),
                     ),
             ],
           ),
@@ -79,9 +123,9 @@ class ScheduleScreen extends ConsumerWidget {
 
 class _ScheduleCard extends ConsumerWidget {
   final Map<String, dynamic> schedule;
-  final VoidCallback onChanged;
+  final VoidCallback onToggle;
   const _ScheduleCard(
-      {required this.schedule, required this.onChanged});
+      {required this.schedule, required this.onToggle});
 
   Future<void> _open(BuildContext context, WidgetRef ref) async {
     final changed = await showModalBottomSheet<bool>(
@@ -93,7 +137,7 @@ class _ScheduleCard extends ConsumerWidget {
       ),
       builder: (_) => _ScheduleDetailSheet(schedule: schedule),
     );
-    if (changed == true) onChanged();
+    if (changed == true) onToggle();
   }
 
   @override
@@ -207,7 +251,7 @@ class _ScheduleDetailSheet extends ConsumerStatefulWidget {
 
 class _ScheduleDetailSheetState
     extends ConsumerState<_ScheduleDetailSheet> {
-  bool _busy = false;
+  final bool _busy = false;
   String? _error;
 
   Future<void> _toggle() async {
@@ -237,20 +281,9 @@ class _ScheduleDetailSheetState
       ),
     );
     if (ok != true || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      await ref
-          .read(mobileExtrasRepoProvider)
-          .toggleSchedule((s['id'] as num).toInt());
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = arabicErrorMessage(e);
-        });
-      }
-    }
+    // Confirm guard passed; the list flips optimistically and
+    // rolls back on refusal (أ5).
+    Navigator.of(context).pop(true);
   }
 
   @override

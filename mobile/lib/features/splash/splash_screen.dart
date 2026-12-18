@@ -42,11 +42,14 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       if (_checked) return;
       _checked = true;
       // Only lock the app when a session actually exists — a
-      // logged-out user hits /login, not /lock.  The auth notifier
-      // fires _restore() from its own constructor; wait a tick so
-      // the state reflects it.
-      await Future.delayed(const Duration(milliseconds: 50));
-      final session = ref.read(authProvider).valueOrNull;
+      // logged-out user hits /login, not /lock. Wait for the
+      // restore to actually finish (no fixed splash delay, ب5).
+      var auth = ref.read(authProvider);
+      while (auth.isLoading && mounted) {
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+        auth = ref.read(authProvider);
+      }
+      final session = auth.valueOrNull;
       if (session == null) return;
       final bio = ref.read(biometricServiceProvider);
       final enabled = await bio.isEnabled();

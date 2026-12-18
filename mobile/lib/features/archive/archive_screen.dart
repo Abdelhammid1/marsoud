@@ -7,18 +7,29 @@ import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../widgets/error_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 final _archiveProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
     (ref) => ref.watch(myAccountRepoProvider).archive());
 
-class ArchiveScreen extends ConsumerWidget {
+class ArchiveScreen extends ConsumerStatefulWidget {
   const ArchiveScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ArchiveScreen> createState() => _ArchiveState();
+}
+
+class _ArchiveState extends ConsumerState<ArchiveScreen> {
+  // أ5 — optimistic restore: the row leaves instantly and
+  // comes back only if the server refuses.
+  final Set<Object?> _restoredIds = {};
+
+  @override
+  Widget build(BuildContext context) {
     final async = ref.watch(_archiveProvider);
     return async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const SkeletonList(rows: 5),
       error: (e, _) => Padding(
         padding: const EdgeInsets.all(16),
         // Item 15 — every error gets «حاول مرة أخرى».
@@ -28,9 +39,11 @@ class ArchiveScreen extends ConsumerWidget {
         ),
       ),
       data: (data) {
-        final tasks = (data['tasks'] as List?)
-                ?.cast<Map<String, dynamic>>() ??
-            const [];
+        final tasks = ((data['tasks'] as List?)
+                    ?.cast<Map<String, dynamic>>() ??
+                const <Map<String, dynamic>>[])
+            .where((t) => !_restoredIds.contains(t['id']))
+            .toList();
         return RefreshIndicator(
           color: BrandColors.emerald600,
           onRefresh: () async => ref.invalidate(_archiveProvider),
@@ -57,16 +70,23 @@ class ArchiveScreen extends ConsumerWidget {
                               onRestore: () async {
                                 final messenger =
                                     ScaffoldMessenger.of(context);
+                                setState(
+                                    () => _restoredIds.add(t['id']));
                                 try {
                                   await ref
                                       .read(myAccountRepoProvider)
                                       .restoreArchived(t['id'] as int);
-                                  ref.invalidate(_archiveProvider);
+                                  bumpSurfaces([Surfaces.archive,
+                                      Surfaces.tasks, Surfaces.myDay]);
                                   messenger.showSnackBar(SnackBar(
                                     content: Text(
-                                        '↩ تم استعادة: ${t['title'] ?? ''}'),
+                                        'تم استعادة: ${t['title'] ?? ''}'),
                                   ));
                                 } on ApiException catch (e) {
+                                  if (mounted) {
+                                    setState(() =>
+                                        _restoredIds.remove(t['id']));
+                                  }
                                   messenger.showSnackBar(
                                     SnackBar(content: Text(e.userMessage)),
                                   );
@@ -92,10 +112,8 @@ class _ArchivedTaskRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final status = t['status'];
     final statusLabel = enumLabelAr(status);
-    final archivedRaw = t['archived_at']?.toString() ?? '';
-    final archivedAt = archivedRaw.length >= 16
-        ? archivedRaw.substring(0, 16)
-        : textOr(archivedRaw, '—');
+    // Relative Arabic time (UTC-aware), never a raw timestamp.
+    final archivedAt = relativeDateTimeAr(t['archived_at']);
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(14),
@@ -121,7 +139,7 @@ class _ArchivedTaskRow extends StatelessWidget {
               StatusBadge.draft(statusLabel),
               const SizedBox(width: 8),
               Text(
-                archivedAt.replaceAll('T', ' '),
+                archivedAt.isEmpty ? '—' : archivedAt,
                 style: const TextStyle(
                   color: BrandColors.slate500,
                   fontSize: 11,

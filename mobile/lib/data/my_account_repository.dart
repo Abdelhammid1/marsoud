@@ -90,38 +90,43 @@ class MyAccountRepository {
       (await _api.get('/api/v1/my/daily-reports/$id'))
           as Map<String, dynamic>;
 
-  Future<void> submitDailyReport(int id) async {
-    await _api.post('/api/v1/my/daily-reports/$id/submit');
-  }
+  Future<Map<String, dynamic>> submitDailyReport(int id,
+          {String? notes}) async =>
+      (await _api.post('/api/v1/my/daily-reports/$id/submit',
+          body: {
+            'confirm': true,
+            if (notes != null) 'employee_notes': notes,
+          })) as Map<String, dynamic>;
 
-  Future<void> saveDailyReportNotes(int id, String notes) async {
-    await _api.post('/api/v1/my/daily-reports/$id/notes',
-        body: {'employee_notes': notes});
-  }
+  Future<Map<String, dynamic>> saveDailyReportNotes(
+          int id, String notes) async =>
+      (await _api.post('/api/v1/my/daily-reports/$id/notes',
+          body: {'employee_notes': notes}))
+          as Map<String, dynamic>;
 
   // ─── My archive ────────────────────────────────────────────────
   Future<Map<String, dynamic>> archive() async =>
       (await _api.get('/api/v1/my/archive')) as Map<String, dynamic>;
 
-  Future<void> restoreArchived(int taskId) async {
-    await _api.post('/api/v1/my/archive/$taskId/restore');
-  }
+  Future<Map<String, dynamic>> restoreArchived(int taskId) async =>
+      (await _api.post('/api/v1/my/archive/$taskId/restore')
+          as Map<String, dynamic>?) ??
+      const {};
 
   // ─── Cash custody ──────────────────────────────────────────────
   Future<Map<String, dynamic>> custody() async =>
       (await _api.get('/api/v1/my/custody')) as Map<String, dynamic>;
 
-  Future<void> requestCustody({
+  Future<Map<String, dynamic>> requestCustody({
     required num amount,
     required String purpose,
     String? neededByDate,
-  }) async {
-    await _api.post('/api/v1/my/custody/request', body: {
-      'amount': amount,
-      'purpose': purpose,
-      if (neededByDate != null) 'needed_by_date': neededByDate,
-    });
-  }
+  }) async =>
+      (await _api.post('/api/v1/my/custody/request', body: {
+        'amount': amount,
+        'purpose': purpose,
+        if (neededByDate != null) 'needed_by_date': neededByDate,
+      })) as Map<String, dynamic>;
 
   // MARSOUD-MOBILE-UX18-01 (item 9) — settle my custody from
   // mobile: detail + lines + expense accounts, add a line

@@ -6,6 +6,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
+import 'realtime_surfaces.dart';
 import 'auth_state.dart';
 
 class InvoicesRepository {
@@ -55,6 +56,10 @@ class InvoicesRepository {
           // call after the user confirms the summary dialog.
           'confirm': true,
         });
+    // The detail screen bumps 'invoices' with the merged brief
+    // so the list updates its row without a refetch.
+    bumpSurfaces(
+        [Surfaces.customers, Surfaces.myDay, Surfaces.badges]);
     return v as Map<String, dynamic>;
   }
 
@@ -75,6 +80,23 @@ class InvoicesRepository {
           int invoiceId, Map<String, dynamic> body) async =>
       (await _api.putOnlineOnly('/api/v1/invoices/$invoiceId',
           body: body)) as Map<String, dynamic>;
+
+  /// أ5 — «حفظ وإرسال» a draft in ONE request (PUT with
+  /// send+confirm). Safe fallback: an older server that ignores
+  /// `send` returns sent:false, and only then do we call the
+  /// guarded /send endpoint — never a double send.
+  Future<Map<String, dynamic>> updateAndSendDraft(
+      int invoiceId, Map<String, dynamic> body,
+      {bool emailCustomer = true}) async {
+    final r = await updateDraft(invoiceId, {
+      ...body,
+      'send': true,
+      'confirm': true,
+      'email_customer': emailCustomer,
+    });
+    if (r['sent'] == true) return r;
+    return sendDraft(invoiceId, emailCustomer: emailCustomer);
+  }
 
   Future<Map<String, dynamic>> sendDraft(int invoiceId,
           {bool emailCustomer = true}) async =>

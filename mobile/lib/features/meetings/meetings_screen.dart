@@ -9,7 +9,9 @@ import '../../data/api_client.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../widgets/error_card.dart';
+import '../../widgets/ux_helpers.dart';
 import 'package:go_router/go_router.dart';
 
 final _meetingsProvider =
@@ -17,10 +19,39 @@ final _meetingsProvider =
   return ref.watch(mobileExtrasRepoProvider).meetings(days: 30);
 });
 
-class MeetingsScreen extends ConsumerWidget {
+class MeetingsScreen extends ConsumerStatefulWidget {
   const MeetingsScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MeetingsScreen> createState() => _MeetingsState();
+}
+
+class _MeetingsState extends ConsumerState<MeetingsScreen> {
+  // أ5 — local overlay: created/edited meetings merge in,
+  // cancelled ones leave, with no refetch.
+  final Map<Object?, Map<String, dynamic>> _overlay = {};
+  final Set<Object?> _removedIds = {};
+  final List<Map<String, dynamic>> _added = [];
+
+  void _applyResult(Map<String, dynamic>? result) {
+    if (result == null) return;
+    setState(() {
+      final cancelled = result['cancelled_id'];
+      if (cancelled != null) _removedIds.add(cancelled);
+      final meeting =
+          (result['meeting'] as Map?)?.cast<String, dynamic>();
+      if (meeting != null) {
+        _overlay[meeting['id']] = meeting;
+        if (result['created'] == true &&
+            !_added.any((m) => m['id'] == meeting['id'])) {
+          _added.add(meeting);
+        }
+      }
+    });
+    bumpSurfaces([Surfaces.meetings, Surfaces.myDay, Surfaces.badges]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final async = ref.watch(_meetingsProvider);
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
@@ -31,7 +62,7 @@ class MeetingsScreen extends ConsumerWidget {
         foregroundColor: Colors.white,
       ),
       body: async.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const SkeletonList(rows: 5),
         error: (e, _) => Padding(
         padding: const EdgeInsets.all(16),
         // Item 15 — every error gets «حاول مرة أخرى».
@@ -41,9 +72,19 @@ class MeetingsScreen extends ConsumerWidget {
         ),
       ),
         data: (data) {
-          final meetings = (data['meetings'] as List?)
+          final base = (data['meetings'] as List?)
                   ?.cast<Map<String, dynamic>>() ??
-              const [];
+              const <Map<String, dynamic>>[];
+          final meetings = [
+            for (final m in base)
+              if (!_removedIds.contains(m['id']))
+                {...m, ...?_overlay[m['id']]},
+            for (final m in _added)
+              if (!base.any((b) => b['id'] == m['id']) &&
+                  !_removedIds.contains(m['id']))
+                m,
+          ]..sort((a, b) => '${a['starts_at']}'
+              .compareTo('${b['starts_at']}'));
           return RefreshIndicator(
             color: BrandColors.emerald600,
             onRefresh: () async => ref.invalidate(_meetingsProvider),
@@ -83,8 +124,7 @@ class MeetingsScreen extends ConsumerWidget {
                       for (final m in rows)
                         _MeetingCard(
                           meeting: m,
-                          onChanged: () =>
-                              ref.invalidate(_meetingsProvider),
+                          onChanged: _applyResult,
                         ),
                     ],
               ],
@@ -119,19 +159,17 @@ class MeetingsScreen extends ConsumerWidget {
   }
 
   void _openCreateSheet(BuildContext context, WidgetRef ref) {
-    showModalBottomSheet(
+    showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => _CreateMeetingSheet(
-        onCreated: () => ref.invalidate(_meetingsProvider),
-      ),
-    );
+      builder: (_) => const _CreateMeetingSheet(),
+    ).then(_applyResult);
   }
 }
 
 class _MeetingCard extends ConsumerWidget {
   final Map<String, dynamic> meeting;
-  final VoidCallback onChanged;
+  final ValueChanged<Map<String, dynamic>?> onChanged;
   const _MeetingCard(
       {required this.meeting, required this.onChanged});
 
@@ -141,7 +179,7 @@ class _MeetingCard extends ConsumerWidget {
       context.push('/leads/$leadId');
       return;
     }
-    final changed = await showModalBottomSheet<bool>(
+    final changed = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
@@ -150,7 +188,7 @@ class _MeetingCard extends ConsumerWidget {
       ),
       builder: (_) => _MeetingDetailSheet(meeting: meeting),
     );
-    if (changed == true) onChanged();
+    onChanged(changed);
   }
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -258,7 +296,7 @@ class _MeetingDetailSheetState
       _error = null;
     });
     try {
-      await ref.read(mobileExtrasRepoProvider).updateMeeting(
+      final r = await ref.read(mobileExtrasRepoProvider).updateMeeting(
             (widget.meeting['id'] as num).toInt(),
             title: _title.text.trim(),
             startsAt: _startsAt!.toIso8601String(),
@@ -266,7 +304,7 @@ class _MeetingDetailSheetState
             description:
                 textOr(widget.meeting['description'], ''),
           );
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) Navigator.of(context).pop(r);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -301,10 +339,10 @@ class _MeetingDetailSheetState
     if (ok != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      await ref
+      final r = await ref
           .read(mobileExtrasRepoProvider)
           .cancelMeeting((widget.meeting['id'] as num).toInt());
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) Navigator.of(context).pop(r);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -345,12 +383,14 @@ class _MeetingDetailSheetState
             const SizedBox(height: 14),
             TextField(
               controller: _title,
+              textInputAction: TextInputAction.next,
               decoration:
                   const InputDecoration(labelText: 'عنوان الاجتماع *'),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _location,
+              textInputAction: TextInputAction.done,
               decoration: const InputDecoration(labelText: 'المكان'),
             ),
             const SizedBox(height: 10),
@@ -396,8 +436,7 @@ class _MeetingDetailSheetState
 }
 
 class _CreateMeetingSheet extends ConsumerStatefulWidget {
-  final VoidCallback onCreated;
-  const _CreateMeetingSheet({required this.onCreated});
+  const _CreateMeetingSheet();
   @override
   ConsumerState<_CreateMeetingSheet> createState() =>
       _CreateMeetingSheetState();
@@ -433,11 +472,13 @@ class _CreateMeetingSheetState extends ConsumerState<_CreateMeetingSheet> {
           const SizedBox(height: 12),
           TextField(
             controller: _title,
+            textInputAction: TextInputAction.next,
             decoration: const InputDecoration(labelText: 'العنوان *'),
           ),
           const SizedBox(height: 8),
           TextField(
             controller: _location,
+            textInputAction: TextInputAction.done,
             decoration: const InputDecoration(labelText: 'المكان'),
           ),
           const SizedBox(height: 8),
@@ -491,14 +532,15 @@ class _CreateMeetingSheetState extends ConsumerState<_CreateMeetingSheet> {
     setState(() => _submitting = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await ref.read(mobileExtrasRepoProvider).createMeeting(
+      final r = await ref.read(mobileExtrasRepoProvider).createMeeting(
         title: _title.text.trim(),
         startsAt: _startsAt!.toIso8601String(),
         location: _location.text.trim().isEmpty
             ? null : _location.text.trim(),
       );
-      widget.onCreated();
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) {
+        Navigator.of(context).pop({...r, 'created': true});
+      }
     } on ApiException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {

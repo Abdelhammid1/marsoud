@@ -15,6 +15,7 @@ import '../../app/theme.dart';
 import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/approvals_reports_repository.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
 import '../../widgets/ux_helpers.dart';
@@ -529,6 +530,15 @@ class _ApprovalDetailState
                     : null,
           );
       if (!mounted) return;
+      // أ5 — decision already merges locally (inbox row leaves,
+      // next opens); bump badges/myDay/approvals so every other
+      // surface reflects it instantly. No optimistic decision:
+      // financial approvals wait for the server behind the guard.
+      bumpSurfaces([Surfaces.approvals, Surfaces.myDay,
+          Surfaces.badges, Surfaces.custody],
+          detail: {
+            'decided': '${widget.type}/${widget.approvalId}',
+          });
       final next = result['next'] == null
           ? null
           : _map(result['next']);
