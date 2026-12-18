@@ -139,7 +139,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
     // this device must never see the previous user's cached reads
     // or queued actions. (Key isolation already prevents reads;
     // this wipes the data itself.)
-    final previous = state.value;
+    final previous = state.valueOrNull;
     if (previous != null && previous.user.id != s.user.id) {
       await OfflineCache.clearAll();
     }
@@ -157,7 +157,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
   }
 
   Future<void> switchCompany(int cid) async {
-    final cur = state.value;
+    final cur = state.valueOrNull;
     if (cur == null) return;
     // MARSOUD-MOBILE-OFFLINE-01 — switching company wipes all
     // offline cache + queued actions: nothing from the previous
@@ -193,7 +193,7 @@ final authProvider =
 final apiClientProvider = Provider<ApiClient>((ref) {
   late final ApiClient client;
   Future<void> refreshPending() async {
-    final session = ref.read(authProvider).value;
+    final session = ref.read(authProvider).valueOrNull;
     if (session == null || session.activeCompanyId == null) {
       ref.read(offlineStatusProvider.notifier).setPending(0);
       return;
@@ -204,9 +204,9 @@ final apiClientProvider = Provider<ApiClient>((ref) {
   }
 
   client = ApiClient(
-    readToken: () => ref.read(authProvider).value?.token,
-    readCompanyId: () => ref.read(authProvider).value?.activeCompanyId,
-    readUserId: () => ref.read(authProvider).value?.user.id,
+    readToken: () => ref.read(authProvider).valueOrNull?.token,
+    readCompanyId: () => ref.read(authProvider).valueOrNull?.activeCompanyId,
+    readUserId: () => ref.read(authProvider).valueOrNull?.user.id,
     onUnauthorized: () {
       // 401 → nuke session and let the router bounce to /login.
       ref.read(authProvider.notifier).clear();
@@ -217,7 +217,7 @@ final apiClientProvider = Provider<ApiClient>((ref) {
     // (server idempotency makes the flush retry-safe).
     onOnline: () {
       ref.read(offlineStatusProvider.notifier).markOnline();
-      final session = ref.read(authProvider).value;
+      final session = ref.read(authProvider).valueOrNull;
       if (session == null || session.activeCompanyId == null) return;
       OfflineQueue.flush(
               client, session.user.id, session.activeCompanyId!)

@@ -122,7 +122,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final session = ref.watch(authProvider).value;
+    final session = ref.watch(authProvider).valueOrNull;
     if (session == null) {
       return const Scaffold(
         body: Center(child: CircularProgressIndicator()),
@@ -197,7 +197,7 @@ class _BottomNav extends ConsumerWidget {
     // الرئيسية / واتساب / العقود / الفواتير / المزيد. Module tabs
     // appear only when the server access map (permission + plan)
     // allows them; while it loads, home + more stay reachable.
-    final caps = ref.watch(capabilitiesProvider).value;
+    final caps = ref.watch(capabilitiesProvider).valueOrNull;
     final items = <(String, IconData, IconData, String)>[
       ('الرئيسية', Icons.home_outlined, Icons.home, '/dashboard'),
       if (caps?.can('whatsapp') ?? false)

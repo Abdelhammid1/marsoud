@@ -50,7 +50,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: _AuthChangeNotifier(ref),
     redirect: (context, state) {
       final loc = state.matchedLocation;
-      final session = auth.value;
+      final session = auth.valueOrNull;
       final loading = auth.isLoading;
       if (loading) return loc == '/splash' ? null : '/splash';
       final loggedIn = session != null;

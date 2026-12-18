@@ -46,7 +46,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       // fires _restore() from its own constructor; wait a tick so
       // the state reflects it.
       await Future.delayed(const Duration(milliseconds: 50));
-      final session = ref.read(authProvider).value;
+      final session = ref.read(authProvider).valueOrNull;
       if (session == null) return;
       final bio = ref.read(biometricServiceProvider);
       final enabled = await bio.isEnabled();
