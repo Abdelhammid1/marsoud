@@ -670,6 +670,7 @@ class _LeadCard extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('فتح واتساب؟'),
         content: Text(
             'سيُفتح واتساب مع «${textOr(lead['client_name'], 'العميل المحتمل')}». '
