@@ -64,12 +64,12 @@ const _employeeDrawer = <_DrawerSection>[
   _DrawerSection(
     label: 'حسابي', icon: Icons.person_outline,
     children: [
-      _DrawerLink('نظرة عامة', '', '/home'),
-      _DrawerLink('طلباتي', '', '/requests'),
-      _DrawerLink('تقاريري اليومية', '', '/daily-reports'),
-      _DrawerLink('عهدتي النقدية', '', '/custody'),
-      _DrawerLink('عهدي العينية', '', '/items'),
-      _DrawerLink('ملفاتي', '', '/files'),
+      _DrawerLink('نظرة عامة', Icons.dashboard_outlined, '/home'),
+      _DrawerLink('طلباتي', Icons.assignment_outlined, '/requests'),
+      _DrawerLink('تقاريري اليومية', Icons.today_outlined, '/daily-reports'),
+      _DrawerLink('عهدتي النقدية', Icons.payments_outlined, '/custody'),
+      _DrawerLink('عهدي العينية', Icons.inventory_2_outlined, '/items'),
+      _DrawerLink('ملفاتي', Icons.folder_outlined, '/files'),
     ],
   ),
   _DrawerSection(label: 'إدارة علاقات العملاء CRM', icon: Icons.people_outline, route: '/crm'),
@@ -86,8 +86,8 @@ const _employeeDrawer = <_DrawerSection>[
   _DrawerSection(
     label: 'المهام', icon: Icons.check_circle_outline,
     children: [
-      _DrawerLink('كل المهام', '', '/tasks'),
-      _DrawerLink('أرشيفي', '', '/archive'),
+      _DrawerLink('كل المهام', Icons.check_circle_outline, '/tasks'),
+      _DrawerLink('أرشيفي', Icons.archive_outlined, '/archive'),
     ],
   ),
   _DrawerSection(label: 'المشاريع', icon: Icons.folder_outlined, route: '/projects'),
