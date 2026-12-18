@@ -25,6 +25,7 @@ import '../../data/mobile_extras_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 Widget _page(List<Widget> children) => ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
@@ -130,18 +131,46 @@ class CustomersScreen extends ConsumerStatefulWidget {
 
 class _CustomersState extends ConsumerState<CustomersScreen> {
   String _q = '';
+  Map<String, dynamic>? _lastData;
+  final List<Map<String, dynamic>> _extra = [];
+  bool _loadingMore = false;
+
+  Future<void> _loadMore(int shown) async {
+    if (_loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final r = await ref
+          .read(crmRepoProvider)
+          .customers(q: _q, offset: shown);
+      final rows = (r['customers'] as List?)
+              ?.cast<Map<String, dynamic>>() ??
+          const [];
+      if (mounted) setState(() => _extra.addAll(rows));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(arabicErrorMessage(e)),
+            backgroundColor: Colors.red.shade600));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final async = ref.watch(_customersProvider(_q));
+    if (async.hasValue) _lastData = async.value;
+    final data = async.valueOrNull ?? _lastData;
     return _page([
+      RefreshingBar(visible: async.isLoading && data != null),
       _title('العملاء', 'عملاء شركتك الفعليون وأرصدتهم الحالية.'),
-      TextField(
-        decoration: const InputDecoration(
-          hintText: 'ابحث بالاسم أو الهاتف أو البريد',
-          prefixIcon: Icon(Icons.search),
-        ),
-        onSubmitted: (v) => setState(() => _q = v.trim()),
-        textInputAction: TextInputAction.search,
+      InstantSearchField(
+        hint: 'ابحث بالاسم أو الهاتف أو البريد',
+        onSearch: (v) => setState(() {
+          _q = v;
+          _extra.clear();
+        }),
       ),
       const SizedBox(height: 12),
       FilledButton.icon(
@@ -155,15 +184,14 @@ class _CustomersState extends ConsumerState<CustomersScreen> {
         label: const Text('عميل جديد'),
       ),
       const SizedBox(height: 14),
-      async.when(
-        loading: () => const Padding(
-          padding: EdgeInsets.symmetric(vertical: 36),
-          child: Center(child: CircularProgressIndicator()),
-        ),
-        error: (e, _) => SectionCard(
+      if (data == null && async.isLoading)
+        const SkeletonList(rows: 5)
+      else if (data == null && async.hasError)
+        SectionCard(
           icon: Icons.lock_outline,
           title: 'العملاء غير متاحين لحسابك الآن',
-          subtitle: e is ApiException && e.status == 403
+          subtitle: async.error is ApiException &&
+                  (async.error as ApiException).status == 403
               ? 'صلاحيتك أو باقة شركتك لا تشمل عرض العملاء. اطلب تفعيلها من مدير الشركة.'
               : 'تعذّر تحميل العملاء. اسحب للأسفل للمحاولة مرة أخرى.',
           child: ModuleCard(
@@ -172,11 +200,16 @@ class _CustomersState extends ConsumerState<CustomersScreen> {
             subtitle: 'تابع الليدز والمتابعات المتاحة لك',
             onTap: () => context.go('/leads'),
           ),
-        ),
-        data: (m) {
-          final rows = (m['customers'] as List?)
+        )
+      else
+        Builder(builder: (context) {
+          final m = data!;
+          final baseRows = (m['customers'] as List?)
                   ?.cast<Map<String, dynamic>>() ??
-              const [];
+              const <Map<String, dynamic>>[];
+          final rows = [...baseRows, ..._extra];
+          final total =
+              (m['total'] as num?)?.toInt() ?? rows.length;
           if (rows.isEmpty) {
             return SectionCard(
               icon: Icons.people_outline,
@@ -201,10 +234,15 @@ class _CustomersState extends ConsumerState<CustomersScreen> {
                 _CustomerCard(customer: c),
                 _gap(),
               ],
+              LoadMoreFooter(
+                shown: rows.length,
+                total: total,
+                loading: _loadingMore,
+                onLoadMore: () => _loadMore(rows.length),
+              ),
             ],
           );
-        },
-      ),
+        }),
     ]);
   }
 }

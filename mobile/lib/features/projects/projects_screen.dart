@@ -8,33 +8,90 @@ import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
-final _projectsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
-    (ref) => ref.watch(myAccountRepoProvider).projects());
+// MARSOUD-MOBILE-UX18-01 (items 1+2+4) — instant search,
+// previous data stays during refresh, load-more paging.
+final _projectsProvider = FutureProvider.autoDispose
+    .family<Map<String, dynamic>, String>(
+        (ref, q) => ref.watch(myAccountRepoProvider).projects(q: q));
 
-class ProjectsScreen extends ConsumerWidget {
+class ProjectsScreen extends ConsumerStatefulWidget {
   const ProjectsScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final async = ref.watch(_projectsProvider);
-    return async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(arabicErrorMessage(e)),
-        ),
-      ),
-      data: (data) {
-        final projects = (data['projects'] as List?)
+  ConsumerState<ProjectsScreen> createState() => _ProjectsState();
+}
+
+class _ProjectsState extends ConsumerState<ProjectsScreen> {
+  String _q = '';
+  Map<String, dynamic>? _lastData;
+  final List<Map<String, dynamic>> _extra = [];
+  bool _loadingMore = false;
+
+  Future<void> _loadMore(int shown) async {
+    if (_loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final r = await ref
+          .read(myAccountRepoProvider)
+          .projects(q: _q, offset: shown);
+      final rows = (r['projects'] as List?)
+              ?.cast<Map<String, dynamic>>() ??
+          const [];
+      if (mounted) setState(() => _extra.addAll(rows));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(arabicErrorMessage(e)),
+            backgroundColor: Colors.red.shade600));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final async = ref.watch(_projectsProvider(_q));
+    if (async.hasValue) _lastData = async.value;
+    final data = async.valueOrNull ?? _lastData;
+    if (data == null) {
+      if (async.hasError) {
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(arabicErrorMessage(async.error!)),
+          ),
+        );
+      }
+      return const SkeletonList();
+    }
+    {
+        final baseProjects = (data['projects'] as List?)
                 ?.cast<Map<String, dynamic>>() ??
-            const [];
+            const <Map<String, dynamic>>[];
+        final projects = [...baseProjects, ..._extra];
+        final total =
+            (data['total'] as num?)?.toInt() ?? projects.length;
         return RefreshIndicator(
           color: BrandColors.emerald600,
-          onRefresh: () async => ref.invalidate(_projectsProvider),
+          onRefresh: () async {
+            setState(() => _extra.clear());
+            ref.invalidate(_projectsProvider(_q));
+          },
           child: ListView(
+            key: const PageStorageKey('projects-list'),
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
+              RefreshingBar(visible: async.isLoading),
+              InstantSearchField(
+                hint: 'ابحث في المشاريع…',
+                onSearch: (v) => setState(() {
+                  _q = v;
+                  _extra.clear();
+                }),
+              ),
+              const SizedBox(height: 12),
               SectionCard(
                 icon: Icons.folder_outlined,
                 title: 'المشاريع',
@@ -52,11 +109,16 @@ class ProjectsScreen extends ConsumerWidget {
                         ],
                       ),
               ),
+              LoadMoreFooter(
+                shown: projects.length,
+                total: total,
+                loading: _loadingMore,
+                onLoadMore: () => _loadMore(projects.length),
+              ),
             ],
           ),
         );
-      },
-    );
+    }
   }
 }
 

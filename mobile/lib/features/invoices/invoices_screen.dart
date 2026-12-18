@@ -17,6 +17,7 @@ import '../../data/invoices_repository.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 String _money(Object? v, String? currency) =>
     moneyAr(v, currency, alwaysDecimals: true);
@@ -103,8 +104,11 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
   String _filter = 'all';
   String _q = '';
   bool _loading = true;
+  bool _hasData = false;
+  bool _loadingMore = false;
   Object? _error;
   Map<String, dynamic> _data = const {};
+  final List<Map<String, dynamic>> _extra = [];
 
   @override
   void initState() {
@@ -116,6 +120,7 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _extra.clear();
     });
     try {
       final data = await ref.read(invoicesRepoProvider).invoices(
@@ -126,6 +131,7 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
       if (!mounted) return;
       setState(() {
         _data = data;
+        _hasData = true;
         _loading = false;
       });
     } catch (e) {
@@ -134,6 +140,31 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
         _error = e;
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _loadMore(int shown) async {
+    if (_loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final data = await ref.read(invoicesRepoProvider).invoices(
+            filter: _filter,
+            q: _q,
+            customerId: widget.customerId,
+            offset: shown,
+          );
+      if (!mounted) return;
+      setState(() => _extra.addAll(
+          ((data['invoices'] as List?) ?? const [])
+              .cast<Map<String, dynamic>>()));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(arabicErrorMessage(e)),
+            backgroundColor: Colors.red.shade600));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
     }
   }
 
@@ -272,13 +303,19 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
   Widget build(BuildContext context) {
     final counts =
         ((_data['filter_counts'] as Map?) ?? const {}).cast<String, dynamic>();
-    final rows = ((_data['invoices'] as List?) ?? const [])
-        .cast<Map<String, dynamic>>();
+    final rows = [
+      ...((_data['invoices'] as List?) ?? const [])
+          .cast<Map<String, dynamic>>(),
+      ..._extra,
+    ];
+    final total = (_data['total'] as num?)?.toInt() ?? rows.length;
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
+        key: const PageStorageKey('invoices-list'),
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
         children: [
+          RefreshingBar(visible: _loading && _hasData),
           _title('الفواتير',
               'متابعة الإصدار والتحصيل والترحيل. الفاتورة المرسلة لا تُرحّل محاسبيًا إلا عند أول دفعة.'),
           FilledButton.icon(
@@ -290,20 +327,16 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
             label: const Text('فاتورة جديدة'),
           ),
           const SizedBox(height: 14),
-          if (_error == null && !_loading) ...[
+          if (_hasData) ...[
             _summaryCard(),
             const SizedBox(height: 14),
           ],
-          TextField(
-            decoration: const InputDecoration(
-              hintText: 'ابحث برقم الفاتورة أو اسم العميل',
-              prefixIcon: Icon(Icons.search),
-            ),
-            onSubmitted: (v) {
-              _q = v.trim();
+          InstantSearchField(
+            hint: 'ابحث برقم الفاتورة أو اسم العميل',
+            onSearch: (v) {
+              _q = v;
               _load();
             },
-            textInputAction: TextInputAction.search,
           ),
           const SizedBox(height: 12),
           SizedBox(
@@ -339,12 +372,9 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 36),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_error != null)
+          if (_loading && !_hasData)
+            const SkeletonList(rows: 5)
+          else if (_error != null && !_hasData)
             SectionCard(
               icon: Icons.lock_outline,
               title: 'الفواتير غير متاحة لحسابك الآن',
@@ -373,11 +403,18 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
                 onTap: () => context.go('/customers'),
               ),
             )
-          else
+          else ...[
             for (final inv in rows) ...[
               _invoiceCard(inv),
               const SizedBox(height: 10),
             ],
+            LoadMoreFooter(
+              shown: rows.length,
+              total: total,
+              loading: _loadingMore,
+              onLoadMore: () => _loadMore(rows.length),
+            ),
+          ],
                   ],
       ),
     );
@@ -395,6 +432,7 @@ class InvoiceDetailScreen extends ConsumerStatefulWidget {
 
 class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
   bool _loading = true;
+  bool _hasData = false;
   Object? _error;
   Map<String, dynamic> _inv = const {};
 
@@ -742,8 +780,8 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+    if (_loading && !_hasData) {
+      return const SkeletonList(rows: 5);
     }
     if (_error != null) {
       return ListView(

@@ -17,6 +17,7 @@ import '../../data/api_client.dart';
 import '../../data/approvals_reports_repository.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 Map<String, dynamic> _map(Object? v) =>
     (v as Map?)?.cast<String, dynamic>() ?? const {};
@@ -79,8 +80,11 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
   String _type = 'all';
   String _q = '';
   bool _loading = true;
+  bool _hasData = false;
+  bool _loadingMore = false;
   Object? _error;
   Map<String, dynamic> _data = const {};
+  final List<Map<String, dynamic>> _extra = [];
 
   @override
   void initState() {
@@ -92,6 +96,7 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _extra.clear();
     });
     try {
       final data = await ref
@@ -100,6 +105,7 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
       if (!mounted) return;
       setState(() {
         _data = data;
+        _hasData = true;
         _loading = false;
       });
     } catch (e) {
@@ -111,16 +117,38 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
     }
   }
 
+  Future<void> _loadMore(int shown) async {
+    if (_loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final data = await ref
+          .read(approvalsReportsRepoProvider)
+          .approvals(type: _type, q: _q, offset: shown);
+      if (!mounted) return;
+      setState(() => _extra.addAll(_maps(data['approvals'])));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(arabicErrorMessage(e)),
+            backgroundColor: Colors.red.shade600));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final types = _map(_data['types']);
-    final items = _maps(_data['approvals']);
+    final items = [..._maps(_data['approvals']), ..._extra];
     final total = (_data['total'] as num?)?.toInt() ?? 0;
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
+        key: const PageStorageKey('approvals-list'),
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
         children: [
+          RefreshingBar(visible: _loading && _hasData),
           _title('الموافقات',
               'كل ما ينتظر قرارك فعلًا حسب صلاحيتك: إجازات واستئذان وسلف وعهد وطلبات شراء.'),
           Container(
@@ -160,14 +188,10 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          TextField(
-            decoration: const InputDecoration(
-              hintText: 'ابحث باسم الموظف أو الطلب',
-              prefixIcon: Icon(Icons.search),
-            ),
-            textInputAction: TextInputAction.search,
-            onSubmitted: (v) {
-              _q = v.trim();
+          InstantSearchField(
+            hint: 'ابحث باسم الموظف أو الطلب',
+            onSearch: (v) {
+              _q = v;
               _load();
             },
           ),
@@ -201,12 +225,9 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 36),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_error != null)
+          if (_loading && !_hasData)
+            const SkeletonList(rows: 5)
+          else if (_error != null && !_hasData)
             SectionCard(
               icon: Icons.lock_outline,
               title: 'الموافقات غير متاحة لحسابك الآن',
@@ -250,7 +271,14 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
               ),
               const SizedBox(height: 10),
             ],
-                  ],
+          if (items.isNotEmpty)
+            LoadMoreFooter(
+              shown: items.length,
+              total: total,
+              loading: _loadingMore,
+              onLoadMore: () => _loadMore(items.length),
+            ),
+        ],
       ),
     );
   }
@@ -273,6 +301,7 @@ class ApprovalDetailScreen extends ConsumerStatefulWidget {
 class _ApprovalDetailState
     extends ConsumerState<ApprovalDetailScreen> {
   bool _loading = true;
+  bool _hasData = false;
   bool _busy = false;
   Object? _error;
   Map<String, dynamic> _approval = const {};
@@ -450,8 +479,8 @@ class _ApprovalDetailState
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+    if (_loading && !_hasData) {
+      return const SkeletonList(rows: 5);
     }
     if (_error != null) {
       return ListView(

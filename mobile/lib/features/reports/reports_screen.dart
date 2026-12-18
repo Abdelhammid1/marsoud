@@ -16,6 +16,7 @@ import '../../data/api_client.dart';
 import '../../data/approvals_reports_repository.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 Map<String, dynamic> _map(Object? v) =>
     (v as Map?)?.cast<String, dynamic>() ?? const {};
@@ -67,6 +68,7 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
   String? _from;
   String? _to;
   bool _loading = true;
+  bool _hasData = false;
   Object? _error;
   Map<String, dynamic> _data = const {};
 
@@ -88,6 +90,7 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
       if (!mounted) return;
       setState(() {
         _data = data;
+        _hasData = true;
         _loading = false;
       });
     } catch (e) {
@@ -262,12 +265,9 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
                   fontWeight: FontWeight.w600,
                 )),
           ],
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 36),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_error != null)
+          if (_loading && !_hasData)
+            const SkeletonList(rows: 5)
+          else if (_error != null && !_hasData)
             _denied(
               'التقارير غير متاحة لحسابك الآن',
               _error is ApiException &&
@@ -482,6 +482,9 @@ class ReportItemsScreen extends ConsumerStatefulWidget {
 
 class _ReportItemsState extends ConsumerState<ReportItemsScreen> {
   bool _loading = true;
+  bool _loadingMore = false;
+  final List<Map<String, dynamic>> _extra = [];
+  bool _hasData = false;
   Object? _error;
   Map<String, dynamic> _data = const {};
 
@@ -492,6 +495,7 @@ class _ReportItemsState extends ConsumerState<ReportItemsScreen> {
   }
 
   Future<void> _load() async {
+    setState(() => _extra.clear());
     try {
       final data = await ref
           .read(approvalsReportsRepoProvider)
@@ -505,6 +509,7 @@ class _ReportItemsState extends ConsumerState<ReportItemsScreen> {
       if (!mounted) return;
       setState(() {
         _data = data;
+        _hasData = true;
         _loading = false;
       });
     } catch (e) {
@@ -516,9 +521,37 @@ class _ReportItemsState extends ConsumerState<ReportItemsScreen> {
     }
   }
 
+  Future<void> _loadMore(int shown) async {
+    if (_loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final data = await ref
+          .read(approvalsReportsRepoProvider)
+          .reportItems(
+            widget.section,
+            period: widget.period,
+            kind: widget.kind,
+            from: widget.from,
+            to: widget.to,
+            offset: shown,
+          );
+      if (!mounted) return;
+      setState(() => _extra.addAll(_maps(data['items'])));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(arabicErrorMessage(e)),
+            backgroundColor: Colors.red.shade600));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final items = _maps(_data['items']);
+    final items = [..._maps(_data['items']), ..._extra];
+    final total = (_data['total'] as num?)?.toInt() ?? items.length;
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
@@ -526,12 +559,9 @@ class _ReportItemsState extends ConsumerState<ReportItemsScreen> {
         children: [
           _title(widget.title,
               'القائمة التي يقف خلفها الرقم — اضغط أي عنصر لفتحه.'),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 36),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_error != null)
+          if (_loading && !_hasData)
+            const SkeletonList(rows: 5)
+          else if (_error != null && !_hasData)
             SectionCard(
               icon: Icons.lock_outline,
               title: 'هذه القائمة غير متاحة لحسابك',
@@ -592,7 +622,14 @@ class _ReportItemsState extends ConsumerState<ReportItemsScreen> {
               ),
               const SizedBox(height: 10),
             ],
-                  ],
+          if (items.isNotEmpty)
+            LoadMoreFooter(
+              shown: items.length,
+              total: total,
+              loading: _loadingMore,
+              onLoadMore: () => _loadMore(items.length),
+            ),
+        ],
       ),
     );
   }

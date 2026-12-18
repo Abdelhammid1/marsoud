@@ -22,6 +22,7 @@ import '../../data/contracts_repository.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 Map<String, dynamic> _map(Object? v) =>
     (v as Map?)?.cast<String, dynamic>() ?? const {};
@@ -198,8 +199,11 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
   String _filter = 'all';
   String _q = '';
   bool _loading = true;
+  bool _hasData = false;
+  bool _loadingMore = false;
   Object? _error;
   Map<String, dynamic> _data = const {};
+  final List<Map<String, dynamic>> _extra = [];
 
   @override
   void initState() {
@@ -211,6 +215,7 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _extra.clear();
     });
     try {
       final data = await ref.read(contractsRepoProvider).contracts(
@@ -220,6 +225,7 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
       if (!mounted) return;
       setState(() {
         _data = data;
+        _hasData = true;
         _loading = false;
       });
     } catch (e) {
@@ -228,6 +234,28 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
         _error = e;
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _loadMore(int shown) async {
+    if (_loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final data = await ref.read(contractsRepoProvider).contracts(
+            filter: _filter,
+            q: _q,
+            offset: shown,
+          );
+      if (!mounted) return;
+      setState(() => _extra.addAll(_maps(data['contracts'])));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(_errorText(e, 'تعذّر تحميل المزيد.')),
+            backgroundColor: Colors.red.shade600));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
     }
   }
 
@@ -348,21 +376,21 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
   Widget build(BuildContext context) {
     final stats = _map(_data['stats']);
     final counts = _map(_data['filter_counts']);
-    final contracts = _maps(_data['contracts']);
+    final contracts = [..._maps(_data['contracts']), ..._extra];
+    final total = (_data['total'] as num?)?.toInt() ?? contracts.length;
     final upcoming = _maps(_data['upcoming_payments']);
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
+        key: const PageStorageKey('contracts-list'),
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
         children: [
+          RefreshingBar(visible: _loading && _hasData),
           _title('العقود وتشغيل المشاريع',
               'سبرنتات التسليم ومراجعات العميل والدفعات — من يستحق الكرة عنده الآن.'),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 36),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_error != null)
+          if (_loading && !_hasData)
+            const SkeletonList(rows: 5)
+          else if (_error != null && !_hasData)
             SectionCard(
               icon: Icons.lock_outline,
               title: 'العقود غير متاحة لحسابك الآن',
@@ -397,16 +425,12 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
                   Icons.payments_outlined),
             ]),
             const SizedBox(height: 14),
-            TextField(
-              decoration: const InputDecoration(
-                hintText: 'ابحث بعنوان العقد أو العميل أو الرقم',
-                prefixIcon: Icon(Icons.search),
-              ),
-              onSubmitted: (v) {
-                _q = v.trim();
+            InstantSearchField(
+              hint: 'ابحث بعنوان العقد أو العميل أو الرقم',
+              onSearch: (v) {
+                _q = v;
                 _load();
               },
-              textInputAction: TextInputAction.search,
             ),
             const SizedBox(height: 12),
             SingleChildScrollView(
@@ -448,11 +472,18 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
                   onTap: () => context.go('/customers'),
                 ),
               )
-            else
+            else ...[
               for (final contract in contracts) ...[
                 _contractCard(contract),
                 const SizedBox(height: 10),
               ],
+              LoadMoreFooter(
+                shown: contracts.length,
+                total: total,
+                loading: _loadingMore,
+                onLoadMore: () => _loadMore(contracts.length),
+              ),
+            ],
             if (upcoming.isNotEmpty) ...[
               const SizedBox(height: 6),
               const Text('دفعات قادمة',
@@ -497,6 +528,7 @@ class ContractDetailScreen extends ConsumerStatefulWidget {
 class _ContractDetailState
     extends ConsumerState<ContractDetailScreen> {
   bool _loading = true;
+  bool _hasData = false;
   bool _busy = false;
   final Set<int> _togglingAcceptance = {};
   Object? _error;
@@ -520,6 +552,7 @@ class _ContractDetailState
       if (!mounted) return;
       setState(() {
         _data = data;
+        _hasData = true;
         _loading = false;
       });
     } catch (e) {
@@ -1032,11 +1065,8 @@ class _ContractDetailState
       child: ListView(
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
         children: [
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 36),
-              child: Center(child: CircularProgressIndicator()),
-            )
+          if (_loading && !_hasData)
+            const SkeletonList(rows: 5)
           else if (_error != null)
             SectionCard(
               icon: Icons.lock_outline,
