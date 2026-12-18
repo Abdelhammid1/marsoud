@@ -38,7 +38,8 @@ final _leadsProvider =
 });
 
 class LeadsScreen extends ConsumerStatefulWidget {
-  const LeadsScreen({super.key});
+  final bool openCreate;
+  const LeadsScreen({super.key, this.openCreate = false});
   @override
   ConsumerState<LeadsScreen> createState() => _LeadsScreenState();
 }
@@ -51,6 +52,18 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
   bool _loadingMore = false;
 
   String get _key => '${_status ?? ''}|$_q';
+
+  @override
+  void initState() {
+    super.initState();
+    // Item 3: «عميل محتمل جديد» from home opens the form
+    // directly, not just the list.
+    if (widget.openCreate) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openCreateSheet(context);
+      });
+    }
+  }
 
   Future<void> _loadMore(int shown) async {
     if (_loadingMore) return;

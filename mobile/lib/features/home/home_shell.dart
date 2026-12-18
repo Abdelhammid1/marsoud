@@ -399,6 +399,7 @@ String? _parentRoute(String path) {
     '/reports': '/more',
     '/support': '/more',
     '/notifications': '/dashboard',
+    '/search': '/dashboard',
     '/home': '/more',
     '/attendance': '/home',
     '/requests': '/home',
@@ -528,6 +529,14 @@ class _TopBar extends ConsumerWidget {
                 ),
               ],
             ),
+          ),
+          // MARSOUD-MOBILE-UX18-01 (item 2) — global search
+          // from the top bar on every screen.
+          IconButton(
+            icon: const Icon(Icons.search,
+                color: BrandColors.navy900),
+            tooltip: 'بحث',
+            onPressed: () => context.push('/search'),
           ),
           _NotificationBell(),
         ],

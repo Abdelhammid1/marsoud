@@ -17,16 +17,18 @@ import '../../app/theme.dart';
 import '../../data/auth_state.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/error_card.dart';
+import '../../widgets/ux_helpers.dart';
 import '../home/home_shell.dart' show unreadCountProvider;
 
-final _tasksSummary = FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
-  return ref.watch(myAccountRepoProvider).myTasks(limit: 100);
-});
-
-final _leadsSummary =
+// MARSOUD-MOBILE-UX18-01 (item 3) — «يومي» from ONE endpoint
+// with real SQL counts (overdue / due today / lead follow-ups
+// missed+today / approvals waiting), replacing three capped
+// list fetches whose counts could silently under-report.
+final _myDayProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
-  return ref.watch(mobileExtrasRepoProvider).leads();
+  return ref.watch(myAccountRepoProvider).myDay();
 });
 
 final _meetingsSummary =
@@ -40,42 +42,30 @@ class DashboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(authProvider).valueOrNull;
-    final tasksAsync = ref.watch(_tasksSummary);
-    final leadsAsync = ref.watch(_leadsSummary);
+    final myDayAsync = ref.watch(_myDayProvider);
     final meetingsAsync = ref.watch(_meetingsSummary);
     final unreadAsync = ref.watch(unreadCountProvider);
-
-    int openTasks(Map<String, dynamic>? m) {
-      final rows =
-          (m?['tasks'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
-      return rows.where((t) {
-        final st = (t['status'] ?? '').toString().toUpperCase();
-        return st != 'DONE' && st != 'CANCELLED' && st != 'ARCHIVED';
-      }).length;
-    }
-
-    int activeLeads(Map<String, dynamic>? m) {
-      final rows =
-          (m?['leads'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
-      return rows.where((l) {
-        final st = (l['status'] ?? '').toString().toUpperCase();
-        return st != 'WON' && st != 'LOST' && st != 'ARCHIVED';
-      }).length;
-    }
-
-    int thisWeekMeetings(Map<String, dynamic>? m) {
-      return (m?['meetings'] as List?)?.length ?? 0;
+    final sections = (myDayAsync.valueOrNull?['sections'] as List?)
+            ?.cast<Map<String, dynamic>>() ??
+        const <Map<String, dynamic>>[];
+    int countOf(String key) {
+      for (final sec in sections) {
+        if (sec['key'] == key) {
+          return (sec['count'] as num?)?.toInt() ?? 0;
+        }
+      }
+      return 0;
     }
 
     return RefreshIndicator(
       color: BrandColors.emerald600,
       onRefresh: () async {
-        ref.invalidate(_tasksSummary);
-        ref.invalidate(_leadsSummary);
+        ref.invalidate(_myDayProvider);
         ref.invalidate(_meetingsSummary);
         ref.invalidate(unreadCountProvider);
       },
       child: ListView(
+        key: const PageStorageKey('dashboard-list'),
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
         children: [
           // Greeting
@@ -91,22 +81,48 @@ class DashboardScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 8),
-          if (tasksAsync.hasError ||
-              leadsAsync.hasError ||
+          RefreshingBar(visible: myDayAsync.isLoading),
+          if ((myDayAsync.hasError && sections.isEmpty) ||
               meetingsAsync.hasError) ...[
             ErrorCard(
-              error: tasksAsync.error ??
-                  leadsAsync.error ??
-                  meetingsAsync.error,
+              error: myDayAsync.error ?? meetingsAsync.error,
               onRetry: () {
-                ref.invalidate(_tasksSummary);
-                ref.invalidate(_leadsSummary);
+                ref.invalidate(_myDayProvider);
                 ref.invalidate(_meetingsSummary);
                 ref.invalidate(unreadCountProvider);
               },
             ),
             const SizedBox(height: 12),
           ],
+          // ── يومي ── most urgent first, every row opens
+          // its real place.
+          const _SectionHeader(text: 'يومي'),
+          const SizedBox(height: 8),
+          if (myDayAsync.isLoading && sections.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: SkeletonList(rows: 2),
+            )
+          else if (sections.every(
+              (sec) => ((sec['count'] as num?)?.toInt() ?? 0) == 0))
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: BrandColors.slate200),
+              ),
+              child: const Text(
+                'يومك فاضي — ما فيش متأخر ولا متابعات ولا موافقات تنتظرك.',
+                style: TextStyle(
+                    color: BrandColors.slate500, fontSize: 12.5),
+              ),
+            )
+          else
+            for (final sec in sections)
+              if (((sec['count'] as num?)?.toInt() ?? 0) > 0)
+                _MyDaySection(section: sec),
+          const SizedBox(height: 16),
 
           // KPI grid — 2×2
           GridView.count(
@@ -119,36 +135,30 @@ class DashboardScreen extends ConsumerWidget {
             children: [
               _KpiTile(
                 icon: Icons.check_circle_outline,
-                label: 'مهامي المفتوحة',
-                value: tasksAsync.when(
-                  data: (m) => openTasks(m).toString(),
-                  loading: () => '…',
-                  error: (_, __) => '—',
-                ),
+                label: 'مهام متأخرة',
+                value: myDayAsync.isLoading && sections.isEmpty
+                    ? '…'
+                    : '${countOf('overdue_tasks') + countOf('due_today_tasks')}',
                 accent: BrandColors.emerald600,
                 onTap: () => context.go('/tasks'),
               ),
               _KpiTile(
                 icon: Icons.track_changes_outlined,
-                label: 'عملائي المحتملين',
-                value: leadsAsync.when(
-                  data: (m) => activeLeads(m).toString(),
-                  loading: () => '…',
-                  error: (_, __) => '—',
-                ),
+                label: 'متابعات اليوم',
+                value: myDayAsync.isLoading && sections.isEmpty
+                    ? '…'
+                    : '${countOf('followups_missed') + countOf('followups_today')}',
                 accent: BrandColors.blue600,
                 onTap: () => context.go('/leads'),
               ),
               _KpiTile(
                 icon: Icons.calendar_month_outlined,
-                label: 'اجتماعات هذا الأسبوع',
-                value: meetingsAsync.when(
-                  data: (m) => thisWeekMeetings(m).toString(),
-                  loading: () => '…',
-                  error: (_, __) => '—',
-                ),
+                label: 'موافقات تنتظرك',
+                value: myDayAsync.isLoading && sections.isEmpty
+                    ? '…'
+                    : '${countOf('approvals_waiting')}',
                 accent: BrandColors.navy700,
-                onTap: () => context.go('/meetings'),
+                onTap: () => context.go('/approvals'),
               ),
               _KpiTile(
                 icon: Icons.notifications_none,
@@ -225,7 +235,7 @@ class DashboardScreen extends ConsumerWidget {
               _QuickAction(
                 icon: Icons.track_changes_outlined,
                 label: 'عميل محتمل جديد',
-                onTap: () => context.go('/leads'),
+                onTap: () => context.push('/leads?new=1'),
               ),
               _QuickAction(
                 icon: Icons.calendar_month_outlined,
@@ -421,14 +431,13 @@ class _UpcomingRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final title = (meeting['title'] ?? '').toString();
-    final when = (meeting['starts_at'] ?? '')
-        .toString()
-        .replaceAll('T', ' ')
-        .split('.')
-        .first;
+    final when = relativeDateAr(meeting['starts_at']);
     final source = (meeting['source'] ?? '').toString();
     final icon = source == 'lead_activity' ? Icons.track_changes_outlined : Icons.calendar_month_outlined;
-    return Container(
+    return InkWell(
+      onTap: () => context.go('/meetings'),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -465,6 +474,7 @@ class _UpcomingRow extends StatelessWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -534,6 +544,98 @@ class _ModuleTile extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// MARSOUD-MOBILE-UX18-01 (item 3) — one «يومي» section:
+/// header with the real count (tap opens the list) + up to
+/// five rows, each opening its real place.
+class _MyDaySection extends StatelessWidget {
+  final Map<String, dynamic> section;
+  const _MyDaySection({required this.section});
+
+  @override
+  Widget build(BuildContext context) {
+    final count = (section['count'] as num?)?.toInt() ?? 0;
+    final urgent = section['key'] == 'overdue_tasks' ||
+        section['key'] == 'followups_missed';
+    final items = (section['items'] as List?)
+            ?.cast<Map<String, dynamic>>() ??
+        const <Map<String, dynamic>>[];
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+            color: urgent
+                ? BrandColors.red700.withValues(alpha: 0.35)
+                : BrandColors.slate200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => context.go('${section['route']}'),
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(12)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      textOr(section['label_ar'], 'اليوم'),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        color: urgent
+                            ? BrandColors.red700
+                            : BrandColors.navy900,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 9, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: urgent
+                          ? BrandColors.red50
+                          : BrandColors.emerald50,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text('$count',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                            color: urgent
+                                ? BrandColors.red700
+                                : BrandColors.emerald700)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          for (final item in items)
+            ListTile(
+              dense: true,
+              title: Text(textOr(item['title'], 'عنصر'),
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: hasText(item['subtitle'])
+                  ? Text(textOr(item['subtitle'], ''),
+                      maxLines: 1, overflow: TextOverflow.ellipsis)
+                  : null,
+              trailing: const Icon(Icons.chevron_left, size: 18),
+              onTap: () => context.push('${item['route']}'),
+            ),
+          if (count > items.length)
+            TextButton(
+              onPressed: () => context.go('${section['route']}'),
+              child: Text('عرض الكل ($count)'),
+            ),
+        ],
       ),
     );
   }
