@@ -19,9 +19,13 @@ class ApprovalsReportsRepository {
   Future<Map<String, dynamic>> approvals({
     String type = 'all',
     String? q,
+    int limit = 50,
+    int offset = 0,
   }) async {
     final v = await _api.get('/api/v1/approvals', query: {
       'type': type,
+      'limit': limit,
+      'offset': offset,
       if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
     });
     return v as Map<String, dynamic>;
@@ -87,10 +91,14 @@ class ApprovalsReportsRepository {
     String? kind,
     String? from,
     String? to,
+    int limit = 50,
+    int offset = 0,
   }) async {
     final v =
         await _api.get('/api/v1/reports/$section/items', query: {
       'period': period,
+      'limit': limit,
+      'offset': offset,
       if (kind != null && kind.isNotEmpty) 'kind': kind,
       if (from != null) 'from': from,
       if (to != null) 'to': to,

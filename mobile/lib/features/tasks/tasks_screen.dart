@@ -11,10 +11,17 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
-final _tasksProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
-    (ref) => ref.watch(myAccountRepoProvider).myTasks());
+// MARSOUD-MOBILE-UX18-01 (items 1+2+4+6) — family by search
+// text; the screen keeps the previous data on screen while a
+// refresh/search runs behind it, pages with offset, and can
+// complete a task straight from the card.
+final _tasksProvider = FutureProvider.autoDispose
+    .family<Map<String, dynamic>, String>(
+        (ref, q) => ref.watch(myAccountRepoProvider).myTasks(q: q));
 
 // MARSOUD-MOBILE-TASKS-FILTER-01 (2026-09-17) — was ConsumerWidget
 // (stateless). Now stateful so the filter chip row can drive which
@@ -29,10 +36,66 @@ class TasksScreen extends ConsumerStatefulWidget {
 
 class _TasksScreenState extends ConsumerState<TasksScreen> {
   String? _activeFilter;
+  String _q = '';
+  Map<String, dynamic>? _lastData;
+  final List<Map<String, dynamic>> _extra = [];
+  bool _loadingMore = false;
+  final Set<int> _completing = {};
+  final Set<int> _completedLocally = {};
+
+  Future<void> _loadMore(int shown) async {
+    if (_loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final r =
+          await ref.read(myAccountRepoProvider).myTasks(q: _q, offset: shown);
+      final rows =
+          (r['tasks'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+      if (mounted) setState(() => _extra.addAll(rows));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(arabicErrorMessage(e)),
+            backgroundColor: Colors.red.shade600));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  Future<void> _complete(Map<String, dynamic> t) async {
+    final id = (t['id'] as num?)?.toInt();
+    if (id == null || _completing.contains(id)) return;
+    final company = t['company'];
+    final companyId = company is Map ? (company['id'] as num?)?.toInt() : null;
+    setState(() => _completing.add(id));
+    try {
+      await ref
+          .read(myAccountRepoProvider)
+          .setTaskStatus(id, 'DONE', companyId: companyId);
+      if (!mounted) return;
+      setState(() {
+        _completedLocally.add(id);
+        _completing.remove(id);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('تم إتمام المهمة'),
+        backgroundColor: BrandColors.emerald600,
+      ));
+      ref.invalidate(_tasksProvider(_q));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _completing.remove(id));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(arabicErrorMessage(e)),
+          backgroundColor: Colors.red.shade600));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final async = ref.watch(_tasksProvider);
+    final async = ref.watch(_tasksProvider(_q));
+    if (async.hasValue) _lastData = async.value;
     return Scaffold(
       // MARSOUD-MOBILE-TASK-CREATE-01 (2026-09-17) — new FAB opens
       // /tasks/new.  On return (pop from the create screen), the
@@ -41,25 +104,39 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () async {
           await context.push('/tasks/new');
-          if (mounted) ref.invalidate(_tasksProvider);
+          if (mounted) ref.invalidate(_tasksProvider(_q));
         },
         icon: const Icon(Icons.add),
         label: const Text('مهمة جديدة'),
         backgroundColor: BrandColors.emerald600,
         foregroundColor: Colors.white,
       ),
-      body: async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(arabicErrorMessage(e)),
-        ),
-      ),
-      data: (data) {
-        final tasks = (data['tasks'] as List?)
-                ?.cast<Map<String, dynamic>>() ??
-            const [];
+      // Item 1: stale data stays; only a truly first load
+      // (nothing cached/previous) shows the skeleton.
+      body: Builder(builder: (context) {
+        final data = async.valueOrNull ?? _lastData;
+        if (data == null) {
+          if (async.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(arabicErrorMessage(async.error!)),
+              ),
+            );
+          }
+          return const SkeletonList();
+        }
+        final baseTasks =
+            (data['tasks'] as List?)?.cast<Map<String, dynamic>>() ??
+                const <Map<String, dynamic>>[];
+        final tasks = [
+          for (final t in [...baseTasks, ..._extra])
+            if (_completedLocally.contains((t['id'] as num?)?.toInt()))
+              {...t, 'status': 'DONE', 'is_overdue': false}
+            else
+              t,
+        ];
+        final total = (data['total'] as num?)?.toInt() ?? tasks.length;
         // Group by status.
         final buckets = <String, List<Map<String, dynamic>>>{
           'TODO': [],
@@ -85,15 +162,28 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               ];
         return RefreshIndicator(
           color: BrandColors.emerald600,
-          onRefresh: () async => ref.invalidate(_tasksProvider),
+          onRefresh: () async {
+            setState(() => _extra.clear());
+            ref.invalidate(_tasksProvider(_q));
+          },
           child: ListView(
+            key: const PageStorageKey('tasks-list'),
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
+              RefreshingBar(visible: async.isLoading),
+              InstantSearchField(
+                hint: 'ابحث في مهامك…',
+                onSearch: (v) => setState(() {
+                  _q = v;
+                  _extra.clear();
+                }),
+              ),
+              const SizedBox(height: 12),
               // MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 3) —
               // tasks screen redesigned: summary header + filter
               // pills instead of the cramped counter cells.
               _TasksHeader(
-                total: tasks.length,
+                total: total,
                 open: tasks.where((t) => t['status'] != 'DONE').length,
                 overdue: tasks.where((t) => t['is_overdue'] == true).length,
               ),
@@ -103,8 +193,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 activeFilter: _activeFilter,
                 onToggle: (status) {
                   setState(() {
-                    _activeFilter =
-                        _activeFilter == status ? null : status;
+                    _activeFilter = _activeFilter == status ? null : status;
                   });
                 },
               ),
@@ -133,8 +222,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 for (final bucket in visibleBuckets)
                   if ((buckets[bucket] ?? const []).isNotEmpty) ...[
                     Padding(
-                      padding: const EdgeInsets.only(
-                          top: 6, right: 4, bottom: 4),
+                      padding:
+                          const EdgeInsets.only(top: 6, right: 4, bottom: 4),
                       child: Row(
                         children: [
                           Text(
@@ -156,14 +245,25 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                         ],
                       ),
                     ),
-                    for (final t in buckets[bucket]!) _TaskRow(t: t),
+                    for (final t in buckets[bucket]!)
+                      _TaskRow(
+                        t: t,
+                        completing:
+                            _completing.contains((t['id'] as num?)?.toInt()),
+                        onComplete: () => _complete(t),
+                      ),
                     const SizedBox(height: 12),
                   ],
+              LoadMoreFooter(
+                shown: tasks.length,
+                total: total,
+                loading: _loadingMore,
+                onLoadMore: () => _loadMore(tasks.length),
+              ),
             ],
           ),
         );
-      },
-    ),
+      }),
     );
   }
 
@@ -274,9 +374,8 @@ class _CountsRow extends StatelessWidget {
               color: active ? BrandColors.emerald600 : Colors.white,
               borderRadius: BorderRadius.circular(999),
               border: Border.all(
-                  color: active
-                      ? BrandColors.emerald600
-                      : BrandColors.slate200),
+                  color:
+                      active ? BrandColors.emerald600 : BrandColors.slate200),
             ),
             child: Text('$label · $n',
                 style: TextStyle(
@@ -289,8 +388,7 @@ class _CountsRow extends StatelessWidget {
       );
     }
 
-    final total =
-        buckets.values.fold<int>(0, (a, b) => a + b.length);
+    final total = buckets.values.fold<int>(0, (a, b) => a + b.length);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(children: [
@@ -303,12 +401,15 @@ class _CountsRow extends StatelessWidget {
 
 class _TaskRow extends StatelessWidget {
   final Map<String, dynamic> t;
-  const _TaskRow({required this.t});
+  final bool completing;
+  final VoidCallback? onComplete;
+  const _TaskRow({required this.t, this.completing = false, this.onComplete});
   @override
   Widget build(BuildContext context) {
     final title = t['title']?.toString() ?? '—';
     final _dl = t['deadline']?.toString();
-    final deadline = (_dl != null && _dl.length >= 10) ? _dl.substring(0, 10) : _dl;
+    final deadline =
+        (_dl != null && _dl.length >= 10) ? _dl.substring(0, 10) : _dl;
     final isOverdue = t['is_overdue'] == true;
     final project = t['project'];
     final priority = t['priority']?.toString();
@@ -321,9 +422,7 @@ class _TaskRow extends StatelessWidget {
         onTap: () {
           final company = t['company'];
           final companyId = company is Map ? company['id'] : null;
-          final suffix = companyId == null
-              ? ''
-              : '?company_id=$companyId';
+          final suffix = companyId == null ? '' : '?company_id=$companyId';
           context.push('/tasks/${t['id']}$suffix');
         },
         child: Container(
@@ -340,6 +439,26 @@ class _TaskRow extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // Item 6: complete straight from the card.
+                  if (t['status'] != 'DONE')
+                    IconButton(
+                      tooltip: 'إتمام المهمة',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: completing ? null : onComplete,
+                      icon: completing
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.check_circle_outline,
+                              color: BrandColors.emerald600),
+                    )
+                  else
+                    const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Icon(Icons.check_circle,
+                          color: BrandColors.emerald600),
+                    ),
                   Expanded(
                     child: Text(
                       title,
@@ -351,9 +470,10 @@ class _TaskRow extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (priority != null) ...[
+                  // Item 6: badge only for high/urgent.
+                  if (priority == 'HIGH' || priority == 'URGENT') ...[
                     const SizedBox(width: 8),
-                    _prioBadge(priority),
+                    _prioBadge(priority!),
                   ],
                 ],
               ),
@@ -380,7 +500,7 @@ class _TaskRow extends StatelessWidget {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          deadline,
+                          relativeDateAr(deadline),
                           style: TextStyle(
                             color: isOverdue
                                 ? BrandColors.red700
@@ -450,8 +570,8 @@ class _TaskRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(label,
-          style: TextStyle(
-              color: fg, fontSize: 10, fontWeight: FontWeight.w700)),
+          style:
+              TextStyle(color: fg, fontSize: 10, fontWeight: FontWeight.w700)),
     );
   }
 }

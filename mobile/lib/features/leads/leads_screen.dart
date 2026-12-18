@@ -7,26 +7,34 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
-final _stagesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>(
-    (ref) async {
+final _stagesProvider =
+    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final r = await ref.watch(mobileExtrasRepoProvider).leadStages();
   return (r['stages'] as List).cast<Map<String, dynamic>>();
 });
 
-final _leadOptionsProvider =
-    FutureProvider.autoDispose<Map<String, dynamic>>(
-        (ref) => ref.watch(mobileExtrasRepoProvider).leadOptions());
+final _leadOptionsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
+    (ref) => ref.watch(mobileExtrasRepoProvider).leadOptions());
 
-final _leadsProvider = FutureProvider.autoDispose
-    .family<Map<String, dynamic>, String?>((ref, status) {
-  return ref.watch(mobileExtrasRepoProvider).leads(status: status);
+// MARSOUD-MOBILE-UX18-01 (items 1+2+4+6) — family key is
+// "status|q"; previous data stays on screen during refresh,
+// paging appends, cards carry call/WhatsApp quick actions.
+final _leadsProvider =
+    FutureProvider.autoDispose.family<Map<String, dynamic>, String>((ref, key) {
+  final parts = key.split('|');
+  return ref.watch(mobileExtrasRepoProvider).leads(
+        status: parts[0].isEmpty ? null : parts[0],
+        q: parts.length > 1 ? parts[1] : null,
+      );
 });
 
 class LeadsScreen extends ConsumerStatefulWidget {
@@ -37,38 +45,88 @@ class LeadsScreen extends ConsumerStatefulWidget {
 
 class _LeadsScreenState extends ConsumerState<LeadsScreen> {
   String? _status;
+  String _q = '';
+  Map<String, dynamic>? _lastData;
+  final List<Map<String, dynamic>> _extra = [];
+  bool _loadingMore = false;
+
+  String get _key => '${_status ?? ''}|$_q';
+
+  Future<void> _loadMore(int shown) async {
+    if (_loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final r = await ref
+          .read(mobileExtrasRepoProvider)
+          .leads(status: _status, q: _q, offset: shown);
+      final rows =
+          (r['leads'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+      if (mounted) setState(() => _extra.addAll(rows));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(arabicErrorMessage(e)),
+            backgroundColor: Colors.red.shade600));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final leadsAsync = ref.watch(_leadsProvider(_status));
+    final leadsAsync = ref.watch(_leadsProvider(_key));
+    if (leadsAsync.hasValue) _lastData = leadsAsync.value;
     final stagesAsync = ref.watch(_stagesProvider);
     return Stack(
       children: [
-        leadsAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, _) => Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(arabicErrorMessage(e)),
-            ),
-          ),
-          data: (data) {
-            final leads = (data['leads'] as List?)
-                    ?.cast<Map<String, dynamic>>() ??
-                const [];
+        Builder(builder: (context) {
+          final data = leadsAsync.valueOrNull ?? _lastData;
+          if (data == null) {
+            if (leadsAsync.hasError) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(arabicErrorMessage(leadsAsync.error!)),
+                ),
+              );
+            }
+            return const SkeletonList();
+          }
+          {
+            final baseLeads =
+                (data['leads'] as List?)?.cast<Map<String, dynamic>>() ??
+                    const <Map<String, dynamic>>[];
+            final leads = [...baseLeads, ..._extra];
+            final total = (data['total'] as num?)?.toInt() ?? leads.length;
             return RefreshIndicator(
               color: BrandColors.emerald600,
-              onRefresh: () async =>
-                  ref.invalidate(_leadsProvider(_status)),
+              onRefresh: () async {
+                setState(() => _extra.clear());
+                ref.invalidate(_leadsProvider(_key));
+              },
               child: ListView(
+                key: const PageStorageKey('leads-list'),
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
                 children: [
+                  RefreshingBar(visible: leadsAsync.isLoading),
+                  InstantSearchField(
+                    hint: 'ابحث باسم العميل أو الهاتف…',
+                    onSearch: (v) => setState(() {
+                      _q = v;
+                      _extra.clear();
+                    }),
+                  ),
+                  const SizedBox(height: 10),
                   // Filter chips
                   stagesAsync.maybeWhen(
                     data: (stages) => _StageChips(
                       stages: stages,
                       selected: _status,
-                      onChanged: (s) => setState(() => _status = s),
+                      onChanged: (s) => setState(() {
+                        _status = s;
+                        _extra.clear();
+                      }),
                     ),
                     orElse: () => const SizedBox.shrink(),
                   ),
@@ -81,13 +139,18 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                       ),
                     )
                   else
-                    for (final l in leads)
-                      _LeadCard(lead: l),
+                    for (final l in leads) _LeadCard(lead: l),
+                  LoadMoreFooter(
+                    shown: leads.length,
+                    total: total,
+                    loading: _loadingMore,
+                    onLoadMore: () => _loadMore(leads.length),
+                  ),
                 ],
               ),
             );
-          },
-        ),
+          }
+        }),
         // MARSOUD-MOBILE-LEAD-CREATE-01 — anchored bottom-left in RTL
         // (LTR-adjusted by Directionality). Positioned instead of a
         // Scaffold.floatingActionButton because LeadsScreen is
@@ -116,8 +179,7 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
       showDragHandle: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius:
-            BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) => Padding(
         padding: EdgeInsets.only(
@@ -127,7 +189,7 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
       ),
     );
     if (created == true && mounted) {
-      ref.invalidate(_leadsProvider(_status));
+      ref.invalidate(_leadsProvider(_key));
     }
   }
 }
@@ -163,8 +225,16 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
   @override
   void dispose() {
     for (final c in [
-      _clientNameCtl, _phoneCtl, _emailCtl, _waCtl, _serviceCtl,
-      _expectedCtl, _requestCtl, _notesCtl, _meetingNotesCtl, _salesCtl,
+      _clientNameCtl,
+      _phoneCtl,
+      _emailCtl,
+      _waCtl,
+      _serviceCtl,
+      _expectedCtl,
+      _requestCtl,
+      _notesCtl,
+      _meetingNotesCtl,
+      _salesCtl,
     ]) {
       c.dispose();
     }
@@ -247,14 +317,14 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
           ? 'ما عندكش صلاحية إضافة عميل محتمل — كلّم مدير المبيعات.'
           : e.userMessage;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg),
-            backgroundColor: Colors.red.shade600),
+        SnackBar(content: Text(msg), backgroundColor: Colors.red.shade600),
       );
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(arabicErrorMessage(e)),
+        SnackBar(
+            content: Text(arabicErrorMessage(e)),
             backgroundColor: Colors.red.shade600),
       );
     }
@@ -278,9 +348,7 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
             alignLabelWithHint: lines > 1,
           ),
           validator: required
-              ? (v) => (v == null || v.trim().isEmpty)
-                  ? 'حقل مطلوب'
-                  : null
+              ? (v) => (v == null || v.trim().isEmpty) ? 'حقل مطلوب' : null
               : null,
         ),
       );
@@ -294,8 +362,8 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
                 fontSize: 13.5)),
       );
 
-  Widget _stringDropdown(String label, String? value,
-      List<String> items, ValueChanged<String?> onChanged) {
+  Widget _stringDropdown(String label, String? value, List<String> items,
+      ValueChanged<String?> onChanged) {
     if (items.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -304,8 +372,7 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
         initialValue: value,
         decoration: InputDecoration(labelText: label),
         items: [
-          const DropdownMenuItem<String?>(
-              value: null, child: Text('غير محدد')),
+          const DropdownMenuItem<String?>(value: null, child: Text('غير محدد')),
           for (final item in items)
             DropdownMenuItem<String?>(value: item, child: Text(item)),
         ],
@@ -324,8 +391,7 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
         initialValue: value,
         decoration: InputDecoration(labelText: label),
         items: [
-          const DropdownMenuItem<String?>(
-              value: null, child: Text('غير محدد')),
+          const DropdownMenuItem<String?>(value: null, child: Text('غير محدد')),
           for (final item in items)
             DropdownMenuItem<String?>(
               value: textOr(item['code'], ''),
@@ -341,14 +407,12 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
   Widget build(BuildContext context) {
     final optionsAsync = ref.watch(_leadOptionsProvider);
     final options = optionsAsync.valueOrNull ?? const {};
-    List<String> labels(String key) =>
-        ((options[key] as List?) ?? const [])
-            .map((e) => e.toString())
-            .where((e) => e.isNotEmpty)
-            .toList();
+    List<String> labels(String key) => ((options[key] as List?) ?? const [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toList();
     List<Map<String, dynamic>> maps(String key) =>
-        ((options[key] as List?) ?? const [])
-            .cast<Map<String, dynamic>>();
+        ((options[key] as List?) ?? const []).cast<Map<String, dynamic>>();
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
       child: Form(
@@ -407,11 +471,10 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
                 icon: Icons.work_outline),
             _stringDropdown('المجال', _industry, labels('industries'),
                 (v) => setState(() => _industry = v)),
-            _stringDropdown('مرحلة الفكرة', _ideaStage,
-                labels('idea_stages'),
+            _stringDropdown('مرحلة الفكرة', _ideaStage, labels('idea_stages'),
                 (v) => setState(() => _ideaStage = v)),
-            _codeDropdown('نوع العميل المحتمل', _leadType,
-                maps('lead_types'), (v) => setState(() => _leadType = v)),
+            _codeDropdown('نوع العميل المحتمل', _leadType, maps('lead_types'),
+                (v) => setState(() => _leadType = v)),
             _codeDropdown('مصدر العميل', _source, maps('sources'),
                 (v) => setState(() => _source = v)),
             if (maps('campaigns').isNotEmpty)
@@ -420,8 +483,7 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
                 child: DropdownButtonFormField<int?>(
                   isExpanded: true,
                   initialValue: _campaignId,
-                  decoration:
-                      const InputDecoration(labelText: 'الحملة'),
+                  decoration: const InputDecoration(labelText: 'الحملة'),
                   items: [
                     const DropdownMenuItem<int?>(
                         value: null, child: Text('بدون حملة')),
@@ -440,8 +502,8 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
                 child: DropdownButtonFormField<int?>(
                   isExpanded: true,
                   initialValue: _assignedToId,
-                  decoration: const InputDecoration(
-                      labelText: 'مسؤول المبيعات'),
+                  decoration:
+                      const InputDecoration(labelText: 'مسؤول المبيعات'),
                   items: [
                     const DropdownMenuItem<int?>(
                         value: null, child: Text('أنا')),
@@ -456,8 +518,7 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
               ),
             _field(_expectedCtl, 'القيمة المتوقعة',
                 icon: Icons.payments_outlined,
-                keyboard: const TextInputType.numberWithOptions(
-                    decimal: true)),
+                keyboard: const TextInputType.numberWithOptions(decimal: true)),
             OutlinedButton.icon(
               onPressed: () async {
                 final now = DateTime.now();
@@ -567,6 +628,58 @@ class _StageChips extends StatelessWidget {
 class _LeadCard extends StatelessWidget {
   final Map<String, dynamic> lead;
   const _LeadCard({required this.lead});
+
+  bool get _followupMissed {
+    final dt = DateTime.tryParse('${lead['next_meeting'] ?? ''}');
+    if (dt == null) return false;
+    final now = DateTime.now();
+    return DateTime(dt.year, dt.month, dt.day)
+        .isBefore(DateTime(now.year, now.month, now.day));
+  }
+
+  String get _digits =>
+      '${lead['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '');
+
+  Future<void> _call(BuildContext context) async {
+    final ok = await launchUrl(Uri.parse('tel:${lead['phone']}'),
+        mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذّر بدء المكالمة على هذا الجهاز.')));
+    }
+  }
+
+  Future<void> _whatsapp(BuildContext context) async {
+    final target = hasText(lead['whatsapp_username'])
+        ? textOr(lead['whatsapp_username'], '').replaceAll('@', '')
+        : _digits;
+    if (target.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('فتح واتساب؟'),
+        content: Text(
+            'سيُفتح واتساب مع «${textOr(lead['client_name'], 'العميل المحتمل')}». '
+            'لن تُرسل أي رسالة إلا إذا كتبتها وأرسلتها بنفسك.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('فتح واتساب')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final ok = await launchUrl(Uri.parse('https://wa.me/$target'),
+        mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذّر فتح واتساب على هذا الجهاز.')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final id = lead['id'];
@@ -616,19 +729,46 @@ class _LeadCard extends StatelessWidget {
                           fontFamily: 'Rubik')),
                   const Spacer(),
                   if (lead['next_meeting'] != null) ...[
-                    const Icon(Icons.event,
-                        size: 14, color: BrandColors.slate400),
+                    Icon(Icons.event,
+                        size: 14,
+                        color: _followupMissed
+                            ? BrandColors.red700
+                            : BrandColors.slate400),
                     const SizedBox(width: 4),
                     Text(
-                      lead['next_meeting'].toString().split('T').first,
-                      style: const TextStyle(
-                          color: BrandColors.slate500,
+                      relativeDateAr(lead['next_meeting'],
+                          overdueWord: 'متابعة فاتت'),
+                      style: TextStyle(
+                          color: _followupMissed
+                              ? BrandColors.red700
+                              : BrandColors.slate500,
                           fontSize: 12,
-                          fontFamily: 'Rubik'),
+                          fontWeight: _followupMissed
+                              ? FontWeight.w800
+                              : FontWeight.w500),
                     ),
                   ],
                 ],
               ),
+              // Item 6: call / WhatsApp straight from the card.
+              // WhatsApp only OPENS the chat after an explicit
+              // confirmation — nothing is sent by the app.
+              if (hasText(lead['phone']) || hasText(lead['whatsapp_username']))
+                Row(
+                  children: [
+                    if (hasText(lead['phone']))
+                      TextButton.icon(
+                        onPressed: () => _call(context),
+                        icon: const Icon(Icons.call, size: 16),
+                        label: const Text('اتصال'),
+                      ),
+                    TextButton.icon(
+                      onPressed: () => _whatsapp(context),
+                      icon: const Icon(Icons.chat_bubble_outline, size: 16),
+                      label: const Text('واتساب'),
+                    ),
+                  ],
+                ),
             ],
           ),
         ),

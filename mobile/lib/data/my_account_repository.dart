@@ -178,14 +178,28 @@ class MyAccountRepository {
   Future<Map<String, dynamic>> myTasks({
     String? status,
     bool includeArchived = false,
-    int limit = 100,
+    int limit = 50,
+    int offset = 0,
+    String? q,
   }) =>
       // MARSOUD-MOBILE-OFFLINE-01 — cached read (home + tasks).
+      // MARSOUD-MOBILE-UX18-01 — q + offset (items 2+4).
       _api.getCached('tasks', '/api/v1/me/tasks', query: {
         if (status != null) 'status': status,
         if (includeArchived) 'include_archived': 1,
+        if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
         'limit': limit,
+        'offset': offset,
       });
+
+  /// MARSOUD-MOBILE-UX18-01 (item 3) — «يومي» one endpoint.
+  Future<Map<String, dynamic>> myDay() =>
+      _api.getCached('my_day', '/api/v1/me/my-day');
+
+  /// MARSOUD-MOBILE-UX18-01 (item 2) — grouped global search.
+  Future<Map<String, dynamic>> globalSearch(String q) async =>
+      (await _api.get('/api/v1/search', query: {'q': q}))
+          as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> taskDetail(int id, {int? companyId}) =>
       _api.getCached(
@@ -243,10 +257,12 @@ class MyAccountRepository {
         queueCompanyId: companyId,
       );
 
-  Future<Map<String, dynamic>> projects({String? q, int limit = 50}) async =>
+  Future<Map<String, dynamic>> projects(
+          {String? q, int limit = 50, int offset = 0}) async =>
       (await _api.get('/api/v1/projects', query: {
         if (q != null && q.isNotEmpty) 'q': q,
         'limit': limit,
+        'offset': offset,
       })) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> projectDetail(int id) async =>

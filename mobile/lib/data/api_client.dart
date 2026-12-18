@@ -239,6 +239,28 @@ class ApiClient {
     }
   }
 
+  /// MARSOUD-MOBILE-UX18-01 (item 1) — stale-while-revalidate
+  /// first paint: last cached copy for this exact
+  /// user+company+surface+query, shown instantly while the
+  /// network refresh runs behind it. Same isolation key as
+  /// getCached; HTTP errors still never resurrect stale data.
+  Future<Map<String, dynamic>?> peekCache(
+    String surface, {
+    Map<String, dynamic>? query,
+    int? cacheCompanyId,
+  }) async {
+    final uid = userId;
+    final cid = cacheCompanyId ?? companyId;
+    if (uid == null || cid == null) return null;
+    final hit = await OfflineCache.read(
+      userId: uid,
+      companyId: cid,
+      surface: surface,
+      signature: OfflineCache.signatureFor(query),
+    );
+    return hit?.$1;
+  }
+
   /// MARSOUD-MOBILE-OFFLINE-01 — write that must NEVER run or
   /// queue offline (payments, external sends, contract
   /// acceptance/delivery, manager approvals, agent proposals).

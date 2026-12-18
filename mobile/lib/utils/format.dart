@@ -101,3 +101,25 @@ String enumLabelAr(Object? value, [String fallback = 'حالة أخرى']) {
   };
   return labels[key] ?? fallback;
 }
+
+/// MARSOUD-MOBILE-UX18-01 (items 3+6) — plain Arabic relative
+/// date: «اليوم» / «بكرة» / «متأخرة 3 أيام» / «بعد 5 أيام»,
+/// never a raw ISO date in a card. [overdueWord] lets a lead
+/// follow-up say «متابعة فاتت منذ يومين» instead.
+String relativeDateAr(Object? value, {String overdueWord = 'متأخرة'}) {
+  final dt = value is DateTime
+      ? value
+      : DateTime.tryParse('${value ?? ''}');
+  if (dt == null) return '';
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(dt.year, dt.month, dt.day);
+  final diff = day.difference(today).inDays;
+  if (diff == 0) return 'اليوم';
+  if (diff == 1) return 'بكرة';
+  if (diff == -1) return '$overdueWord منذ يوم';
+  if (diff < -1) return '$overdueWord منذ ${-diff} أيام';
+  if (diff <= 30) return 'بعد $diff أيام';
+  return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-'
+      '${dt.day.toString().padLeft(2, '0')}';
+}

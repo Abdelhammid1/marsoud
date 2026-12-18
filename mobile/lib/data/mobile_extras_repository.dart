@@ -12,12 +12,16 @@ class MobileExtrasRepository {
   MobileExtrasRepository(this._api);
 
   // ─── Leads ────────────────────────────────────────────────
-  Future<Map<String, dynamic>> leads({String? status}) {
+  Future<Map<String, dynamic>> leads(
+      {String? status, String? q, int limit = 50, int offset = 0}) {
     // MARSOUD-MOBILE-OFFLINE-01 — cached read; the status filter
     // goes through query so it joins the cache signature (a
     // filtered list never serves as the unfiltered one offline).
     return _api.getCached('leads', '/api/v1/my/leads', query: {
       if (status != null && status.isNotEmpty) 'status': status,
+      if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
+      'limit': limit,
+      'offset': offset,
     });
   }
 
