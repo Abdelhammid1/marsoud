@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>تسجيل الدخول - مرصود | نظام سحابي لإدارة موارد الشركات بالذكاء الاصطناعي</title>
 <script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   body {
@@ -23,8 +25,8 @@
   }
   input::-ms-reveal, input::-ms-clear { display: none; }
 </style>
-<link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='img/favicon.ico') }}">
-<link rel="apple-touch-icon" href="{{ url_for('static', filename='img/apple-touch-icon.png') }}">
+<link rel="icon" type="image/x-icon" href="{{ static_v('img/favicon.ico') }}">
+<link rel="apple-touch-icon" href="{{ static_v('img/apple-touch-icon.png') }}">
 </head>
 <body class="antialiased text-slate-800 selection:bg-blue-100 selection:text-blue-900">
 
@@ -32,7 +34,7 @@
 
   <header class="w-full max-w-5xl mx-auto flex items-center justify-between">
     <a href="/" class="inline-flex items-center gap-3 group">
-      <img src="{{ url_for('static', filename='img/logo.png') }}" alt="مرصود" class="w-10 h-10 object-contain group-hover:scale-105 transition-transform">
+      <img src="{{ static_v('img/logo.png') }}" alt="مرصود" class="w-10 h-10 object-contain group-hover:scale-105 transition-transform">
       <div>
         <div class="text-xl font-bold gradient-heading leading-tight">مرصود</div>
         <div class="text-[11px] text-slate-500">نظام إدارة موارد الشركات</div>

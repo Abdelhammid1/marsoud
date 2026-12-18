@@ -4,8 +4,8 @@
 {# MARSOUD-INSIGHTS-UX-P78 - analyst chat redesign: new-chat default screen, archive panel,
    collapsed history, report-style rendering. Read-only analyst; palette stays amber so it is
    never confused with the accountant. Shared helpers come from the two script tags below. #}
-<script src="{{ url_for('static', filename='js/agent-common.js') }}"></script>
-<script src="{{ url_for('static', filename='js/agent-rich.js') }}?v=79"></script>
+<script src="{{ static_v('js/agent-common.js') }}"></script>
+<script src="{{ static_v('js/agent-rich.js') }}?v=79"></script>
 <style>
 /* MARSOUD-INSIGHTS-UX-P78 - analyst redesign */
 #ig-root{--c1:#0d9488;--c2:#0f766e;--ci:#115e59;--cs:#f0fdfa;--cs2:#ccfbf1;--cl:#99f6e4;display:grid;grid-template-columns:2fr 1fr;gap:16px;height:calc(100vh - 9rem)}

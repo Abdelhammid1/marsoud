@@ -1138,6 +1138,27 @@ def create_app(config_class=Config):
     # MARSOUD-BOT-PROTECTION-01 (Abdelhamid 2026-07-24) — surface the
     # Turnstile site key to the register template. When empty, the
     # template hides the widget entirely (dev mode).
+    # MARSOUD-PERF-CHEAPEST-01 (Abdelhamid 2026-12-19) — versioned
+    # static URLs (?v=<mtime>) so nginx/browsers may cache css/js/img/
+    # fonts immutably; a changed file gets a new URL on deploy.
+    _static_v_cache = {}
+
+    @app.context_processor
+    def inject_static_v():
+        import os as _os
+
+        def static_v(filename):
+            try:
+                path = _os.path.join(app.static_folder or "", filename)
+                mtime = int(_os.path.getmtime(path))
+                if _static_v_cache.get(filename) != mtime:
+                    _static_v_cache[filename] = mtime
+                return f"/static/{filename}?v={mtime}"
+            except Exception:
+                return f"/static/{filename}"
+
+        return {"static_v": static_v}
+
     @app.context_processor
     def inject_turnstile_site_key():
         return {"turnstile_site_key":
@@ -1454,9 +1475,16 @@ def create_app(config_class=Config):
                         f"db;desc=\"{getattr(g, '_perf_queries', 0)} queries\"")
             path = request.path or ""
             if path.startswith("/static/"):
-                response.headers.setdefault(
-                    "Cache-Control",
-                    "public, max-age=3600, stale-while-revalidate=86400")
+                if request.args.get("v"):
+                    # Versioned asset (static_v): URL changes with the
+                    # file, so it may be cached forever.
+                    response.headers["Cache-Control"] = (
+                        "public, max-age=31536000, immutable")
+                else:
+                    response.headers.setdefault(
+                        "Cache-Control",
+                        "public, max-age=3600, "
+                        "stale-while-revalidate=86400")
             elif path.startswith("/api/"):
                 response.headers.setdefault(
                     "Cache-Control", "no-store")

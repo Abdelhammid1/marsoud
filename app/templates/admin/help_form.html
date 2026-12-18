@@ -124,7 +124,7 @@
         <div class="flex-1">
           <div class="text-xs text-slate-500">{{ m.type }}</div>
           {% if m.is_image %}
-            <img src="{{ url_for('help.media', media_id=m.id) }}"
+            <img loading="lazy" decoding="async" src="{{ url_for('help.media', media_id=m.id) }}"
                   class="mt-2 max-w-xs max-h-40 border rounded">
           {% elif m.is_video %}
             <div class="text-sm mt-1">🎬 <code>{{ m.type }}:{{ m.url }}</code></div>
