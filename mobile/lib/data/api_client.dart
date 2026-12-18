@@ -17,8 +17,90 @@ class ApiException implements Exception {
   final String message;
   final dynamic body;
   ApiException(this.status, this.message, {this.body});
+
+  /// MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, items 1+4+24) —
+  /// the ONLY text a screen may show for this error: clear Arabic,
+  /// never "ApiException(404): task not found" or a raw status code
+  /// like EXPIRED. Server messages already in Arabic pass through;
+  /// known English ones are translated; the rest fall back to a
+  /// friendly sentence per HTTP status.
+  String get userMessage => arabicApiMessage(status, message);
+
   @override
-  String toString() => 'ApiException($status): $message';
+  String toString() => userMessage;
+}
+
+/// Known English server messages → Arabic (extend as they appear).
+const _apiMessageAr = <String, String>{
+  'task not found': 'المهمة غير موجودة أو لم تعد متاحة لك.',
+  'lead not found': 'العميل المحتمل غير موجود أو لم يعد متاحًا لك.',
+  'customer not found': 'العميل غير موجود أو لم يعد متاحًا لك.',
+  'invoice not found': 'الفاتورة غير موجودة أو لم تعد متاحة لك.',
+  'contract not found': 'العقد غير موجود أو لم يعد متاحًا لك.',
+  'project not found': 'المشروع غير موجود أو لم يعد متاحًا لك.',
+  'not found': 'العنصر المطلوب غير موجود أو لم يعد متاحًا.',
+  'internal error': 'حدث خطأ في الخادم. حاول مرة أخرى بعد قليل.',
+  'forbidden': 'ليست لديك صلاحية لهذا الإجراء.',
+  'permission denied': 'ليست لديك صلاحية لهذا الإجراء.',
+  'unauthorized': 'انتهت جلستك. سجّل الدخول مرة أخرى.',
+  'invalid credentials': 'بيانات الدخول غير صحيحة.',
+  'email verification required': 'يلزم تأكيد بريدك الإلكتروني أولًا.',
+  'terms acceptance required': 'يلزم الموافقة على الشروط أولًا.',
+  'plan selection required': 'يلزم اختيار باقة أولًا.',
+  'offline_action_forbidden': 'هذا الإجراء يحتاج اتصالًا بالإنترنت.',
+  'validation failed': 'بعض البيانات غير صحيحة. راجع الحقول وحاول مرة أخرى.',
+  'already exists': 'هذا العنصر موجود بالفعل.',
+  'rate limit exceeded': 'طلبات كثيرة في وقت قصير. انتظر قليلًا وحاول مرة أخرى.',
+  'too many requests': 'طلبات كثيرة في وقت قصير. انتظر قليلًا وحاول مرة أخرى.',
+};
+
+bool _hasArabic(String s) => RegExp(r'[\u0600-\u06FF]').hasMatch(s);
+
+/// Translate a server/status error into clear Arabic for display.
+String arabicApiMessage(int status, String raw) {
+  final msg = raw.trim();
+  // Proposal/agent status codes must never leak raw (item 24).
+  final upper = msg.toUpperCase();
+  if (upper.contains('EXPIRED')) {
+    return 'انتهت صلاحية هذا الاقتراح. اطلب اقتراحًا جديدًا.';
+  }
+  if (upper.contains('NOT PENDING') || upper.contains('NOT_PENDING')) {
+    return 'هذا الاقتراح لم يعد بانتظار التأكيد.';
+  }
+  final known = _apiMessageAr[msg.toLowerCase()];
+  if (known != null) return known;
+  if (msg.isNotEmpty && _hasArabic(msg)) return msg;
+  switch (status) {
+    case 0:
+      return 'تعذّر الاتصال بالإنترنت. تحقق من الاتصال وحاول مرة أخرى.';
+    case 400:
+    case 422:
+      return 'بعض البيانات غير صحيحة. راجع الحقول وحاول مرة أخرى.';
+    case 401:
+      return 'انتهت جلستك. سجّل الدخول مرة أخرى.';
+    case 403:
+      return 'ليست لديك صلاحية لهذا الإجراء.';
+    case 404:
+      return 'العنصر المطلوب غير موجود أو لم يعد متاحًا.';
+    case 409:
+      return 'تعارض مع الحالة الحالية. حدّث الصفحة وحاول مرة أخرى.';
+    case 429:
+      return 'طلبات كثيرة في وقت قصير. انتظر قليلًا وحاول مرة أخرى.';
+    default:
+      if (status >= 500) {
+        return 'حدث خطأ في الخادم. حاول مرة أخرى بعد قليل.';
+      }
+      return 'حدث خطأ غير متوقع. حاول مرة أخرى.';
+  }
+}
+
+/// Any caught error → clear Arabic text for SnackBars/dialogs.
+/// Screens must use this instead of '$e' / e.toString().
+String arabicErrorMessage(Object error) {
+  if (error is ApiException) return error.userMessage;
+  final s = error.toString();
+  if (_hasArabic(s) && !s.contains('Exception')) return s;
+  return 'حدث خطأ غير متوقع. حاول مرة أخرى.';
 }
 
 typedef TokenReader = String? Function();
@@ -99,9 +181,13 @@ class ApiClient {
     String surface,
     String path, {
     Map<String, dynamic>? query,
+    int? cacheCompanyId,
   }) async {
     final uid = userId;
-    final cid = companyId;
+    // A cross-company row (e.g. a task owned by another company
+    // the user belongs to) must cache under its owning company,
+    // never under whichever company happens to be active.
+    final cid = cacheCompanyId ?? companyId;
     final signature = OfflineCache.signatureFor(query);
     try {
       final v = await get(path, query: query);
@@ -191,14 +277,16 @@ class ApiClient {
     required String queueType,
     required Map<String, dynamic> queuePayload,
     Object? body,
+    Map<String, dynamic>? query,
+    int? queueCompanyId,
   }) async {
     try {
-      final v = await post(path, body: body);
+      final v = await post(path, body: body, query: query);
       _onOnline?.call();
       return v as Map<String, dynamic>;
     } on ApiException catch (e) {
       final uid = userId;
-      final cid = companyId;
+      final cid = queueCompanyId ?? companyId;
       if (e.status != 0 || uid == null || cid == null) rethrow;
       try {
         await OfflineQueue.enqueue(
@@ -244,8 +332,10 @@ class ApiClient {
     required String filePath,
     String? filename,
     Map<String, dynamic>? query,
+    Map<String, String>? fields,
   }) async {
     final form = FormData.fromMap({
+      ...?fields,
       field: await MultipartFile.fromFile(filePath, filename: filename),
     });
     return _run(() => _dio.post(
@@ -258,6 +348,10 @@ class ApiClient {
 
   // MARSOUD-MOBILE-TKT-05 (2026-08-18) — DELETE with an optional
   // body. Used by the push-token revoke-by-token endpoint.
+  Future<dynamic> put(String path, {Object? body}) async {
+    return _run(() => _dio.put(path, data: body));
+  }
+
   Future<dynamic> delete(String path,
       {Object? body, Map<String, dynamic>? query}) async {
     return _run(() =>

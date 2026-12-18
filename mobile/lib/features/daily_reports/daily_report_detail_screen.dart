@@ -53,7 +53,7 @@ class _DailyReportDetailScreenState
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+          .showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -63,6 +63,7 @@ class _DailyReportDetailScreenState
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('إرسال التقرير نهائياً؟'),
         content: const Text(
           'بعد الإرسال ما تقدرش تعدله ثاني. متأكد؟',
@@ -104,7 +105,7 @@ class _DailyReportDetailScreenState
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+          .showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -122,7 +123,7 @@ class _DailyReportDetailScreenState
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
-              child: Text(snap.error.toString()),
+              child: Text(arabicErrorMessage(snap.error!)),
             ),
           );
         }

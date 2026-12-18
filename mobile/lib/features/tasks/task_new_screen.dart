@@ -20,6 +20,7 @@
 //
 // On success: pop back to /tasks with a "تم إنشاء المهمة" snackbar
 // + invalidate the tasks list provider so the new row shows.
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -27,13 +28,20 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
+import '../../utils/rich_text.dart';
 import '../../widgets/gradient_button.dart';
+import '../../widgets/section_card.dart';
 
 final _projectsProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final r = await ref.watch(myAccountRepoProvider).projects();
   return (r['projects'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
 });
+
+final _optionsProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>>(
+        (ref) => ref.watch(myAccountRepoProvider).taskCreateOptions());
 
 final _usersProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
@@ -43,7 +51,8 @@ final _usersProvider =
 
 
 class TaskNewScreen extends ConsumerStatefulWidget {
-  const TaskNewScreen({super.key});
+  final int? copyFromId;
+  const TaskNewScreen({super.key, this.copyFromId});
   @override
   ConsumerState<TaskNewScreen> createState() => _TaskNewScreenState();
 }
@@ -52,7 +61,19 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
   final _title = TextEditingController();
   final _description = TextEditingController();
   final _notes = TextEditingController();
+  final _assigneeSearch = TextEditingController();
   int? _projectId;
+  int? _milestoneId;
+  int? _parentTaskId;
+  int? _templateId;
+  final List<PlatformFile> _files = [];
+  String _scheduleMode = 'NONE';
+  DateTime? _scheduleStart;
+  DateTime? _scheduleEnd;
+  TimeOfDay? _scheduleTime;
+  final Set<int> _excludeWeekdays = {};
+  final List<DateTime> _excludeDates = [];
+  bool _copyLoaded = false;
   final Set<int> _assigneeIds = {};
   String _priority = 'MEDIUM';
   DateTime? _deadline;
@@ -60,17 +81,344 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.copyFromId != null) _loadCopy();
+  }
+
+  Future<void> _loadCopy() async {
+    try {
+      final r = await ref
+          .read(myAccountRepoProvider)
+          .taskDetail(widget.copyFromId!);
+      final t = (r['task'] as Map?)?.cast<String, dynamic>() ?? r;
+      if (!mounted) return;
+      setState(() {
+        _copyLoaded = true;
+        _title.text = textOr(t['title'], '');
+        _description.text = stripHtml(t['description']?.toString());
+        _notes.text = textOr(t['notes'], '');
+        _priority = textOr(t['priority'], 'MEDIUM').toUpperCase();
+        _projectId = (t['project_id'] as num?)?.toInt() ??
+            ((t['project'] as Map?)?['id'] as num?)?.toInt();
+        _milestoneId = (t['milestone_id'] as num?)?.toInt();
+        _parentTaskId = (t['parent_task_id'] as num?)?.toInt();
+        for (final a in (t['assignees'] as List?) ?? const []) {
+          final id = ((a as Map?)?['id'] as num?)?.toInt();
+          if (id != null) _assigneeIds.add(id);
+        }
+      });
+    } catch (_) {}
+  }
+
+  @override
   void dispose() {
     _title.dispose();
     _description.dispose();
     _notes.dispose();
+    _assigneeSearch.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickDate(
+      DateTime? initial, ValueChanged<DateTime> onPicked) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      firstDate: now.subtract(const Duration(days: 365)),
+      lastDate: now.add(const Duration(days: 365 * 5)),
+      initialDate: initial ?? now,
+    );
+    if (picked != null) onPicked(picked);
+  }
+
+  void _applyTemplate(Map<String, dynamic> template) {
+    final p =
+        (template['payload'] as Map?)?.cast<String, dynamic>() ?? const {};
+    setState(() {
+      _templateId = (template['id'] as num?)?.toInt();
+      _title.text = textOr(p['title'], '');
+      _description.text = stripHtml(p['description']?.toString());
+      _notes.text = textOr(p['notes'], '');
+      _priority = textOr(p['priority'], 'MEDIUM').toUpperCase();
+      _projectId = (p['project_id'] as num?)?.toInt();
+      _milestoneId = (p['milestone_id'] as num?)?.toInt();
+      _parentTaskId = (p['parent_task_id'] as num?)?.toInt();
+      _assigneeIds
+        ..clear()
+        ..addAll(((p['assignee_ids'] as List?) ?? const [])
+            .map((e) => (e as num?)?.toInt())
+            .whereType<int>());
+      _deadline = null;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+          'بدأت من قالب «${textOr(template['name'], 'قالب')}» — حدّد الموعد وراجع البيانات.'),
+    ));
+  }
+
+  Future<void> _deleteTemplate(
+      List<Map<String, dynamic>> templates) async {
+    final id = _templateId;
+    if (id == null) return;
+    final template = templates.where(
+        (t) => (t['id'] as num?)?.toInt() == id);
+    final name = template.isEmpty
+        ? 'القالب'
+        : textOr(template.first['name'], 'القالب');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('حذف قالب المهمة'),
+        content: Text(
+            'حذف قالب «$name» نهائيًا؟ المهام التي أُنشئت منه لن تتأثر.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('حذف القالب')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await ref
+          .read(myAccountRepoProvider)
+          .deleteTaskTemplate(id);
+      if (!mounted) return;
+      setState(() => _templateId = null);
+      ref.invalidate(_optionsProvider);
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم حذف القالب.')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(arabicErrorMessage(e)),
+          backgroundColor: Colors.red.shade600));
+    }
+  }
+
+  Future<void> _pickFiles() async {
+    try {
+      final result = await FilePicker.platform
+          .pickFiles(allowMultiple: true, withData: false);
+      if (result == null) return;
+      setState(() => _files.addAll(result.files
+          .where((f) => f.path != null && f.path!.isNotEmpty)));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تعذّر اختيار الملفات. حاول مرة أخرى.')));
+    }
+  }
+
+  Future<void> _quickProject(Map<String, dynamic> options) async {
+    final customers = ((options['customers'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>();
+    final managers = ((options['managers'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>();
+    final types = ((options['project_types'] as List?) ?? const [])
+        .map((e) => e.toString())
+        .toList();
+    final name = TextEditingController();
+    final type =
+        TextEditingController(text: types.isNotEmpty ? types.first : '');
+    int? customerId =
+        customers.isEmpty ? null : (customers.first['id'] as num).toInt();
+    int? managerId =
+        managers.isEmpty ? null : (managers.first['id'] as num).toInt();
+    var start = DateTime.now();
+    var end = start.add(const Duration(days: 30));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          scrollable: true,
+          title: const Text('مشروع جديد سريع'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                  controller: name,
+                  decoration:
+                      const InputDecoration(labelText: 'اسم المشروع *')),
+              const SizedBox(height: 12),
+              TextField(
+                  controller: type,
+                  decoration:
+                      const InputDecoration(labelText: 'نوع المشروع *')),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<int>(
+                isExpanded: true,
+                initialValue: customerId,
+                decoration: const InputDecoration(labelText: 'العميل *'),
+                items: [
+                  for (final c in customers)
+                    DropdownMenuItem(
+                        value: (c['id'] as num).toInt(),
+                        child: Text(textOr(c['name'], 'عميل'))),
+                ],
+                onChanged: (v) => setDialog(() => customerId = v),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<int>(
+                isExpanded: true,
+                initialValue: managerId,
+                decoration:
+                    const InputDecoration(labelText: 'مدير المشروع *'),
+                items: [
+                  for (final m in managers)
+                    DropdownMenuItem(
+                        value: (m['id'] as num).toInt(),
+                        child: Text(textOr(m['name'], 'مدير'))),
+                ],
+                onChanged: (v) => setDialog(() => managerId = v),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    _pickDate(start, (d) => setDialog(() => start = d)),
+                icon: const Icon(Icons.event_outlined),
+                label: Text('البداية: ${_fmtDate(start)}'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    _pickDate(end, (d) => setDialog(() => end = d)),
+                icon: const Icon(Icons.event_available_outlined),
+                label: Text('النهاية: ${_fmtDate(end)}'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('إنشاء المشروع')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final r = await ref.read(myAccountRepoProvider).quickCreateProject({
+        'name': name.text.trim(),
+        'type': type.text.trim(),
+        'customer_id': customerId,
+        'manager_id': managerId,
+        'start_date': _fmtDate(start),
+        'end_date': _fmtDate(end),
+      });
+      final id = ((r['project'] as Map?)?['id'] as num?)?.toInt();
+      ref.invalidate(_projectsProvider);
+      ref.invalidate(_optionsProvider);
+      if (!mounted) return;
+      setState(() {
+        _projectId = id;
+        _milestoneId = null;
+        _parentTaskId = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم إنشاء المشروع واختياره.')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(arabicErrorMessage(e)),
+          backgroundColor: Colors.red.shade600));
+    }
+  }
+
+  Future<void> _quickMilestone() async {
+    if (_projectId == null) return;
+    final name = TextEditingController();
+    DateTime? target;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          scrollable: true,
+          title: const Text('مرحلة جديدة'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                  controller: name,
+                  decoration:
+                      const InputDecoration(labelText: 'اسم المرحلة *')),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    _pickDate(target, (d) => setDialog(() => target = d)),
+                icon: const Icon(Icons.event_outlined),
+                label: Text(target == null
+                    ? 'تاريخ مستهدف (اختياري)'
+                    : 'المستهدف: ${_fmtDate(target!)}'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('إضافة المرحلة')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || name.text.trim().isEmpty) return;
+    try {
+      final r =
+          await ref.read(myAccountRepoProvider).quickCreateMilestone({
+        'project_id': _projectId,
+        'name': name.text.trim(),
+        if (target != null) 'target_date': _fmtDate(target!),
+      });
+      final id = ((r['milestone'] as Map?)?['id'] as num?)?.toInt();
+      ref.invalidate(_optionsProvider);
+      if (!mounted) return;
+      setState(() => _milestoneId = id);
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تمت إضافة المرحلة واختيارها.')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(arabicErrorMessage(e)),
+          backgroundColor: Colors.red.shade600));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final projectsAsync = ref.watch(_projectsProvider);
     final usersAsync = ref.watch(_usersProvider);
+    final optionsAsync = ref.watch(_optionsProvider);
+    final options = optionsAsync.valueOrNull ?? const {};
+    final templates = ((options['templates'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>();
+    final milestonesByProject =
+        (options['milestones_by_project'] as Map?)
+                ?.cast<String, dynamic>() ??
+            const {};
+    final milestones = _projectId == null
+        ? const <Map<String, dynamic>>[]
+        : ((milestonesByProject['$_projectId'] as List?) ?? const [])
+            .cast<Map<String, dynamic>>();
+    final parents = ((options['parent_tasks'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>()
+        .where((t) =>
+            _projectId == null ||
+            (t['project_id'] as num?)?.toInt() == _projectId ||
+            (t['id'] as num?)?.toInt() == _parentTaskId)
+        .toList();
     return Scaffold(
       body: SafeArea(
         child: SingleChildScrollView(
@@ -87,17 +435,66 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
-                'حدد العنوان + المكلَّفين على الأقل. باقي الحقول اختيارية.',
-                style: TextStyle(
-                    color: BrandColors.slate500, fontSize: 12),
+              Text(
+                _copyLoaded
+                    ? 'نسخة من مهمة سابقة — المرفقات والتعليقات والمهام الفرعية لا تُنسخ. راجع الموعد قبل الإنشاء.'
+                    : 'العنوان والمكلَّفون على الأقل، وكل اختيارات الويب متاحة هنا.',
+                style: const TextStyle(
+                    color: BrandColors.slate500, fontSize: 12, height: 1.6),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
+              if (templates.isNotEmpty) ...[
+                SectionCard(
+                  icon: Icons.content_copy_outlined,
+                  title: 'ابدأ من قالب',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DropdownButtonFormField<int?>(
+                    isExpanded: true,
+                    initialValue: _templateId,
+                    decoration: const InputDecoration(
+                        labelText: 'اختر قالبًا جاهزًا'),
+                    items: [
+                      const DropdownMenuItem<int?>(
+                          value: null, child: Text('بدون قالب')),
+                      for (final t in templates)
+                        DropdownMenuItem<int?>(
+                          value: (t['id'] as num).toInt(),
+                          child: Text(textOr(t['name'], 'قالب')),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) {
+                        setState(() => _templateId = null);
+                        return;
+                      }
+                      _applyTemplate(templates.firstWhere(
+                          (t) => (t['id'] as num).toInt() == v));
+                    },
+                      ),
+                      if (_templateId != null)
+                        Align(
+                          alignment:
+                              AlignmentDirectional.centerStart,
+                          child: TextButton.icon(
+                            onPressed: () =>
+                                _deleteTemplate(templates),
+                            icon: const Icon(Icons.delete_outline),
+                            label: const Text('حذف هذا القالب'),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
 
               // ── العنوان ────────────────────────────────
               const _FieldLabel(text: 'العنوان *'),
               TextField(
                 controller: _title,
+                maxLength: 200,
                 textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(
                   hintText: 'اكتب عنوان المهمة…',
@@ -124,9 +521,10 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
               projectsAsync.when(
                 loading: () => const LinearProgressIndicator(),
                 error: (e, _) => Text(
-                    e is ApiException ? e.message : 'تعذّر جلب المشاريع',
+                    arabicErrorMessage(e),
                     style: const TextStyle(color: BrandColors.red500)),
                 data: (list) => DropdownButtonFormField<int?>(
+                  isExpanded: true,
                   initialValue: _projectId,
                   decoration: const InputDecoration(
                     border: OutlineInputBorder(),
@@ -142,8 +540,83 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                         child: Text((p['name'] ?? '').toString()),
                       ),
                   ],
-                  onChanged: (v) => setState(() => _projectId = v),
+                  onChanged: (v) => setState(() {
+                        _projectId = v;
+                        _milestoneId = null;
+                        _parentTaskId = null;
+                      }),
                 ),
+              ),
+              if (options['can_create_project'] == true)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: () => _quickProject(options),
+                    icon: const Icon(Icons.create_new_folder_outlined),
+                    label: const Text('إنشاء مشروع جديد بسرعة'),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              const _FieldLabel(text: 'المرحلة (اختياري)'),
+              DropdownButtonFormField<int?>(
+                isExpanded: true,
+                initialValue: _milestoneId,
+                decoration: const InputDecoration(
+                    border: OutlineInputBorder()),
+                items: [
+                  const DropdownMenuItem<int?>(
+                      value: null, child: Text('بدون مرحلة')),
+                  for (final m in milestones)
+                    DropdownMenuItem<int?>(
+                      value: (m['id'] as num).toInt(),
+                      child: Text(textOr(m['name'], 'مرحلة')),
+                    ),
+                  if (_milestoneId != null &&
+                      !milestones.any((m) =>
+                          (m['id'] as num?)?.toInt() == _milestoneId))
+                    DropdownMenuItem<int?>(
+                      value: _milestoneId,
+                      child: const Text('المرحلة الحالية'),
+                    ),
+                ],
+                onChanged: _projectId == null
+                    ? null
+                    : (v) => setState(() => _milestoneId = v),
+              ),
+              if (_projectId != null &&
+                  options['can_manage_projects'] == true)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: _quickMilestone,
+                    icon: const Icon(Icons.add),
+                    label: const Text('إضافة مرحلة جديدة'),
+                  ),
+                ),
+              const SizedBox(height: 12),
+              const _FieldLabel(text: 'مهمة أب (اختياري)'),
+              DropdownButtonFormField<int?>(
+                isExpanded: true,
+                initialValue: _parentTaskId,
+                decoration: const InputDecoration(
+                    border: OutlineInputBorder()),
+                items: [
+                  const DropdownMenuItem<int?>(
+                      value: null, child: Text('بدون — مهمة أساسية')),
+                  for (final t in parents)
+                    DropdownMenuItem<int?>(
+                      value: (t['id'] as num).toInt(),
+                      child: Text(textOr(t['title'], 'مهمة'),
+                          overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _parentTaskId = v),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'لو حددت مهمة أب، دي هتبقى مهمة فرعية تابعة لها.',
+                style: TextStyle(
+                    color: BrandColors.slate500, fontSize: 11.5),
               ),
               const SizedBox(height: 16),
 
@@ -170,8 +643,15 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                     label: 'عالية',
                     value: 'HIGH',
                     active: _priority == 'HIGH',
-                    color: BrandColors.red500,
+                    color: BrandColors.amber700,
                     onTap: () => setState(() => _priority = 'HIGH'),
+                  ),
+                  _PriorityChip(
+                    label: 'عاجلة',
+                    value: 'URGENT',
+                    active: _priority == 'URGENT',
+                    color: BrandColors.red700,
+                    onTap: () => setState(() => _priority = 'URGENT'),
                   ),
                 ],
               ),
@@ -225,6 +705,39 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                   ),
                 ),
               ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final (label, days) in const [
+                    ('النهارده', 0),
+                    ('بكرة', 1),
+                    ('بعد أسبوع', 7),
+                    ('بعد شهر', 30),
+                  ])
+                    ActionChip(
+                      label: Text(label),
+                      onPressed: () => setState(() => _deadline =
+                          DateTime.now().add(Duration(days: days))),
+                    ),
+                  ActionChip(
+                    label: const Text('آخر الأسبوع'),
+                    onPressed: () => setState(() {
+                      final now = DateTime.now();
+                      var add = (DateTime.thursday - now.weekday) % 7;
+                      if (add < 0) add += 7;
+                      _deadline = now.add(Duration(days: add));
+                    }),
+                  ),
+                  if (_deadline != null)
+                    ActionChip(
+                      avatar: const Icon(Icons.clear, size: 15),
+                      label: const Text('مسح'),
+                      onPressed: () => setState(() => _deadline = null),
+                    ),
+                ],
+              ),
               const SizedBox(height: 16),
 
               // ── المكلَّفون ───────────────────────────────
@@ -236,47 +749,277 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                         child: LinearProgressIndicator())),
                 error: (e, _) => Text(
                     e is ApiException
-                        ? e.message
+                        ? e.userMessage
                         : 'تعذّر جلب المستخدمين',
                     style: const TextStyle(color: BrandColors.red500)),
-                data: (users) => Container(
-                  constraints:
-                      const BoxConstraints(maxHeight: 260),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: BrandColors.slate200),
-                    borderRadius: BorderRadius.circular(6),
-                    color: BrandColors.slate50,
-                  ),
-                  child: ListView(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+                data: (users) {
+                  final q = _assigneeSearch.text.trim().toLowerCase();
+                  final visible = users
+                      .where((u) =>
+                          q.isEmpty ||
+                          textOr(u['name'], '').toLowerCase().contains(q) ||
+                          textOr(u['email'], '').toLowerCase().contains(q))
+                      .toList();
+                  final me = users.where((u) => u['is_me'] == true);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (final u in users)
-                        CheckboxListTile(
-                          value: _assigneeIds.contains(u['id'] as int),
-                          onChanged: (checked) {
-                            setState(() {
-                              if (checked == true) {
-                                _assigneeIds.add(u['id'] as int);
-                              } else {
-                                _assigneeIds.remove(u['id'] as int);
-                              }
-                            });
-                          },
-                          dense: true,
-                          title: Text(
-                            '${u['name'] ?? ''}${(u['is_me'] as bool? ?? false) ? " (أنا)" : ""}',
-                            style: const TextStyle(fontSize: 13),
+                      if (users.length > 8) ...[
+                        TextField(
+                          controller: _assigneeSearch,
+                          onChanged: (_) => setState(() {}),
+                          decoration: const InputDecoration(
+                            hintText: 'ابحث بالاسم…',
+                            prefixIcon: Icon(Icons.search),
                           ),
-                          subtitle: Text(
-                            (u['email'] ?? '').toString(),
-                            style: const TextStyle(
-                                color: BrandColors.slate500, fontSize: 10.5),
-                          ),
-                          controlAffinity: ListTileControlAffinity.leading,
                         ),
+                        const SizedBox(height: 8),
+                      ],
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ActionChip(
+                            avatar: const Icon(Icons.person_outline,
+                                size: 16),
+                            label: const Text('أنا'),
+                            onPressed: me.isEmpty
+                                ? null
+                                : () => setState(() => _assigneeIds.add(
+                                    (me.first['id'] as num).toInt())),
+                          ),
+                          ActionChip(
+                            avatar:
+                                const Icon(Icons.clear_all, size: 16),
+                            label: const Text('مسح الكل'),
+                            onPressed: () => setState(_assigneeIds.clear),
+                          ),
+                          Chip(
+                              label: Text(
+                                  'المختارون: ${_assigneeIds.length}')),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        constraints:
+                            const BoxConstraints(maxHeight: 280),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: BrandColors.slate200),
+                          borderRadius: BorderRadius.circular(14),
+                          color: BrandColors.slate50,
+                        ),
+                        child: ListView(
+                          shrinkWrap: true,
+                          children: [
+                            for (final u in visible)
+                              CheckboxListTile(
+                                dense: true,
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                                value: _assigneeIds
+                                    .contains((u['id'] as num).toInt()),
+                                onChanged: (checked) => setState(() {
+                                  final id = (u['id'] as num).toInt();
+                                  if (checked == true) {
+                                    _assigneeIds.add(id);
+                                  } else {
+                                    _assigneeIds.remove(id);
+                                  }
+                                }),
+                                title: Text(
+                                  '${textOr(u['name'], 'عضو الفريق')}'
+                                  '${u['is_me'] == true ? ' (أنا)' : ''}',
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                                subtitle: hasText(u['email'])
+                                    ? Text(textOr(u['email']),
+                                        style: const TextStyle(
+                                            fontSize: 11))
+                                    : null,
+                              ),
+                          ],
+                        ),
+                      ),
                     ],
-                  ),
+                  );
+                }              ),
+              const SizedBox(height: 20),
+              SectionCard(
+                icon: Icons.tune_outlined,
+                title: 'إضافات',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: _notes,
+                      minLines: 2,
+                      maxLines: 5,
+                      decoration: const InputDecoration(
+                        labelText: 'ملاحظات (اختياري)',
+                        alignLabelWithHint: true,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const _FieldLabel(text: 'المرفقات'),
+                    OutlinedButton.icon(
+                      onPressed: _pickFiles,
+                      icon: const Icon(Icons.attach_file),
+                      label: const Text('اختيار ملفات'),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'PDF / صور / Word / Excel / ZIP وغيرها — بحد أقصى 50 ميجا لكل ملف. تُرفع بعد إنشاء المهمة.',
+                      style: TextStyle(
+                          color: BrandColors.slate500,
+                          fontSize: 11.5,
+                          height: 1.6),
+                    ),
+                    if (_files.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (var i = 0; i < _files.length; i++)
+                            InputChip(
+                              avatar: const Icon(
+                                  Icons.insert_drive_file_outlined,
+                                  size: 16),
+                              label: Text(_files[i].name),
+                              onDeleted: () =>
+                                  setState(() => _files.removeAt(i)),
+                            ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    const _FieldLabel(text: 'جدولة أو تكرار (اختياري)'),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(
+                            value: 'NONE',
+                            icon: Icon(Icons.play_arrow_outlined),
+                            label: Text('الآن')),
+                        ButtonSegment(
+                            value: 'ONCE',
+                            icon: Icon(Icons.event_outlined),
+                            label: Text('لاحقًا')),
+                        ButtonSegment(
+                            value: 'DAILY',
+                            icon: Icon(Icons.repeat_outlined),
+                            label: Text('يومي')),
+                      ],
+                      selected: {_scheduleMode},
+                      onSelectionChanged: (v) =>
+                          setState(() => _scheduleMode = v.first),
+                    ),
+                    if (_scheduleMode != 'NONE') ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'المهمة لن تُنشأ الآن؛ ستُنشأ تلقائيًا في التاريخ المحدد، وكل يوم داخل الفترة عند اختيار التكرار اليومي.',
+                        style: TextStyle(
+                            color: BrandColors.slate500,
+                            fontSize: 12,
+                            height: 1.65),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: () => _pickDate(_scheduleStart,
+                                (d) => setState(() => _scheduleStart = d)),
+                            icon: const Icon(Icons.event_outlined),
+                            label: Text(_scheduleStart == null
+                                ? 'تاريخ البدء'
+                                : 'البدء: ${_fmtDate(_scheduleStart!)}'),
+                          ),
+                          if (_scheduleMode == 'DAILY')
+                            OutlinedButton.icon(
+                              onPressed: () => _pickDate(_scheduleEnd,
+                                  (d) => setState(() => _scheduleEnd = d)),
+                              icon: const Icon(
+                                  Icons.event_available_outlined),
+                              label: Text(_scheduleEnd == null
+                                  ? 'تاريخ الانتهاء'
+                                  : 'الانتهاء: ${_fmtDate(_scheduleEnd!)}'),
+                            ),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              final picked = await showTimePicker(
+                                context: context,
+                                initialTime:
+                                    _scheduleTime ?? TimeOfDay.now(),
+                              );
+                              if (picked != null) {
+                                setState(() => _scheduleTime = picked);
+                              }
+                            },
+                            icon: const Icon(Icons.schedule_outlined),
+                            label: Text(_scheduleTime == null
+                                ? 'الساعة (اختياري)'
+                                : 'الساعة: ${_scheduleTime!.format(context)}'),
+                          ),
+                        ],
+                      ),
+                      if (_scheduleMode == 'DAILY') ...[
+                        const SizedBox(height: 14),
+                        const _FieldLabel(
+                            text: 'استثناء أيام الأسبوع (اختياري)'),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final (label, weekday) in const [
+                              ('السبت', 5),
+                              ('الأحد', 6),
+                              ('الإثنين', 0),
+                              ('الثلاثاء', 1),
+                              ('الأربعاء', 2),
+                              ('الخميس', 3),
+                              ('الجمعة', 4),
+                            ])
+                              FilterChip(
+                                label: Text(label),
+                                selected:
+                                    _excludeWeekdays.contains(weekday),
+                                onSelected: (v) => setState(() => v
+                                    ? _excludeWeekdays.add(weekday)
+                                    : _excludeWeekdays.remove(weekday)),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: () => _pickDate(null, (d) {
+                            if (!_excludeDates.contains(d)) {
+                              setState(() => _excludeDates.add(d));
+                            }
+                          }),
+                          icon: const Icon(Icons.event_busy_outlined),
+                          label: const Text('استثناء تاريخ معيّن'),
+                        ),
+                        if (_excludeDates.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (var i = 0;
+                                  i < _excludeDates.length;
+                                  i++)
+                                InputChip(
+                                  label: Text(_fmtDate(_excludeDates[i])),
+                                  onDeleted: () => setState(
+                                      () => _excludeDates.removeAt(i)),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ],
+                  ],
                 ),
               ),
               const SizedBox(height: 20),
@@ -304,7 +1047,7 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
               GradientButton(
                 onPressed: _submitting ? null : _submit,
                 loading: _submitting,
-                label: 'إنشاء المهمة',
+                label: _scheduleMode == 'NONE' ? 'إنشاء المهمة' : 'جدولة المهمة',
               ),
               const SizedBox(height: 8),
               TextButton(
@@ -327,7 +1070,22 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
       return;
     }
     if (_assigneeIds.isEmpty) {
-      setState(() => _error = 'اختر مكلَّف واحد على الأقل.');
+      setState(() => _error = 'اختر مكلَّفًا واحدًا على الأقل.');
+      return;
+    }
+    if (_scheduleMode != 'NONE' && _scheduleStart == null) {
+      setState(() => _error = 'تاريخ بدء الجدولة مطلوب.');
+      return;
+    }
+    if (_scheduleMode == 'DAILY' && _scheduleEnd == null) {
+      setState(() => _error = 'تاريخ انتهاء التكرار اليومي مطلوب.');
+      return;
+    }
+    if (_scheduleMode == 'DAILY' &&
+        _scheduleEnd != null &&
+        _scheduleStart != null &&
+        _scheduleEnd!.isBefore(_scheduleStart!)) {
+      setState(() => _error = 'تاريخ الانتهاء قبل تاريخ البدء.');
       return;
     }
     setState(() {
@@ -340,30 +1098,61 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
             assigneeIds: _assigneeIds.toList(),
             description: _description.text.trim(),
             projectId: _projectId,
+            milestoneId: _milestoneId,
             priority: _priority,
             deadline:
                 _deadline == null ? null : _fmtDateIso(_deadline!),
+            notes: _notes.text.trim(),
+            parentTaskId: _parentTaskId,
+            scheduleMode: _scheduleMode,
+            scheduleStartDate: _scheduleStart == null
+                ? null
+                : _fmtDate(_scheduleStart!),
+            scheduleEndDate:
+                _scheduleEnd == null ? null : _fmtDate(_scheduleEnd!),
+            scheduleTime: _scheduleTime == null
+                ? null
+                : '${_scheduleTime!.hour.toString().padLeft(2, '0')}:${_scheduleTime!.minute.toString().padLeft(2, '0')}',
+            scheduleExcludeWeekdays: _excludeWeekdays.toList(),
+            scheduleExcludeDates: _excludeDates.map(_fmtDate).toList(),
           );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('تم إنشاء المهمة.'),
+      if (r['scheduled'] == true) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(textOr(r['message'], 'تمت جدولة المهمة.'))));
+        context.go('/tasks');
+        return;
+      }
+      final id = (r['task_id'] as num?)?.toInt();
+      var failed = 0;
+      if (id != null && _files.isNotEmpty) {
+        for (final f in _files) {
+          try {
+            await ref.read(myAccountRepoProvider).uploadTaskAttachment(
+                  id,
+                  filePath: f.path!,
+                  filename: f.name,
+                );
+          } catch (_) {
+            failed++;
+          }
+        }
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(failed == 0
+            ? 'تم إنشاء المهمة.'
+            : 'تم إنشاء المهمة، وتعذّر رفع $failed مرفق.'),
       ));
-      // Route back to /tasks; the FAB caller invalidates the
-      // provider so the new row shows.
-      final id = r['task_id'];
-      if (id is int) {
+      if (id != null) {
         context.go('/tasks/$id');
       } else {
         context.go('/tasks');
       }
-    } on ApiException catch (e) {
+    } catch (e) {
+      if (!mounted) return;
       setState(() {
-        _error = e.message;
-        _submitting = false;
-      });
-    } catch (_) {
-      setState(() {
-        _error = 'تعذّر الاتصال — تأكد من الإنترنت وحاول مرة أخرى.';
+        _error = arabicErrorMessage(e);
         _submitting = false;
       });
     }

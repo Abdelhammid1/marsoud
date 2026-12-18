@@ -22,7 +22,7 @@ class DailyReportsScreen extends ConsumerWidget {
       error: (e, _) => Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(e is ApiException ? e.message : e.toString()),
+            child: Text(arabicErrorMessage(e)),
           )),
       data: (data) {
         final reports = (data['reports'] as List?)
@@ -110,7 +110,7 @@ class _ReportRow extends StatelessWidget {
                     color: BrandColors.navy900,
                     fontWeight: FontWeight.w800,
                     fontSize: 14,
-                    fontFamily: 'monospace',
+                    fontFamily: 'Rubik',
                   ),
                 ),
                 const SizedBox(height: 3),

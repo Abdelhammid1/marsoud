@@ -77,7 +77,7 @@ class _ReacceptTermsScreenState
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.message;
+        _error = e.userMessage;
         _loading = false;
       });
     } catch (_) {
@@ -129,7 +129,7 @@ class _ReacceptTermsScreenState
       case 'plan_selection_required':
         return 'باقة الاشتراك مش مختارة — كمّل من المتصفح.';
       default:
-        return e.message;
+        return e.userMessage;
     }
   }
 
@@ -283,7 +283,7 @@ class _HeaderCard extends StatelessWidget {
                   'إصدار $version',
                   style: const TextStyle(
                     fontSize: 11,
-                    fontFamily: 'monospace',
+                    fontFamily: 'Rubik',
                     color: Color(0xFF3B82F6),
                   ),
                 ),

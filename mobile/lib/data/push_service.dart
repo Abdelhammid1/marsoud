@@ -69,7 +69,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
             importance: Importance.high, priority: Priority.high,
           ),
         ),
-        payload: (message.data['link_url'] as String?) ?? '',
+        payload: jsonEncode(message.data),
       );
     } catch (_) {}
   }
@@ -238,8 +238,10 @@ class PushService {
             final data = jsonDecode(resp.payload!)
                 as Map<String, dynamic>;
             _routeToLink(
-                data['link_url']?.toString(),
-                data['kind']?.toString());
+                data['mobile_link_url']?.toString() ??
+                    data['link_url']?.toString(),
+                data['kind']?.toString(),
+                data['company_id']?.toString());
           } catch (_) {}
         }
       },
@@ -279,24 +281,33 @@ class PushService {
   }
 
   void _handleOpenedPayload(RemoteMessage msg) {
-    _routeToLink(msg.data['link_url']?.toString(),
-        msg.data['kind']?.toString());
+    _routeToLink(
+        msg.data['mobile_link_url']?.toString() ??
+            msg.data['link_url']?.toString(),
+        msg.data['kind']?.toString(),
+        msg.data['company_id']?.toString());
   }
 
-  void _routeToLink(String? linkUrl, String? kind) {
+  void _routeToLink(String? linkUrl, String? kind, [String? companyId]) {
     if (linkUrl == null || linkUrl.isEmpty) return;
     // The backend produces web-style paths like `/tasks/42`,
     // `/leads/7`, `/vendor-bills/12`. Map only the ones the
     // employee app renders.
     String mobilePath;
-    if (linkUrl.startsWith('/tasks/')) {
+    // Only numeric detail routes may be opened directly. A web
+    // hid segment must never reach int.parse in the router;
+    // older pushes without mobile_link_url fall back to the
+    // notification inbox, where the resolved link is available.
+    final numericDetail = RegExp(
+      r'^/(tasks|projects|leads|daily-reports|invoices|contracts|customers|whatsapp|approvals)/[0-9]+(\?.*)?$',
+    ).hasMatch(linkUrl);
+    if (numericDetail) {
       mobilePath = linkUrl;
-    } else if (linkUrl.startsWith('/projects/')) {
-      mobilePath = linkUrl;
-    } else if (linkUrl.startsWith('/leads/')) {
-      mobilePath = linkUrl;
-    } else if (linkUrl.startsWith('/daily-reports/')) {
-      mobilePath = linkUrl;
+      final cid = int.tryParse(companyId ?? '');
+      if (cid != null && !mobilePath.contains('company_id=')) {
+        mobilePath +=
+            '${mobilePath.contains('?') ? '&' : '?'}company_id=$cid';
+      }
     } else if (linkUrl.startsWith('/notifications')) {
       mobilePath = '/notifications';
     } else {

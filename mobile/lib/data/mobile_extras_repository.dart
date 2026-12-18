@@ -55,6 +55,14 @@ class MobileExtrasRepository {
     double? expectedValue,
     String? leadType,
     String? source,
+    String? whatsappUsername,
+    List<String>? systemsNeeded,
+    String? industry,
+    String? ideaStage,
+    String? meetingNotes,
+    int? campaignId,
+    bool dupOk = false,
+    String? nextMeeting,
   }) async =>
       (await _api.post('/api/v1/my/leads', body: {
         'client_name': clientName,
@@ -71,6 +79,20 @@ class MobileExtrasRepository {
         if (leadType != null && leadType.isNotEmpty)
           'lead_type': leadType,
         if (source != null && source.isNotEmpty) 'source': source,
+        if (whatsappUsername != null && whatsappUsername.isNotEmpty)
+          'whatsapp_username': whatsappUsername,
+        if (systemsNeeded != null && systemsNeeded.isNotEmpty)
+          'systems_needed': systemsNeeded,
+        if (industry != null && industry.isNotEmpty)
+          'industry': industry,
+        if (ideaStage != null && ideaStage.isNotEmpty)
+          'idea_stage': ideaStage,
+        if (meetingNotes != null && meetingNotes.isNotEmpty)
+          'meeting_notes': meetingNotes,
+        if (campaignId != null) 'campaign_id': campaignId,
+        if (dupOk) 'dup_ok': true,
+        if (nextMeeting != null && nextMeeting.isNotEmpty)
+          'next_meeting': nextMeeting,
       })) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> addLeadActivity(int leadId, {
@@ -79,11 +101,14 @@ class MobileExtrasRepository {
     String? body,
     String? activityDate,
     String? followUpDate,
+    String? outcome,
   }) async =>
       (await _api.post('/api/v1/my/leads/$leadId/activities', body: {
         'type': type,
         if (subject != null) 'subject': subject,
         if (body != null) 'body': body,
+        if (outcome != null && outcome.isNotEmpty)
+          'outcome': outcome,
         if (activityDate != null) 'activity_date': activityDate,
         if (followUpDate != null) 'follow_up_date': followUpDate,
       })) as Map<String, dynamic>;
@@ -104,6 +129,110 @@ class MobileExtrasRepository {
         filePath: filePath,
         filename: filename,
       )) as Map<String, dynamic>;
+
+  // MARSOUD-MOBILE-TRIAL-FIXES-01 (items 9+12) — web lead-page
+  // actions parity.
+  Future<Map<String, dynamic>> leadOptions() async =>
+      (await _api.get('/api/v1/my/leads/options'))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> leadActions(int leadId) async =>
+      (await _api.get('/api/v1/my/leads/$leadId/actions'))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> leadWhatsappClick(int leadId,
+          {String? waText, String? waKind}) async =>
+      (await _api.post('/api/v1/my/leads/$leadId/whatsapp-click',
+          body: {
+            if (waText != null) 'wa_text': waText,
+            if (waKind != null) 'wa_kind': waKind,
+          })) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> leadFollowup(int leadId,
+          {int? days, String? date}) async =>
+      (await _api.post('/api/v1/my/leads/$leadId/followup', body: {
+        if (days != null) 'days': days,
+        if (date != null) 'follow_up_date': date,
+      })) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> updateLead(
+          int leadId, Map<String, dynamic> body) async =>
+      (await _api.put('/api/v1/my/leads/$leadId', body: body))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> deleteLead(int leadId) async =>
+      (await _api.delete('/api/v1/my/leads/$leadId',
+          body: {'confirm': true})) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> addLeadComment(
+          int leadId, String content) async =>
+      (await _api.post('/api/v1/my/leads/$leadId/comments',
+          body: {'content': content})) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> addLeadContact(
+          int leadId, Map<String, dynamic> body) async =>
+      (await _api.post('/api/v1/my/leads/$leadId/contacts',
+          body: body)) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> deleteLeadContact(
+          int leadId, int contactId) async =>
+      (await _api.delete(
+          '/api/v1/my/leads/$leadId/contacts/$contactId'))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> convertLead(
+          int leadId, Map<String, dynamic> body) async =>
+      (await _api.postOnlineOnly('/api/v1/my/leads/$leadId/convert',
+          body: {...body, 'confirm': true}))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> uploadLeadFile(
+    int leadId,
+    String kind, {
+    required String filePath,
+    String? filename,
+    String? status,
+    String? amount,
+    String? note,
+  }) async =>
+      (await _api.postFile(
+        '/api/v1/my/leads/$leadId/files/$kind',
+        field: 'file',
+        filePath: filePath,
+        filename: filename,
+        fields: {
+          if (status != null && status.isNotEmpty) 'status': status,
+          if (amount != null && amount.trim().isNotEmpty)
+            'amount': amount.trim(),
+          if (note != null && note.trim().isNotEmpty)
+            'note': note.trim(),
+        },
+      )) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> updateLeadFile(
+          int leadId, int docId, Map<String, dynamic> body) async =>
+      (await _api.put('/api/v1/my/leads/$leadId/files/$docId',
+          body: body)) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> scheduleLeadWhatsappFollowup(
+          int leadId, Map<String, dynamic> body) async =>
+      (await _api.postOnlineOnly(
+        '/api/v1/my/leads/$leadId/whatsapp-followups',
+        body: {...body, 'confirm': true},
+      )) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> cancelLeadWhatsappFollowup(
+          int leadId, int followupId) async =>
+      (await _api.postOnlineOnly(
+        '/api/v1/my/leads/$leadId/whatsapp-followups/$followupId/cancel',
+        body: {'confirm': true},
+      )) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> linkLeadCustomer(
+          int leadId, int? customerId) async =>
+      (await _api.post('/api/v1/my/leads/$leadId/link-customer',
+          body: {'customer_id': customerId}))
+          as Map<String, dynamic>;
 
   // ─── Meetings ─────────────────────────────────────────────
   Future<Map<String, dynamic>> meetings({int days = 30}) =>

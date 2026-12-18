@@ -121,7 +121,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       case 'plan_selection_required':
         return 'يجب اختيار باقة اشتراك — افتح تطبيق مرصود من المتصفح لاختيارها.';
       default:
-        return e.message;
+        return e.userMessage;
     }
   }
 
@@ -181,7 +181,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: Color(0xFF0A2540),
-                    fontFamily: 'monospace',
+                    fontFamily: 'Rubik',
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),

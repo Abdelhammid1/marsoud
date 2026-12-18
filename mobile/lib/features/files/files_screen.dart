@@ -24,7 +24,7 @@ class FilesScreen extends ConsumerWidget {
       error: (e, _) => Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(e is ApiException ? e.message : e.toString()),
+          child: Text(arabicErrorMessage(e)),
         ),
       ),
       data: (data) {
@@ -118,7 +118,7 @@ class _FileRow extends StatelessWidget {
                       style: const TextStyle(
                         color: BrandColors.slate400,
                         fontSize: 11,
-                        fontFamily: 'monospace',
+                        fontFamily: 'Rubik',
                       ),
                     ),
                   ],

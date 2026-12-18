@@ -546,13 +546,13 @@ with app.app_context():
           "/api/v1/agents" in repo_dart
           and "'confirm': true" in repo_dart
           and "fab-preference" in repo_dart)
-    check("screens: three named agents, guided states, footer",
+    check("screens: three named agents, guided states, no footer (item 17)",
           "فهيم أفندي" in screen
           and "عبدالغفور البرعي" in screen
           and "ابن الشركة" in screen
           and "حصة الذكاء انتهت" in screen
           and "غير متاح لحسابك" in screen
-          and "DeveloperFooter" in screen)
+          and "DeveloperFooter" not in screen)
     check("more screen card opens real agents",
           "'/agents'" in more and "/module/agents" not in more)
     check("developer footer link unchanged",

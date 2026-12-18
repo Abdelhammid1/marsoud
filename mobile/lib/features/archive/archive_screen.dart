@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
 
 final _archiveProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
@@ -20,7 +21,7 @@ class ArchiveScreen extends ConsumerWidget {
       error: (e, _) => Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(e is ApiException ? e.message : e.toString()),
+            child: Text(arabicErrorMessage(e)),
           )),
       data: (data) {
         final tasks = (data['tasks'] as List?)
@@ -63,7 +64,7 @@ class ArchiveScreen extends ConsumerWidget {
                                   ));
                                 } on ApiException catch (e) {
                                   messenger.showSnackBar(
-                                    SnackBar(content: Text(e.message)),
+                                    SnackBar(content: Text(e.userMessage)),
                                   );
                                 }
                               },
@@ -86,10 +87,11 @@ class _ArchivedTaskRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = t['status'];
-    final statusLabel = status is Map
-        ? (status['label_ar'] ?? status['value'] ?? '').toString()
-        : status?.toString() ?? '';
-    final archivedAt = (t['archived_at'] as String?)?.substring(0, 16) ?? '—';
+    final statusLabel = enumLabelAr(status);
+    final archivedRaw = t['archived_at']?.toString() ?? '';
+    final archivedAt = archivedRaw.length >= 16
+        ? archivedRaw.substring(0, 16)
+        : textOr(archivedRaw, '—');
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(14),
@@ -119,7 +121,7 @@ class _ArchivedTaskRow extends StatelessWidget {
                 style: const TextStyle(
                   color: BrandColors.slate500,
                   fontSize: 11,
-                  fontFamily: 'monospace',
+                  fontFamily: 'Rubik',
                 ),
               ),
             ],
@@ -132,6 +134,7 @@ class _ArchivedTaskRow extends StatelessWidget {
                 final ok = await showDialog<bool>(
                   context: context,
                   builder: (ctx) => AlertDialog(
+                    scrollable: true,
                     title: const Text('استعادة المهمة'),
                     content: const Text('استعادة المهمة للبورد؟'),
                     actions: [

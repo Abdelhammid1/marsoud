@@ -40,8 +40,6 @@ dependencies:
   # Formatting + locale
   intl: ^0.20.2
 
-  # Fonts — Cairo, same as the web
-  google_fonts: ^6.2.1
 
   # GPS for attendance
   geolocator: ^13.0.2
@@ -98,3 +96,13 @@ flutter:
   # the real Marsoud mark instead of the emerald "م" placeholder.
   assets:
     - assets/images/logo.png
+    # MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 17) — real
+    # Manasety logo for the «تطوير منصتي» footer (drawer + more).
+    - assets/images/manasety-logo.png
+  # MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 5) — Rubik for
+  # the whole app, bundled locally (variable font, OFL license in
+  # assets/fonts/OFL.txt); no runtime font download.
+  fonts:
+    - family: Rubik
+      fonts:
+        - asset: assets/fonts/Rubik.ttf

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/section_card.dart';
 
@@ -23,7 +24,7 @@ class SupportScreen extends ConsumerWidget {
       error: (e, _) => Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(e is ApiException ? e.message : e.toString()),
+          child: Text(arabicErrorMessage(e)),
         ),
       ),
       data: (data) {
@@ -83,7 +84,7 @@ class _TicketRow extends StatelessWidget {
   const _TicketRow({required this.t});
   @override
   Widget build(BuildContext context) {
-    final title = t['title']?.toString() ?? '—';
+    final title = textOr(t['title'], '—');
     final status = t['status']?.toString() ?? 'OPEN';
     final priority = t['priority']?.toString() ?? 'MEDIUM';
     final commentCount = t['comment_count'] ?? 0;
@@ -145,7 +146,7 @@ class _TicketRow extends StatelessWidget {
                 style: const TextStyle(
                   color: BrandColors.slate400,
                   fontSize: 11,
-                  fontFamily: 'monospace',
+                  fontFamily: 'Rubik',
                 ),
               ),
             ],
@@ -166,7 +167,7 @@ class _TicketRow extends StatelessWidget {
       case 'CLOSED':
         return StatusBadge.approved('مغلقة');
       default:
-        return StatusBadge.draft(s);
+        return StatusBadge.draft(enumLabelAr(s));
     }
   }
 
@@ -181,7 +182,7 @@ class _TicketRow extends StatelessWidget {
       case 'URGENT':
         return 'عاجلة';
       default:
-        return p;
+        return enumLabelAr(p);
     }
   }
 
@@ -236,7 +237,7 @@ class _NewTicketSheetState extends ConsumerState<_NewTicketSheet> {
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+          .showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -294,6 +295,7 @@ class _NewTicketSheetState extends ConsumerState<_NewTicketSheet> {
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: _priority,
               decoration: const InputDecoration(labelText: 'الأولوية'),
               items: const [

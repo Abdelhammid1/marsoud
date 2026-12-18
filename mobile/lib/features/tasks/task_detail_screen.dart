@@ -6,13 +6,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
 import '../../utils/rich_text.dart';
 import '../../widgets/gradient_button.dart';
+import '../../widgets/mention_field.dart';
 import '../../widgets/section_card.dart';
 
 class TaskDetailScreen extends ConsumerStatefulWidget {
   final int taskId;
-  const TaskDetailScreen({super.key, required this.taskId});
+  final int? companyId;
+  const TaskDetailScreen({
+    super.key,
+    required this.taskId,
+    this.companyId,
+  });
   @override
   ConsumerState<TaskDetailScreen> createState() => _TaskDetailScreenState();
 }
@@ -29,7 +36,10 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
   }
 
   void _reload() {
-    _future = ref.read(myAccountRepoProvider).taskDetail(widget.taskId);
+    _future = ref.read(myAccountRepoProvider).taskDetail(
+        widget.taskId,
+        companyId: widget.companyId,
+      );
   }
 
   @override
@@ -43,7 +53,11 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
     try {
       final result = await ref
           .read(myAccountRepoProvider)
-          .setTaskStatus(widget.taskId, status);
+          .setTaskStatus(
+            widget.taskId,
+            status,
+            companyId: widget.companyId,
+          );
       if (!mounted) return;
       setState(_reload);
       // MARSOUD-MOBILE-OFFLINE-01 — queued offline is not
@@ -56,7 +70,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+          .showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -69,7 +83,11 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
     try {
       final result = await ref
           .read(myAccountRepoProvider)
-          .addTaskComment(widget.taskId, text);
+          .addTaskComment(
+            widget.taskId,
+            text,
+            companyId: widget.companyId,
+          );
       if (!mounted) return;
       _commentCtrl.clear();
       setState(_reload);
@@ -81,7 +99,63 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+          .showSnackBar(SnackBar(content: Text(e.userMessage)));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _saveTemplate(String title) async {
+    final name = TextEditingController(text: title);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('حفظ كقالب مهمة'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'سيُحفظ العنوان والوصف والأولوية والمشروع والمرحلة '
+              'والمكلَّفون كقالب لاستخدامه عند إنشاء مهام جديدة.',
+              style: TextStyle(height: 1.65),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: name,
+              maxLength: 120,
+              decoration:
+                  const InputDecoration(labelText: 'اسم القالب'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('حفظ القالب')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(myAccountRepoProvider).saveTaskTemplate(
+            widget.taskId,
+            name: name.text.trim(),
+            companyId: widget.companyId,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تم حفظ القالب. هتلاقيه عند إنشاء مهمة جديدة.')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(arabicErrorMessage(e)),
+          backgroundColor: Colors.red.shade600));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -96,7 +170,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
           return const Center(child: CircularProgressIndicator());
         }
         if (snap.hasError) {
-          return Center(child: Text(snap.error.toString()));
+          return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text(arabicErrorMessage(snap.error!), textAlign: TextAlign.center)));
         }
         final t = snap.data!['task'] as Map<String, dynamic>;
         final status = t['status']?.toString() ?? 'TODO';
@@ -116,7 +190,8 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                 ?.cast<Map<String, dynamic>>() ??
             const [];
         final project = t['project'];
-        final deadline = (t['deadline'] as String?)?.substring(0, 10);
+        final _dl = t['deadline']?.toString();
+    final deadline = (_dl != null && _dl.length >= 10) ? _dl.substring(0, 10) : _dl;
         return ListView(
           padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
           children: [
@@ -161,7 +236,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                   ? BrandColors.red700
                                   : BrandColors.slate500,
                               fontSize: 12,
-                              fontFamily: 'monospace',
+                              fontFamily: 'Rubik',
                               fontWeight: FontWeight.w700,
                             )),
                       ],
@@ -180,6 +255,15 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                   ],
                 ],
               ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () => _saveTemplate(
+                      textOr(t['title'], 'قالب مهمة')),
+              icon: const Icon(Icons.bookmark_add_outlined),
+              label: const Text('حفظ هذه المهمة كقالب'),
             ),
             const SizedBox(height: 12),
             SectionCard(
@@ -232,13 +316,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                   else
                     for (final c in comments) _CommentRow(c: c),
                   const SizedBox(height: 8),
-                  TextField(
-                    controller: _commentCtrl,
-                    minLines: 2, maxLines: 5,
-                    decoration: const InputDecoration(
-                      hintText: 'اكتب تعليق…',
-                    ),
-                  ),
+                  MentionField(controller: _commentCtrl, maxLines: 5),
                   const SizedBox(height: 10),
                   GradientButton(
                     label: 'أرسل التعليق',
@@ -277,7 +355,7 @@ class _StatusOption extends StatelessWidget {
       'BLOCKED' => (BrandColors.red50, BrandColors.red700, 'متوقفة'),
       'DONE' =>
         (BrandColors.emerald100, BrandColors.emerald700, 'منجزة'),
-      _ => (BrandColors.slate100, BrandColors.slate700, status),
+      _ => (BrandColors.slate100, BrandColors.slate700, 'حالة أخرى'),
     };
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -369,8 +447,9 @@ class _CommentRow extends StatelessWidget {
     final userName = (c['user'] is Map)
         ? (c['user']['name'] ?? '—').toString()
         : '—';
-    final content = c['content']?.toString() ?? '';
-    final at = (c['created_at'] as String?)?.substring(0, 16) ?? '';
+    final content = stripMentionTokens(c['content']?.toString() ?? '');
+    final _rawAt = c['created_at']?.toString() ?? '';
+    final at = _rawAt.length >= 16 ? _rawAt.substring(0, 16) : _rawAt;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),
@@ -394,7 +473,7 @@ class _CommentRow extends StatelessWidget {
                   style: const TextStyle(
                     color: BrandColors.slate400,
                     fontSize: 10,
-                    fontFamily: 'monospace',
+                    fontFamily: 'Rubik',
                   )),
             ],
           ),

@@ -17,6 +17,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/whatsapp_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
@@ -81,7 +82,7 @@ Widget _title(String text, String sub) => Padding(
     );
 
 String _errorText(Object? e, String fallback) {
-  if (e is ApiException && e.message.isNotEmpty) return e.message;
+  if (e is ApiException && e.message.isNotEmpty) return e.userMessage;
   return fallback;
 }
 
@@ -436,8 +437,7 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
               _chatCard(conv),
               const SizedBox(height: 10),
             ],
-          const DeveloperFooter(),
-        ],
+                  ],
       ),
     );
   }
@@ -515,13 +515,14 @@ class _WhatsAppConversationState
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'إلى: ${conv['display_name']} (${conv['wa_id']})',
+              'إلى: ${textOr(conv['display_name'], 'عميل')} (${textOr(conv['wa_id'], 'رقم غير متاح')})',
               style: const TextStyle(
                 color: BrandColors.slate500,
                 fontSize: 12.5,
@@ -607,6 +608,7 @@ class _WhatsAppConversationState
     final edited = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('تعديل مسودة الرد'),
         content: TextField(
           controller: ctrl,
@@ -649,6 +651,7 @@ class _WhatsAppConversationState
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
+          scrollable: true,
           title: const Text('لا قوالب معتمدة بعد'),
           content: const Text(
             'إرسال قالب يحتاج قالبًا معتمدًا من Meta. أنشئ '
@@ -706,6 +709,7 @@ class _WhatsAppConversationState
     final params = await showDialog<List<String>>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: Text(
             (template['title_ar'] ?? template['name'] ?? '').toString()),
         content: SingleChildScrollView(
@@ -936,7 +940,7 @@ class _WhatsAppConversationState
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if ((m['template_name'] ?? '').toString().isNotEmpty)
-              Text('قالب: ${m['template_name']}',
+              Text('قالب: ${textOr(m['template_name'])}',
                   style: TextStyle(
                     color: out ? Colors.white70 : BrandColors.slate400,
                     fontSize: 10.5,
@@ -944,7 +948,7 @@ class _WhatsAppConversationState
                   )),
             Text(
               body.isEmpty
-                  ? 'رسالة ${(m['msg_type'] ?? '').toString()}'
+                  ? 'رسالة ${enumLabelAr(m['msg_type'], 'وسائط')}'
                   : body,
               style: TextStyle(
                 color: out ? Colors.white : BrandColors.navy900,
@@ -953,7 +957,7 @@ class _WhatsAppConversationState
               ),
             ),
             if ((m['button_title'] ?? '').toString().isNotEmpty)
-              Text('زر: ${m['button_title']}',
+              Text('زر: ${textOr(m['button_title'])}',
                   style: TextStyle(
                     color: out ? Colors.white70 : BrandColors.slate500,
                     fontSize: 11,
@@ -1004,8 +1008,7 @@ class _WhatsAppConversationState
               onTap: () => context.go('/whatsapp'),
             ),
           ),
-          const DeveloperFooter(),
-        ],
+                  ],
       );
     }
     final conv = _map(_data['conversation']);
@@ -1027,9 +1030,9 @@ class _WhatsAppConversationState
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
         children: [
           _title(
-            (conv['display_name'] ?? '').toString(),
-            '${conv['wa_id']} · ${(conv['status_label_ar'] ?? '').toString()}'
-            '${assignee.isNotEmpty ? ' · مع ${(assignee['name'] ?? '').toString()}' : ''}',
+            textOr(conv['display_name'], 'محادثة واتساب'),
+            '${textOr(conv['wa_id'], 'رقم غير متاح')} · ${textOr(conv['status_label_ar'], 'حالة المحادثة')}'
+            '${assignee.isNotEmpty ? ' · مع ${textOr(assignee['name'], 'مسؤول')}' : ''}',
           ),
           if (lead.isNotEmpty || customer.isNotEmpty) ...[
             Wrap(
@@ -1217,8 +1220,7 @@ class _WhatsAppConversationState
               label: const Text('إضافة ملاحظة داخلية'),
             ),
           ],
-          const DeveloperFooter(),
-        ],
+                  ],
       ),
     );
   }

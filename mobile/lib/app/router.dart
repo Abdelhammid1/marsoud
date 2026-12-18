@@ -21,6 +21,7 @@ import '../features/dashboard/dashboard_screen.dart';
 import '../features/files/files_screen.dart';
 import '../features/home/home_shell.dart';
 import '../features/invoices/invoices_screen.dart';
+import '../features/invoices/invoice_new_screen.dart';
 import '../features/items/items_screen.dart';
 // MARSOUD-MOBILE-TKT-01 (2026-08-18) — three new modules.
 import '../features/leads/lead_detail_screen.dart';
@@ -41,6 +42,16 @@ import '../features/tasks/task_new_screen.dart';
 import '../features/tasks/tasks_screen.dart';
 // MARSOUD-MOBILE-FOUNDATION-CRM-01 — design preview removed from
 // the user-facing app; features_new/ is not routed anymore.
+
+
+// MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 1) — a route id
+// must never crash the app: notification/push links may carry a
+// web hid (e.g. /tasks/3XvoHd9k). Non-numeric ids resolve to -1 and
+// the detail screen shows its Arabic "not found" state instead of
+// a FormatException red screen. (Backend now also emits numeric
+// mobile links; this is the belt-and-braces guard.)
+int _routeId(GoRouterState state) =>
+    int.tryParse(state.pathParameters['id'] ?? '') ?? -1;
 
 final routerProvider = Provider<GoRouter>((ref) {
   final auth = ref.watch(authProvider);
@@ -102,7 +113,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/customers/:id',
             builder: (context, state) => CustomerDetailScreen(
-              customerId: int.parse(state.pathParameters['id']!),
+              customerId: _routeId(state),
             ),
           ),
           // MARSOUD-MOBILE-WHATSAPP-01 — real WhatsApp inbox.
@@ -111,7 +122,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/whatsapp/:id',
             builder: (context, state) => WhatsAppConversationScreen(
-              conversationId: int.parse(state.pathParameters['id']!),
+              conversationId: _routeId(state),
             ),
           ),
           // MARSOUD-MOBILE-CONTRACTS-01 — real contracts board.
@@ -120,7 +131,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/contracts/:id',
             builder: (context, state) => ContractDetailScreen(
-              contractId: int.parse(state.pathParameters['id']!),
+              contractId: _routeId(state),
             ),
           ),
           // MARSOUD-MOBILE-INVOICES-01 — real invoices + collection.
@@ -132,9 +143,16 @@ final routerProvider = Provider<GoRouter>((ref) {
             ),
           ),
           GoRoute(
+            path: '/invoices/new',
+            builder: (context, state) => InvoiceNewScreen(
+              initialCustomerId: int.tryParse(
+                  state.uri.queryParameters['customer_id'] ?? ''),
+            ),
+          ),
+          GoRoute(
             path: '/invoices/:id',
             builder: (context, state) => InvoiceDetailScreen(
-              invoiceId: int.parse(state.pathParameters['id']!),
+              invoiceId: _routeId(state),
             ),
           ),
           // MARSOUD-MOBILE-APPROVALS-REPORTS-01 — manager
@@ -145,7 +163,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: '/approvals/:type/:id',
             builder: (context, state) => ApprovalDetailScreen(
               type: state.pathParameters['type']!,
-              approvalId: int.parse(state.pathParameters['id']!),
+              approvalId: _routeId(state),
             ),
           ),
           GoRoute(path: '/reports',
@@ -189,7 +207,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/daily-reports/:id',
             builder: (context, state) => DailyReportDetailScreen(
-              reportId: int.parse(state.pathParameters['id']!),
+              reportId: _routeId(state),
             ),
           ),
           GoRoute(path: '/archive',
@@ -210,12 +228,19 @@ final routerProvider = Provider<GoRouter>((ref) {
           // route MUST come BEFORE '/tasks/:id' so the "new" literal
           // wins the go_router match; otherwise the ":id" segment
           // would grab "new" and int.parse would throw.
-          GoRoute(path: '/tasks/new',
-              builder: (_, __) => const TaskNewScreen()),
+          GoRoute(
+            path: '/tasks/new',
+            builder: (context, state) => TaskNewScreen(
+              copyFromId: int.tryParse(
+                  state.uri.queryParameters['copy_from'] ?? ''),
+            ),
+          ),
           GoRoute(
             path: '/tasks/:id',
             builder: (context, state) => TaskDetailScreen(
-              taskId: int.parse(state.pathParameters['id']!),
+              taskId: _routeId(state),
+              companyId: int.tryParse(
+                  state.uri.queryParameters['company_id'] ?? ''),
             ),
           ),
           GoRoute(path: '/projects',
@@ -223,7 +248,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/projects/:id',
             builder: (context, state) => ProjectDetailScreen(
-              projectId: int.parse(state.pathParameters['id']!),
+              projectId: _routeId(state),
             ),
           ),
           // MARSOUD-MOBILE-TKT-01 (2026-08-18)
@@ -232,7 +257,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/leads/:id',
             builder: (context, state) => LeadDetailScreen(
-              leadId: int.parse(state.pathParameters['id']!),
+              leadId: _routeId(state),
             ),
           ),
           GoRoute(path: '/meetings',

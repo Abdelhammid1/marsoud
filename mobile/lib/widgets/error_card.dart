@@ -8,21 +8,11 @@ import '../app/theme.dart';
 import '../data/api_client.dart';
 
 /// Human Arabic message for any error thrown by the API layer.
-String humanErrorAr(Object? error) {
-  if (error is ApiException) {
-    if (error.status == 0) {
-      return 'لا يوجد اتصال بالإنترنت حاليًا. تأكد من الاتصال وحاول مرة أخرى.';
-    }
-    if (error.status >= 500) {
-      return 'حدث خطأ في الخادم أثناء تحميل البيانات. حاول مرة أخرى بعد لحظات.';
-    }
-    if (error.message.trim().isNotEmpty &&
-        !error.message.contains('internal error')) {
-      return error.message;
-    }
-  }
-  return 'تعذر تحميل البيانات. حاول مرة أخرى.';
-}
+/// MARSOUD-MOBILE-TRIAL-FIXES-01 — single humanizer in api_client
+/// so no screen can leak ApiException/EXPIRED/raw codes.
+String humanErrorAr(Object? error) =>
+    error == null ? 'تعذر تحميل البيانات. حاول مرة أخرى.'
+                  : arabicErrorMessage(error);
 
 class ErrorCard extends StatelessWidget {
   final Object? error;

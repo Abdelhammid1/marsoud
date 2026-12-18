@@ -41,68 +41,55 @@ class _DrawerLink {
 //
 // Rendered as ExpansionTile in the drawer so buckets can collapse.
 // The `children` field is empty for a plain link.
-class _DrawerSection {
-  final String label;
-  final IconData icon;
-  final String? route;             // top-level link (children empty)
-  final List<_DrawerLink> children; // nested expander (route null)
-  const _DrawerSection({
-    required this.label,
-    required this.icon,
-    this.route,
-    this.children = const [],
-  });
-  bool get isExpander => route == null;
+// MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 2) — drawer
+// redesigned simpler and tidier: five clear groups with small
+// headers instead of one long crowded list with expanders. Every
+// destination from before is still here, grouped the way the user
+// thinks: my work / my customers / my company / my account.
+class _DrawerGroup {
+  final String? label; // null = no header (home)
+  final List<_DrawerLink> links;
+  const _DrawerGroup(this.label, this.links);
 }
 
-const _employeeDrawer = <_DrawerSection>[
-  // MARSOUD-MOBILE-DASHBOARD-01 (2026-09-17) — dashboard sits at
-  // the top of the drawer too so users who prefer the drawer can
-  // still get there in one tap.  Duplicates the bottom-nav
-  // destination on purpose — the two navs coexist.
-  _DrawerSection(label: 'الرئيسية', icon: Icons.home_outlined, route: '/dashboard'),
-  _DrawerSection(
-    label: 'حسابي', icon: Icons.person_outline,
-    children: [
-      _DrawerLink('نظرة عامة', Icons.dashboard_outlined, '/home'),
-      _DrawerLink('طلباتي', Icons.assignment_outlined, '/requests'),
-      _DrawerLink('تقاريري اليومية', Icons.today_outlined, '/daily-reports'),
-      _DrawerLink('عهدتي النقدية', Icons.payments_outlined, '/custody'),
-      _DrawerLink('عهدي العينية', Icons.inventory_2_outlined, '/items'),
-      _DrawerLink('ملفاتي', Icons.folder_outlined, '/files'),
-    ],
-  ),
-  _DrawerSection(label: 'إدارة علاقات العملاء CRM', icon: Icons.people_outline, route: '/crm'),
-  _DrawerSection(label: 'عملائي المحتملين', icon: Icons.track_changes_outlined, route: '/leads'),
-  _DrawerSection(label: 'العملاء', icon: Icons.people_outline, route: '/customers'),
-  _DrawerSection(label: 'واتساب الأعمال', icon: Icons.chat_bubble_outline, route: '/whatsapp'),
-  _DrawerSection(label: 'العقود', icon: Icons.description_outlined, route: '/contracts'),
-  _DrawerSection(label: 'الفواتير', icon: Icons.receipt_long_outlined, route: '/invoices'),
-  _DrawerSection(label: 'الموافقات', icon: Icons.fact_check_outlined, route: '/approvals'),
-  _DrawerSection(label: 'التقارير', icon: Icons.bar_chart_outlined, route: '/reports'),
-  _DrawerSection(label: 'وكلاء مرصود', icon: Icons.smart_toy_outlined, route: '/agents'),
-  _DrawerSection(label: 'اجتماعاتي', icon: Icons.calendar_month_outlined, route: '/meetings'),
-  _DrawerSection(label: 'جدولي', icon: Icons.calendar_month_outlined, route: '/schedule'),
-  _DrawerSection(
-    label: 'المهام', icon: Icons.check_circle_outline,
-    children: [
-      _DrawerLink('كل المهام', Icons.check_circle_outline, '/tasks'),
-      _DrawerLink('أرشيفي', Icons.archive_outlined, '/archive'),
-    ],
-  ),
-  _DrawerSection(label: 'المشاريع', icon: Icons.folder_outlined, route: '/projects'),
-  _DrawerSection(label: 'الإشعارات', icon: Icons.notifications_none, route: '/notifications'),
-  _DrawerSection(label: 'الدعم الفني', icon: Icons.support_agent_outlined, route: '/support'),
-  _DrawerSection(label: 'المزيد — كل وحدات مرصود', icon: Icons.grid_view_outlined, route: '/more'),
+const _drawerGroups = <_DrawerGroup>[
+  _DrawerGroup(null, [
+    _DrawerLink('الرئيسية', Icons.home_outlined, '/dashboard'),
+  ]),
+  _DrawerGroup('شغلي', [
+    _DrawerLink('مهامي', Icons.check_circle_outline, '/tasks'),
+    _DrawerLink('المشاريع', Icons.folder_outlined, '/projects'),
+    _DrawerLink('اجتماعاتي', Icons.calendar_month_outlined, '/meetings'),
+    _DrawerLink('جدولي', Icons.schedule_outlined, '/schedule'),
+  ]),
+  _DrawerGroup('عملائي', [
+    _DrawerLink('علاقات العملاء CRM', Icons.people_outline, '/crm'),
+    _DrawerLink('عملائي المحتملين', Icons.track_changes_outlined, '/leads'),
+    _DrawerLink('العملاء', Icons.person_outline, '/customers'),
+    _DrawerLink('واتساب الأعمال', Icons.chat_bubble_outline, '/whatsapp'),
+  ]),
+  _DrawerGroup('شركتي', [
+    _DrawerLink('العقود', Icons.description_outlined, '/contracts'),
+    _DrawerLink('الفواتير', Icons.receipt_long_outlined, '/invoices'),
+    _DrawerLink('الموافقات', Icons.fact_check_outlined, '/approvals'),
+    _DrawerLink('التقارير', Icons.bar_chart_outlined, '/reports'),
+    _DrawerLink('وكلاء مرصود', Icons.smart_toy_outlined, '/agents'),
+  ]),
+  _DrawerGroup('حسابي', [
+    _DrawerLink('نظرة عامة', Icons.dashboard_outlined, '/home'),
+    _DrawerLink('طلباتي', Icons.assignment_outlined, '/requests'),
+    _DrawerLink('تقاريري اليومية', Icons.today_outlined, '/daily-reports'),
+    _DrawerLink('عهدتي النقدية', Icons.payments_outlined, '/custody'),
+    _DrawerLink('عهدي العينية', Icons.inventory_2_outlined, '/items'),
+    _DrawerLink('ملفاتي', Icons.folder_outlined, '/files'),
+    _DrawerLink('أرشيفي', Icons.archive_outlined, '/archive'),
+  ]),
+  _DrawerGroup('مساعدة', [
+    _DrawerLink('الإشعارات', Icons.notifications_none, '/notifications'),
+    _DrawerLink('الدعم الفني', Icons.support_agent_outlined, '/support'),
+    _DrawerLink('كل وحدات مرصود', Icons.grid_view_outlined, '/more'),
+  ]),
 ];
-
-// MARSOUD-MOBILE-SHIP-READY-01 (L1) — TODO(persona): the README
-// documents Manager + Sales lanes but neither is implemented. Once
-// the endpoints ship, this becomes a switch on role. Today every
-// non-employee role also gets the Employee drawer — cosmetic today
-// (all our test users are employees) but ships a wrong menu the
-// moment we add a manager.
-List<_DrawerSection> _drawerFor(String role) => _employeeDrawer;
 
 class HomeShell extends ConsumerStatefulWidget {
   final Widget child;
@@ -149,7 +136,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       backgroundColor: Colors.transparent,
       drawer: _SideDrawer(
         session: session,
-        links: _drawerFor(session.activeRole),
         currentPath: currentPath,
       ),
       body: ScaffoldGradient(
@@ -159,6 +145,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             children: [
               _TopBar(
                 session: session,
+                currentPath: currentPath,
                 onMenu: () => _scaffoldKey.currentState?.openDrawer(),
               ),
               // MARSOUD-MOBILE-OFFLINE-01 — offline badge +
@@ -215,30 +202,151 @@ class _BottomNav extends ConsumerWidget {
         currentPath == '/crm')) {
       idx = items.length - 1; // CRM lives under المزيد
     }
-    return NavigationBar(
-      selectedIndex: idx < 0 ? 0 : idx,
-      backgroundColor: Colors.white,
-      indicatorColor: idx < 0 ? Colors.transparent : BrandColors.emerald50,
-      surfaceTintColor: Colors.white,
-      height: 64,
-      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-      destinations: [
-        for (final e in items)
-          NavigationDestination(
-            icon: Icon(e.$2),
-            selectedIcon: Icon(e.$3, color: BrandColors.emerald700),
-            label: e.$1,
-          ),
-      ],
-      onDestinationSelected: (i) => context.go(items[i].$4),
+    // MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 25) — premium
+    // floating bottom bar: rounded white capsule, soft shadow, the
+    // active destination as an emerald gradient pill with its label.
+    return SafeArea(
+      top: false,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: BrandColors.slate200),
+          boxShadow: [
+            BoxShadow(
+              color: BrandColors.navy900.withValues(alpha: 0.10),
+              blurRadius: 24,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            for (var i = 0; i < items.length; i++)
+              Expanded(
+                child: _BottomNavItem(
+                  label: items[i].$1,
+                  icon: i == idx ? items[i].$3 : items[i].$2,
+                  selected: i == idx,
+                  onTap: () => context.go(items[i].$4),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
 
+class _BottomNavItem extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+  const _BottomNavItem({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+        decoration: BoxDecoration(
+          gradient: selected
+              ? const LinearGradient(
+                  colors: [BrandColors.emerald600, BrandColors.emerald500],
+                )
+              : null,
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: selected
+              ? [
+                  BoxShadow(
+                    color: BrandColors.emerald500.withValues(alpha: 0.35),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
+              : null,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon,
+                size: 22,
+                color: selected ? Colors.white : BrandColors.slate500),
+            const SizedBox(height: 3),
+            Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  color: selected ? Colors.white : BrandColors.slate500,
+                )),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 6) — where the
+/// back button goes when there is no navigation stack to pop (the
+/// user arrived via context.go from the drawer/bottom bar/cards).
+/// Root tabs return null: they show the menu button instead.
+String? _parentRoute(String path) {
+  const roots = {'/dashboard', '/whatsapp', '/contracts', '/invoices', '/more'};
+  if (roots.contains(path)) return null;
+  const parents = {
+    '/tasks/new': '/tasks',
+    '/crm': '/more',
+    '/customers': '/crm',
+    '/leads': '/crm',
+    '/agents': '/more',
+    '/approvals': '/more',
+    '/reports': '/more',
+    '/support': '/more',
+    '/notifications': '/dashboard',
+    '/home': '/more',
+    '/attendance': '/home',
+    '/requests': '/home',
+    '/daily-reports': '/home',
+    '/custody': '/home',
+    '/items': '/home',
+    '/files': '/home',
+    '/archive': '/tasks',
+    '/tasks': '/dashboard',
+    '/projects': '/dashboard',
+    '/meetings': '/dashboard',
+    '/schedule': '/dashboard',
+    '/activity': '/home',
+  };
+  if (parents.containsKey(path)) return parents[path];
+  // Detail screens: /tasks/12 → /tasks, /agents/fahim → /agents, …
+  final seg = path.split('/').where((e) => e.isNotEmpty).toList();
+  if (seg.length >= 2) return '/${seg.first}';
+  return '/dashboard';
+}
+
 class _TopBar extends ConsumerWidget {
   final AuthSession session;
+  final String currentPath;
   final VoidCallback onMenu;
-  const _TopBar({required this.session, required this.onMenu});
+  const _TopBar({
+    required this.session,
+    required this.currentPath,
+    required this.onMenu,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -271,15 +379,26 @@ class _TopBar extends ConsumerWidget {
           // the RTL user sees an arrow that points right → the
           // direction their eye reads).
           Builder(builder: (ctx) {
+            // Item 6: back must exist and work on every non-root
+            // screen — pop the real stack when there is one, else
+            // go to the logical parent. Root tabs show the menu.
             final canPop = GoRouter.of(ctx).canPop();
+            final parent = _parentRoute(currentPath);
+            final showBack = canPop || parent != null;
             return IconButton(
               icon: Icon(
-                canPop ? Icons.arrow_back : Icons.menu,
+                showBack ? Icons.arrow_back : Icons.menu,
                 color: BrandColors.navy900,
               ),
-              tooltip: canPop ? 'رجوع' : 'القائمة',
-              onPressed: canPop
-                  ? () => GoRouter.of(ctx).pop()
+              tooltip: showBack ? 'رجوع' : 'القائمة',
+              onPressed: showBack
+                  ? () {
+                      if (GoRouter.of(ctx).canPop()) {
+                        GoRouter.of(ctx).pop();
+                      } else if (parent != null) {
+                        ctx.go(parent);
+                      }
+                    }
                   : onMenu,
             );
           }),
@@ -521,11 +640,9 @@ final unreadCountProvider = StreamProvider.autoDispose<int>((ref) async* {
 
 class _SideDrawer extends ConsumerWidget {
   final AuthSession session;
-  final List<_DrawerSection> links;
   final String currentPath;
   const _SideDrawer({
     required this.session,
-    required this.links,
     required this.currentPath,
   });
 
@@ -671,27 +788,31 @@ class _SideDrawer extends ConsumerWidget {
             const SizedBox(height: 8),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
                 children: [
-                  for (final s in links)
-                    if (s.isExpander)
-                      _DrawerExpander(
-                        section: s,
-                        currentPath: currentPath,
-                        onLinkTap: (route) {
-                          Navigator.of(context).pop();
-                          context.go(route);
-                        },
-                      )
-                    else
+                  for (final group in _drawerGroups) ...[
+                    if (group.label != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 16, 8, 6),
+                        child: Text(
+                          group.label!,
+                          style: const TextStyle(
+                            color: BrandColors.slate400,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    for (final link in group.links)
                       _DrawerItem(
-                        link: _DrawerLink(s.label, s.icon, s.route!),
-                        active: currentPath == s.route,
+                        link: link,
+                        active: currentPath == link.route,
                         onTap: () {
                           Navigator.of(context).pop();
-                          context.go(s.route!);
+                          context.go(link.route);
                         },
                       ),
+                  ],
                 ],
               ),
             ),
@@ -743,12 +864,10 @@ class _DrawerItem extends StatelessWidget {
   // inside an expander section (طلباتي under حسابي, أرشيفي under
   // المهام).  `dense: true` shrinks the vertical padding so nested
   // children look like siblings, not a duplicate top-level list.
-  final bool dense;
   const _DrawerItem({
     required this.link,
     required this.active,
     required this.onTap,
-    this.dense = false,
   });
 
   @override
@@ -757,7 +876,7 @@ class _DrawerItem extends StatelessWidget {
     // border + emerald text.
     return Container(
       margin: EdgeInsets.symmetric(
-          horizontal: dense ? 4 : 8, vertical: 2),
+          horizontal: 2, vertical: 2),
       decoration: BoxDecoration(
         color: active ? BrandColors.emerald50 : Colors.transparent,
         borderRadius: BorderRadius.circular(10),
@@ -776,12 +895,24 @@ class _DrawerItem extends StatelessWidget {
           onTap: onTap,
           child: Padding(
             padding: EdgeInsets.symmetric(
-                horizontal: dense ? 12 : 14,
-                vertical: dense ? 8 : 12),
+                horizontal: 10,
+                vertical: 8),
             child: Row(
               children: [
-                Icon(link.icon, size: dense ? 18 : 20,
-                    color: active ? BrandColors.emerald700 : BrandColors.slate500),
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: active
+                        ? BrandColors.emerald100
+                        : BrandColors.slate50,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(link.icon, size: 19,
+                      color: active
+                          ? BrandColors.emerald700
+                          : BrandColors.slate500),
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
@@ -793,7 +924,7 @@ class _DrawerItem extends StatelessWidget {
                       fontWeight: active
                           ? FontWeight.w800
                           : FontWeight.w600,
-                      fontSize: dense ? 13 : 14,
+                      fontSize: 14,
                     ),
                   ),
                 ),
@@ -801,67 +932,6 @@ class _DrawerItem extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-
-// MARSOUD-MOBILE-SHELL-POLISH-01 (2026-09-17) — a collapsible
-// section in the drawer. Used for حسابي (with طلباتي / تقاريري /
-// عهدتي / …) and المهام (with أرشيفي). Auto-expands when the
-// current path matches any of the section's children so the user
-// doesn't lose their spot after navigating.
-class _DrawerExpander extends StatelessWidget {
-  final _DrawerSection section;
-  final String currentPath;
-  final ValueChanged<String> onLinkTap;
-  const _DrawerExpander({
-    required this.section,
-    required this.currentPath,
-    required this.onLinkTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final childRoutes = section.children.map((l) => l.route).toSet();
-    final isChildActive = childRoutes.contains(currentPath);
-    return Theme(
-      // ExpansionTile paints a divider under the header when
-      // expanded; kill it so the whole drawer reads as one canvas.
-      data: Theme.of(context).copyWith(
-        dividerColor: Colors.transparent,
-      ),
-      child: ExpansionTile(
-        initiallyExpanded: isChildActive,
-        tilePadding: const EdgeInsets.symmetric(
-            horizontal: 14, vertical: 2),
-        childrenPadding: const EdgeInsets.only(
-            right: 12, left: 8, bottom: 4),
-        leading: Icon(section.icon, size: 20,
-            color: isChildActive ? BrandColors.emerald700 : BrandColors.slate500),
-        title: Text(
-          section.label,
-          style: TextStyle(
-            color: isChildActive
-                ? BrandColors.emerald700
-                : BrandColors.slate700,
-            fontWeight: isChildActive
-                ? FontWeight.w800
-                : FontWeight.w700,
-          ),
-        ),
-        iconColor: BrandColors.slate500,
-        collapsedIconColor: BrandColors.slate500,
-        children: [
-          for (final child in section.children)
-            _DrawerItem(
-              link: child,
-              active: currentPath == child.route,
-              onTap: () => onLinkTap(child.route),
-              dense: true,
-            ),
-        ],
       ),
     );
   }

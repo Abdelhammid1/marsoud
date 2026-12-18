@@ -5,12 +5,13 @@
 // upcoming cashflow forecast. Each section appears only when
 // the server access map allows it (permission + plan); every
 // number card opens its drill-down list. Approved prototype
-// identity: emerald/navy, Cairo, Material icons, no emoji.
+// identity: emerald/navy, Rubik, Material icons, no emoji.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
+import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/approvals_reports_repository.dart';
 import '../../widgets/module_card.dart';
@@ -22,13 +23,8 @@ Map<String, dynamic> _map(Object? v) =>
 List<Map<String, dynamic>> _maps(Object? v) =>
     ((v as List?) ?? const []).cast<Map<String, dynamic>>();
 
-String _money(Object? v, Object? currency) {
-  if (v == null) return '—';
-  final n = (v as num).toDouble();
-  final text =
-      n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsFixed(2);
-  return '$text ${(currency ?? '').toString()}'.trim();
-}
+String _money(Object? v, Object? currency) =>
+    v == null ? '—' : moneyAr(v, currency);
 
 Widget _title(String text, String sub) => Padding(
       padding: const EdgeInsets.only(bottom: 14),
@@ -456,8 +452,7 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
               ]),
             ],
           ],
-          const DeveloperFooter(),
-        ],
+                  ],
       ),
     );
   }
@@ -577,6 +572,7 @@ class _ReportItemsState extends ConsumerState<ReportItemsScreen> {
                     showDialog<void>(
                       context: context,
                       builder: (ctx) => AlertDialog(
+                        scrollable: true,
                         title: Text((item['title'] ?? '').toString()),
                         content: Text(
                           '${item['subtitle'] ?? ''}\n'
@@ -596,8 +592,7 @@ class _ReportItemsState extends ConsumerState<ReportItemsScreen> {
               ),
               const SizedBox(height: 10),
             ],
-          const DeveloperFooter(),
-        ],
+                  ],
       ),
     );
   }

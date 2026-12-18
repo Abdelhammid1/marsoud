@@ -335,11 +335,18 @@ class OfflineQueue {
       while (actions.isNotEmpty) {
         final action = actions.first;
         try {
-          await api.post('/api/v1/offline/actions', body: {
-            'type': action['type'],
-            'idempotency_key': action['idempotency_key'],
-            ...(action['payload'] as Map<String, dynamic>),
-          });
+          await api.post(
+            '/api/v1/offline/actions',
+            // The queue is stored per owning company; replay must
+            // target that company explicitly, not whichever one
+            // is active when connectivity returns.
+            query: {'company_id': companyId},
+            body: {
+              'type': action['type'],
+              'idempotency_key': action['idempotency_key'],
+              ...(action['payload'] as Map<String, dynamic>),
+            },
+          );
           actions.removeAt(0);
           sent++;
           await _store(userId, companyId, actions);
@@ -347,7 +354,7 @@ class OfflineQueue {
           if (e.status == 0) break; // still offline; retry later
           actions.removeAt(0);
           dropped++;
-          firstError ??= e.message;
+          firstError ??= e.userMessage;
           await _store(userId, companyId, actions);
         }
       }

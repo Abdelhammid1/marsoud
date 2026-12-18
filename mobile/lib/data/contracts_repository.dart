@@ -86,6 +86,13 @@ class ContractsRepository {
         });
     return v as Map<String, dynamic>;
   }
+
+  /// Item 19: toggle an acceptance item and save it.
+  Future<Map<String, dynamic>> toggleAcceptance(
+          int contractId, int itemId, bool isMet) async =>
+      (await _api.postOnlineOnly(
+          '/api/v1/contracts/$contractId/acceptance/$itemId/toggle',
+          body: {'is_met': isMet})) as Map<String, dynamic>;
 }
 
 final contractsRepoProvider = Provider<ContractsRepository>(
