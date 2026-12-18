@@ -12,6 +12,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
+import 'realtime_surfaces.dart';
 
 /// Surface keys (plan أ1). Cache surface names in offline.dart
 /// share most of these; detail caches are `<surface>_<id>`.
@@ -40,6 +41,7 @@ class Surface {
   static const schedule = 'schedule';
   static const agents = 'agents';
   static const crm = 'crm';
+  static const home = 'home';
 
   static const all = <String>{
     tasks,
@@ -66,8 +68,40 @@ class Surface {
     schedule,
     agents,
     crm,
+    home,
   };
 }
+
+/// MERGE INTEGRATION (2026-12-18) — one vocabulary across the
+/// central layer, the screens-batch SurfaceBus, the backend
+/// change feed and offline cache names. Legacy camelCase keys
+/// map to canonical snake_case; composite surfaces expand to
+/// the surfaces they summarise (home = يومي+badges, CRM hub
+/// counts follow leads/customers).
+Set<String> canonicalSurfaces(Iterable<String> surfaces) {
+  const aliases = <String, String>{
+    'myDay': Surface.myDay,
+    'dailyReports': Surface.dailyReports,
+  };
+  final out = <String>{};
+  for (final raw in surfaces) {
+    final s = aliases[raw] ?? raw;
+    if (!Surface.all.contains(s)) continue;
+    out.add(s);
+    if (s == Surface.home) {
+      out.addAll([Surface.myDay, Surface.badges]);
+    }
+    if (s == Surface.customers || s == Surface.leads) {
+      out.add(Surface.crm);
+    }
+  }
+  return out;
+}
+
+/// True while a SurfaceBus bump is being forwarded into the
+/// central layer, so the central echo does not fire local
+/// listeners a second time for the same write.
+bool _bridgingFromBus = false;
 
 class SurfaceState {
   final Map<String, int> versions;
@@ -88,7 +122,7 @@ class SurfaceNotifier extends StateNotifier<SurfaceState> {
   /// Bump versions so watchers refetch in background (stale data
   /// stays on screen meanwhile — SWR). Also clears «جديد».
   void bump(Iterable<String> surfaces) {
-    final set = surfaces.where(Surface.all.contains).toSet();
+    final set = canonicalSurfaces(surfaces);
     if (set.isEmpty) return;
     final versions = {...state.versions};
     for (final s in set) {
@@ -99,11 +133,17 @@ class SurfaceNotifier extends StateNotifier<SurfaceState> {
       newSurfaces: state.newSurfaces.difference(set),
       badges: state.badges,
     );
+    // Echo into the screens-batch bus so its listeners (local
+    // merge / silent reload) react to write-hook, push, poll
+    // and resume bumps too — one system, both directions.
+    if (!_bridgingFromBus) {
+      SurfaceBus.instance.bumpFromCentral(set);
+    }
   }
 
   /// Mark «جديد» without refetching (user is scrolling/typing).
   void markNew(Iterable<String> surfaces) {
-    final set = surfaces.where(Surface.all.contains).toSet();
+    final set = canonicalSurfaces(surfaces);
     if (set.isEmpty || set.every(state.newSurfaces.contains)) return;
     state = SurfaceState(
       versions: state.versions,
@@ -126,6 +166,22 @@ class SurfaceNotifier extends StateNotifier<SurfaceState> {
 
 final surfaceProvider = StateNotifierProvider<SurfaceNotifier, SurfaceState>(
     (ref) => SurfaceNotifier());
+
+/// MERGE INTEGRATION (2026-12-18) — forwards every screens-batch
+/// bumpSurfaces() into the central surfaceProvider. Watched by
+/// the home shell for the whole logged-in session; disposing it
+/// (logout) detaches the bridge.
+final surfaceBusBridgeProvider = Provider<void>((ref) {
+  SurfaceBus.onBump = (keys) {
+    _bridgingFromBus = true;
+    try {
+      ref.read(surfaceProvider.notifier).bump(keys);
+    } finally {
+      _bridgingFromBus = false;
+    }
+  };
+  ref.onDispose(() => SurfaceBus.onBump = null);
+});
 
 /// Watch one surface's version inside a provider/screen.
 int watchSurface(Ref ref, String surface) =>

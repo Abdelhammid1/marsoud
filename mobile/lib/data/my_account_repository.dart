@@ -90,38 +90,43 @@ class MyAccountRepository {
   Future<Map<String, dynamic>> dailyReport(int id) async =>
       _api.getCached('daily_report_$id', '/api/v1/my/daily-reports/$id');
 
-  Future<void> submitDailyReport(int id) async {
-    await _api.post('/api/v1/my/daily-reports/$id/submit');
-  }
+  Future<Map<String, dynamic>> submitDailyReport(int id,
+          {String? notes}) async =>
+      (await _api.post('/api/v1/my/daily-reports/$id/submit',
+          body: {
+            'confirm': true,
+            if (notes != null) 'employee_notes': notes,
+          })) as Map<String, dynamic>;
 
-  Future<void> saveDailyReportNotes(int id, String notes) async {
-    await _api.post('/api/v1/my/daily-reports/$id/notes',
-        body: {'employee_notes': notes});
-  }
+  Future<Map<String, dynamic>> saveDailyReportNotes(
+          int id, String notes) async =>
+      (await _api.post('/api/v1/my/daily-reports/$id/notes',
+          body: {'employee_notes': notes}))
+          as Map<String, dynamic>;
 
   // ─── My archive ────────────────────────────────────────────────
   Future<Map<String, dynamic>> archive() async =>
       _api.getCached('archive', '/api/v1/my/archive');
 
-  Future<void> restoreArchived(int taskId) async {
-    await _api.post('/api/v1/my/archive/$taskId/restore');
-  }
+  Future<Map<String, dynamic>> restoreArchived(int taskId) async =>
+      (await _api.post('/api/v1/my/archive/$taskId/restore')
+          as Map<String, dynamic>?) ??
+      const {};
 
   // ─── Cash custody ──────────────────────────────────────────────
   Future<Map<String, dynamic>> custody() async =>
       _api.getCached('custody', '/api/v1/my/custody');
 
-  Future<void> requestCustody({
+  Future<Map<String, dynamic>> requestCustody({
     required num amount,
     required String purpose,
     String? neededByDate,
-  }) async {
-    await _api.post('/api/v1/my/custody/request', body: {
-      'amount': amount,
-      'purpose': purpose,
-      if (neededByDate != null) 'needed_by_date': neededByDate,
-    });
-  }
+  }) async =>
+      (await _api.post('/api/v1/my/custody/request', body: {
+        'amount': amount,
+        'purpose': purpose,
+        if (neededByDate != null) 'needed_by_date': neededByDate,
+      })) as Map<String, dynamic>;
 
   // MARSOUD-MOBILE-UX18-01 (item 9) — settle my custody from
   // mobile: detail + lines + expense accounts, add a line
@@ -230,6 +235,14 @@ class MyAccountRepository {
   /// MARSOUD-MOBILE-UX18-01 (item 3) — «يومي» one endpoint.
   Future<Map<String, dynamic>> myDay() =>
       _api.getCached('my_day', '/api/v1/me/my-day');
+
+  /// MERGE INTEGRATION (2026-12-18, plan د2/ب3) — aggregated
+  /// home: me/badges + my_day + meetings_week + change cursor
+  /// in ONE round trip. Cached as the 'home' surface for
+  /// instant SWR paint; the dashboard falls back to myDay() +
+  /// meetings when an older server has no /home yet.
+  Future<Map<String, dynamic>> home() =>
+      _api.getCached('home', '/api/v1/home');
 
   /// MARSOUD-MOBILE-UX18-01 (item 2) — grouped global search.
   Future<Map<String, dynamic>> globalSearch(String q,

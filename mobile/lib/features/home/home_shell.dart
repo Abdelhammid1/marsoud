@@ -130,8 +130,13 @@ class _HomeShellState extends ConsumerState<HomeShell>
       _poller = ChangesPoller(
         ref.read(apiClientProvider),
         onSurfaces: (surfaces) {
-          final idle = DateTime.now().difference(_lastInteraction) >
-              const Duration(seconds: 15);
+          // Busy = recently scrolled OR keyboard open (typing):
+          // never yank the screen from under either.
+          final keyboardOpen = mounted &&
+              MediaQuery.viewInsetsOf(context).bottom > 0;
+          final idle = !keyboardOpen &&
+              DateTime.now().difference(_lastInteraction) >
+                  const Duration(seconds: 15);
           final notifier = ref.read(surfaceProvider.notifier);
           if (idle) {
             // Silent invalidation for the idle user.
@@ -226,6 +231,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
 
   @override
   Widget build(BuildContext context) {
+    // MERGE INTEGRATION: keep the SurfaceBus<->central bridge
+    // alive for the whole logged-in session.
+    ref.watch(surfaceBusBridgeProvider);
     final session = ref.watch(authProvider).valueOrNull;
     if (session == null) {
       return const Scaffold(
@@ -358,13 +366,19 @@ class _BottomNav extends ConsumerWidget {
     // appear only when the server access map (permission + plan)
     // allows them; while it loads, home + more stay reachable.
     final caps = ref.watch(capabilitiesProvider).valueOrNull;
+    // ب5 — while capabilities are still unknown, reserve the
+    // module slots (disabled placeholders) so the bar keeps its
+    // final shape instead of jumping from 2 tabs to 5.
+    final reserving = caps == null;
     final items = <(String, IconData, IconData, String)>[
       ('الرئيسية', Icons.home_outlined, Icons.home, '/dashboard'),
-      if (caps?.can('whatsapp') ?? false)
+      if (caps?.can('whatsapp') ?? true)
         ('واتساب', Icons.chat_bubble_outline, Icons.chat_bubble, '/whatsapp'),
-      if (caps?.can('contracts') ?? false)
+      if (caps?.can('contracts') ?? true)
         ('العقود', Icons.description_outlined, Icons.description, '/contracts'),
-      if (caps?.can('invoices') ?? false)
+      // ب5: reserved (disabled) while caps load, hidden only
+      // when the server access map actually denies it.
+      if (caps?.can('invoices') ?? true)
         (
           'الفواتير',
           Icons.receipt_long_outlined,
@@ -414,7 +428,14 @@ class _BottomNav extends ConsumerWidget {
                     label: items[i].$1,
                     icon: i == idx ? items[i].$3 : items[i].$2,
                     selected: i == idx,
-                    onTap: () => _go(context, items[i].$4),
+                    // ب1+ب5: branch switch keeps tab state;
+                    // reserved placeholders stay inert until
+                    // capabilities land.
+                    onTap: reserving &&
+                            items[i].$4 != '/dashboard' &&
+                            items[i].$4 != '/more'
+                        ? () {}
+                        : () => _go(context, items[i].$4),
                   ),
                 ),
             ],

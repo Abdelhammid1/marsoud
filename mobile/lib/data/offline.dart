@@ -71,6 +71,7 @@ String offlineSurfaceLabelAr(String surface) {
     case 'whatsapp':
       return 'محادثات واتساب';
     case 'my_day':
+    case 'home':
       return 'يومي';
     case 'notifications':
       return 'الإشعارات';

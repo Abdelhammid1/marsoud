@@ -418,12 +418,21 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
         (counts['unanswered'] as num?)?.toInt() ?? 0;
     final number =
         (integration['display_phone_number'] ?? '').toString();
+    // ب4 (merge completion) — lazy sliver builder for the
+    // conversation rows; header stays a fixed sliver list.
+    Widget stateSliver(Widget child) => SliverPadding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 28),
+          sliver: SliverToBoxAdapter(child: child),
+        );
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView(
+      child: CustomScrollView(
         key: const PageStorageKey('whatsapp-list'),
-        padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
-        children: [
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
+            sliver: SliverList.list(children: [
           RefreshingBar(visible: _loading && _hasData),
           Builder(builder: (context) {
             final stamp = cacheStampOf(_data);
@@ -486,10 +495,12 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
             ),
           ),
           const SizedBox(height: 14),
+            ]),
+          ),
           if (_loading && !_hasData)
-            const SkeletonList(rows: 5)
+            stateSliver(const SkeletonList(rows: 5))
           else if (_error != null && !_hasData)
-            SectionCard(
+            stateSliver(SectionCard(
               icon: Icons.lock_outline,
               title: 'واتساب غير متاح لحسابك الآن',
               subtitle: _error is ApiException &&
@@ -510,34 +521,44 @@ class _WhatsAppState extends ConsumerState<WhatsAppScreen> {
                   RetryButton(onRetry: _load),
                 ],
               ),
-            )
+            ))
           else if (rows.isEmpty)
-            _emptyState(integration)
+            stateSliver(_emptyState(integration))
           else ...[
-            for (final conv in rows) ...[
-              // أ8: swipe (RTL) to assign — opens the
-              // conversation's assignee picker directly.
-              Dismissible(
-                key: ValueKey('wa-${conv['id']}'),
-                direction: DismissDirection.horizontal,
-                background:
-                    _waSwipeBg(AlignmentDirectional.centerStart),
-                secondaryBackground:
-                    _waSwipeBg(AlignmentDirectional.centerEnd),
-                confirmDismiss: (_) async {
-                  context.push('/whatsapp/${conv['id']}?assign=1');
-                  return false;
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 0),
+              sliver: SliverList.builder(
+                itemCount: rows.length,
+                itemBuilder: (context, i) {
+                  final conv = rows[i];
+                  // أ8: swipe (RTL) to assign — opens the
+                  // conversation's assignee picker directly.
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Dismissible(
+                      key: ValueKey('wa-${conv['id']}'),
+                      direction: DismissDirection.horizontal,
+                      background: _waSwipeBg(
+                          AlignmentDirectional.centerStart),
+                      secondaryBackground: _waSwipeBg(
+                          AlignmentDirectional.centerEnd),
+                      confirmDismiss: (_) async {
+                        context
+                            .push('/whatsapp/${conv['id']}?assign=1');
+                        return false;
+                      },
+                      child: _chatCard(conv),
+                    ),
+                  );
                 },
-                child: _chatCard(conv),
               ),
-              const SizedBox(height: 10),
-            ],
-            LoadMoreFooter(
+            ),
+            stateSliver(LoadMoreFooter(
               shown: rows.length,
               total: total,
               loading: _loadingMore,
               onLoadMore: () => _loadMore(rows.length),
-            ),
+            )),
           ],
         ],
       ),

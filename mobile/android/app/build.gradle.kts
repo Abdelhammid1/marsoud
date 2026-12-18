@@ -100,8 +100,35 @@ android {
         }
     }
 
+    // ب7 — trial APKs are arm64-only when explicitly requested
+    // (-PmarsoudTrialArm64=true, e.g. flutter build apk
+    // --split-per-abi -P... via gradle property passthrough);
+    // default builds/AAB keep every ABI so Play delivery and
+    // emulators are unaffected.
+    if (project.hasProperty("marsoudTrialArm64")) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a")
+                isUniversalApk = false
+            }
+        }
+    }
+
     buildTypes {
         release {
+            // ب7 — R8 minify + resource shrinking for release.
+            // Keep rules live in proguard-rules.pro (Firebase /
+            // notifications / geolocator entry points). Final
+            // release build + on-device smoke stay with the
+            // coordinator; this only wires the configuration.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = if (hasKeystore) {
                 signingConfigs.getByName("release")
             } else {

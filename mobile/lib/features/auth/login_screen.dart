@@ -238,9 +238,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         backgroundColor: Colors.white,
         body: SafeArea(
           child: SingleChildScrollView(
+            keyboardDismissBehavior:
+                ScrollViewKeyboardDismissBehavior.onDrag,
             padding:
                 const EdgeInsets.symmetric(horizontal: 24.0, vertical: 20),
-            child: Column(
+            // ب6 — one AutofillGroup so the OS offers the saved
+            // email+password pair together. Credentials are never
+            // drafted locally.
+            child: AutofillGroup(
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const SizedBox(height: 20),
@@ -471,6 +477,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ),
               ],
+              ),
             ),
           ),
         ),

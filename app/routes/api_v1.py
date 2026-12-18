@@ -803,6 +803,33 @@ def _customers_access_or_error():
     return _err("customers access denied", 403, reason=reason)
 
 
+@bp.route("/crm/counts", methods=["GET"])
+def crm_counts():
+    """MARSOUD-MOBILE-REALTIME-SCREENS-01 (plan ب3) — CRM hub
+    counters in ONE request instead of fetching 50 leads plus a
+    customers page just to count them. Same visibility rules as
+    the lists themselves; a surface the user cannot open counts
+    as null (the card hides its number), never leaks a total."""
+    from app.models.crm import Lead
+    leads = None
+    from app.services.access import can_access
+    allowed, _reason = can_access("leads.index", current_user,
+                                  g.active_company)
+    if allowed:
+        q = Lead.query.filter(
+            Lead.company_id == g.active_company.id,
+            Lead.deleted_at.is_(None))
+        if not has_permission("leads.view_all"):
+            q = q.filter(Lead.assigned_to_id == current_user.id)
+        leads = q.count()
+    customers = None
+    if _customers_access_or_error() is None:
+        customers = Customer.query.filter(
+            Customer.company_id == g.active_company.id,
+            Customer.is_active.is_(True)).count()
+    return jsonify({"leads": leads, "customers": customers})
+
+
 @bp.route("/customers", methods=["GET"])
 def customers_list():
     denied = _customers_access_or_error()
@@ -1665,6 +1692,22 @@ def invoice_edit_draft(invoice_id):
             422, code="not_draft",
             invoice_status=inv.status.value if inv.status else None)
     body = request.get_json(silent=True) or {}
+    # MARSOUD-MOBILE-REALTIME-SCREENS-01 (Abdelhamid 2026-12-18,
+    # plan أ5) — «حفظ وإرسال» in ONE request: send:true saves the
+    # edits and sends through the same guarded draft-send path,
+    # instead of PUT then POST serially. Confirm guard and the
+    # invoices.send permission are identical to /send; without
+    # confirm nothing is saved or sent.
+    send = body.get("send") is True
+    if send:
+        if not has_permission("invoices.send"):
+            return _err("ليست لديك صلاحية إرسال الفواتير", 403,
+                        reason="permission")
+        if body.get("confirm") is not True:
+            return _err("يلزم تأكيد صريح قبل إرسال الفاتورة", 400,
+                        code="confirmation_required",
+                        summary=(f"حفظ تعديلات الفاتورة {inv.number} "
+                                 "وإرسالها إلى العميل الآن"))
     try:
         customer_id = int(body.get("customer_id") or 0)
     except (TypeError, ValueError):
@@ -1695,11 +1738,45 @@ def invoice_edit_draft(invoice_id):
                 _persist_quote_plan(inv, form)
             elif not body.get("use_installments", True):
                 inv.pending_plan_json = None
-        db.session.commit()
+        emailed = False
+        if send:
+            # Same send path as POST /send (first-payment
+            # recognition untouched: sent, not recognised, until
+            # first money).
+            from app.routes.invoices import (
+                _validate_installment_form)
+            from app.services.invoicing import post_invoice_to_ledger
+            from app.services.installments import apply_pending_plan
+            _validate_installment_form(
+                form, float(inv.total or 0), inv.currency,
+                g.active_company.base_currency or "EGP")
+            had_plan = bool(inv.pending_plan_json)
+            inv.status = InvoiceStatus.SENT
+            post_invoice_to_ledger(inv, created_by=current_user.id)
+            apply_pending_plan(inv, actor_id=current_user.id)
+            db.session.commit()
+            if body.get("email_customer") is True:
+                try:
+                    if had_plan and inv.customer and inv.customer.email:
+                        from app.services.email import (
+                            send_installment_email)
+                        send_installment_email(
+                            inv, kind="plan_created")
+                        emailed = True
+                    else:
+                        from app.services.email import (
+                            send_invoice_notification)
+                        emailed = bool(
+                            send_invoice_notification(inv))
+                except Exception:
+                    emailed = False
+        else:
+            db.session.commit()
     except Exception as e:  # noqa: BLE001
         db.session.rollback()
         return _err(str(e) or "تعذّر حفظ تعديلات المسودة", 400)
-    return jsonify({"ok": True, "invoice": _invoice_brief(inv)})
+    return jsonify({"ok": True, "sent": send, "emailed": emailed,
+                    "invoice": _invoice_brief(inv)})
 
 
 @bp.route("/invoices/<int:invoice_id>/pdf", methods=["GET"])
@@ -5105,9 +5182,25 @@ def _proposal_brief(p):
         "CANCELLED": "أُلغي",
         "EXPIRED": "انتهت صلاحيته",
     }.get(str(p.status or "").upper(), "حالة أخرى")
+    # أ6 — realtime surfaces this proposal touches when executed,
+    # so the app invalidates exactly those lists/badges instead
+    # of leaving stale screens (plan surface keys).
+    surfaces = {
+        "create_task": ["tasks", "myDay", "badges"],
+        "create_tasks": ["tasks", "myDay", "badges"],
+        "create_journal_entry": ["invoices", "myDay", "badges"],
+        "create_invoice": ["invoices", "customers", "myDay", "badges"],
+        "record_invoice_payment": [
+            "invoices", "customers", "myDay", "badges"],
+        "create_customer": ["customers", "badges"],
+        "create_lead": ["leads", "badges"],
+        "submit_feature_request": ["support", "badges"],
+    }.get(p.tool_name, ["tasks", "leads", "customers", "invoices",
+                        "contracts", "myDay", "badges"])
     return {
         "id": encode_id(p.id),
         "tool": p.tool_name,
+        "surfaces": surfaces,
         "tool_label_ar": tool_labels.get(
             p.tool_name, "عملية مقترحة"),
         "summary_ar": p.summary_ar or "",
@@ -5213,8 +5306,20 @@ def agent_conversations_list(key):
         has = {r[0] for r in db.session.query(
             AgentMessage.conversation_id).filter(
             AgentMessage.conversation_id.in_(ids)).distinct()}
+    # ب3 — include the latest conversation's messages so the
+    # chat opens in ONE request instead of list-then-detail.
+    latest = None
+    shown = [c for c in convs if c.id in has]
+    if shown:
+        from app.routes.agent import _load_conversation_history
+        msgs = _load_conversation_history(shown[0].id, limit=200)
+        latest = {
+            "conversation": _agent_conversation_brief(shown[0]),
+            "messages": [_agent_message_brief(m) for m in msgs],
+        }
     return jsonify({
         "agent": _agent_brief(key, _agent_quota_status()),
+        "latest": latest,
         "conversations": [_agent_conversation_brief(c)
                           for c in convs if c.id in has],
         "pending_proposals": (

@@ -233,13 +233,30 @@ class _NotificationsState
         (s) => s.versionOf(Surface.notifications)), (_, __) {
       if (!_markingAll) _load();
     });
+    // ب4 (merge completion) — grouped rows flattened into one
+    // lazy sliver builder (headers are entries too).
+    final entries = <Object>[
+      for (final group in const ['اليوم', 'أمس', 'أقدم'])
+        if (_items.any((n) => _groupOf(n) == group)) ...[
+          group,
+          for (final n in _items)
+            if (_groupOf(n) == group) n,
+        ],
+    ];
+    Widget stateSliver(Widget child) => SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+          sliver: SliverToBoxAdapter(child: child),
+        );
     return RefreshIndicator(
       color: BrandColors.emerald600,
       onRefresh: _load,
-      child: ListView(
+      child: CustomScrollView(
         key: const PageStorageKey('notifications-list'),
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-        children: [
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            sliver: SliverList.list(children: [
           RefreshingBar(visible: _loading && _hasData),
           LastUpdatedStamp(savedAt: _savedAt, cached: _cached),
           if (ref.watch(surfaceProvider
@@ -283,12 +300,14 @@ class _NotificationsState
             ],
           ),
           const SizedBox(height: 14),
+            ]),
+          ),
           if (_loading && !_hasData)
-            const SkeletonList(rows: 5)
+            stateSliver(const SkeletonList(rows: 5))
           else if (_error != null && !_hasData)
-            ErrorCard(error: _error, onRetry: _load)
+            stateSliver(ErrorCard(error: _error, onRetry: _load))
           else if (_items.isEmpty)
-            SectionCard(
+            stateSliver(SectionCard(
               child: EmptyState(
                 icon: Icons.notifications_none,
                 message: _unreadOnly
@@ -304,39 +323,46 @@ class _NotificationsState
                       }
                     : null,
               ),
-            )
+            ))
           else
-            for (final group in const ['اليوم', 'أمس', 'أقدم'])
-              if (_items.any((n) => _groupOf(n) == group)) ...[
-                Padding(
-                  padding:
-                      const EdgeInsets.fromLTRB(2, 6, 2, 8),
-                  child: Text(group,
-                      style: const TextStyle(
-                        color: BrandColors.slate500,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 12.5,
-                      )),
-                ),
-                for (final n in _items)
-                  if (_groupOf(n) == group)
-                    Dismissible(
-                      key: ValueKey('notif-${n['id']}'),
-                      direction: n['is_read'] == true
-                          ? DismissDirection.none
-                          : DismissDirection.horizontal,
-                      background: _swipeBg(
-                          AlignmentDirectional.centerStart),
-                      secondaryBackground: _swipeBg(
-                          AlignmentDirectional.centerEnd),
-                      confirmDismiss: (_) async {
-                        _swipeRead(n);
-                        return false;
-                      },
-                      child: _NotificationTile(
-                          n: n, onTap: () => _open(n)),
-                    ),
-              ],
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+              sliver: SliverList.builder(
+                itemCount: entries.length,
+                itemBuilder: (context, i) {
+                  final entry = entries[i];
+                  if (entry is String) {
+                    return Padding(
+                      padding:
+                          const EdgeInsets.fromLTRB(2, 6, 2, 8),
+                      child: Text(entry,
+                          style: const TextStyle(
+                            color: BrandColors.slate500,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12.5,
+                          )),
+                    );
+                  }
+                  final n = entry as Map<String, dynamic>;
+                  return Dismissible(
+                    key: ValueKey('notif-${n['id']}'),
+                    direction: n['is_read'] == true
+                        ? DismissDirection.none
+                        : DismissDirection.horizontal,
+                    background: _swipeBg(
+                        AlignmentDirectional.centerStart),
+                    secondaryBackground: _swipeBg(
+                        AlignmentDirectional.centerEnd),
+                    confirmDismiss: (_) async {
+                      _swipeRead(n);
+                      return false;
+                    },
+                    child:
+                        _NotificationTile(n: n, onTap: () => _open(n)),
+                  );
+                },
+              ),
+            ),
         ],
       ),
     );

@@ -18,7 +18,9 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../utils/format.dart';
 import '../../data/api_client.dart';
+import '../../data/auth_state.dart';
 import '../../data/contracts_repository.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
@@ -202,13 +204,59 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
   Map<String, dynamic> _data = const {};
   final List<Map<String, dynamic>> _extra = [];
 
+  void Function()? _unlisten;
+
   @override
   void initState() {
     super.initState();
+    _unlisten = SurfaceBus.instance.listen(Surfaces.contracts, () {
+      if (!mounted) return;
+      final brief = (SurfaceBus.instance
+              .lastDetail(Surfaces.contracts)?['contract'] as Map?)
+          ?.cast<String, dynamic>();
+      if (brief != null && _hasData) {
+        setState(() {
+          final rows = _maps(_data['contracts'])
+              .map((r) => r['id'] == brief['id']
+                  ? {...r, ...brief}
+                  : r)
+              .toList();
+          _data = {..._data, 'contracts': rows};
+        });
+        // Counts/stats may have moved; refresh silently behind.
+        _load(silent: true);
+      } else {
+        _load(silent: true);
+      }
+    });
     _load();
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    _unlisten?.call();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!_hasData && !silent) {
+      final cached = await ref.read(apiClientProvider).peekCache(
+            'contracts',
+            query: {
+              'filter': _filter,
+              'limit': 50,
+              'offset': 0,
+              if (_q.trim().isNotEmpty) 'q': _q.trim(),
+            },
+          );
+      if (cached != null && mounted && !_hasData) {
+        setState(() {
+          _data = cached;
+          _hasData = true;
+        });
+      }
+    }
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -397,13 +445,22 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
     final contracts = [..._maps(_data['contracts']), ..._extra];
     final total = (_data['total'] as num?)?.toInt() ?? contracts.length;
     final upcoming = _maps(_data['upcoming_payments']);
+    // ب4 — sliver builder: contract cards build lazily instead
+    // of the whole page at once.
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView(
+      child: CustomScrollView(
         key: const PageStorageKey('contracts-list'),
-        padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
-        children: [
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
+            sliver: SliverList.list(children: [
           RefreshingBar(visible: _loading && _hasData),
+          Builder(builder: (context) {
+            final stamp = cacheStampOf(_data);
+            return LastUpdatedStamp(
+                savedAt: stamp.$1, cached: stamp.$2);
+          }),
           _title('العقود وتشغيل المشاريع',
               'سبرنتات التسليم ومراجعات العميل والدفعات — من يستحق الكرة عنده الآن.'),
           if (_loading && !_hasData)
@@ -513,18 +570,37 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
                   ],
                 ),
               )
-            else ...[
-              for (final contract in contracts) ...[
-                _contractCard(contract),
-                const SizedBox(height: 10),
-              ],
-              LoadMoreFooter(
-                shown: contracts.length,
-                total: total,
-                loading: _loadingMore,
-                onLoadMore: () => _loadMore(contracts.length),
-              ),
+            else
+              const SizedBox.shrink(),
             ],
+            ]),
+          ),
+          if (_hasData && contracts.isNotEmpty) ...[
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              sliver: SliverList.builder(
+                itemCount: contracts.length,
+                itemBuilder: (_, i) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _contractCard(contracts[i]),
+                ),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              sliver: SliverToBoxAdapter(
+                child: LoadMoreFooter(
+                  shown: contracts.length,
+                  total: total,
+                  loading: _loadingMore,
+                  onLoadMore: () => _loadMore(contracts.length),
+                ),
+              ),
+            ),
+          ],
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 28),
+            sliver: SliverList.list(children: [
             if (upcoming.isNotEmpty) ...[
               const SizedBox(height: 6),
               const Text('دفعات قادمة',
@@ -550,8 +626,9 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
                 const SizedBox(height: 10),
               ],
             ],
-          ],
-                  ],
+            ]),
+          ),
+        ],
       ),
     );
   }
@@ -692,8 +769,53 @@ class _ContractDetailState
     setState(() => _busy = true);
     try {
       final result = await action();
+      // أ5 — external/financial action waited behind the confirm
+      // guard; now merge contract+sprint+due payments+minute
+      // from the response itself, no second GET. Acceptance
+      // creates draft invoices server-side, so invoices/myDay/
+      // badges are bumped too.
+      if (mounted) {
+        setState(() {
+          final sprint = _map(result['sprint']);
+          final sprints = _maps(_data['sprints'])
+              .map((sp) => sp['id'] == sprint['id']
+                  ? {...sp, ...sprint}
+                  : sp)
+              .toList();
+          final payments = _maps(_data['payments']);
+          for (final due in _maps(result['due_payments'])) {
+            final i =
+                payments.indexWhere((pay) => pay['id'] == due['id']);
+            if (i >= 0) {
+              payments[i] = {...payments[i], ...due};
+            } else {
+              payments.add(due);
+            }
+          }
+          final minutes = _maps(_data['minutes']);
+          final minute = _map(result['minute']);
+          if (minute.isNotEmpty &&
+              !minutes.any((m) => m['id'] == minute['id'])) {
+            minutes.add(minute);
+          }
+          _data = {
+            ..._data,
+            if (_map(result['contract']).isNotEmpty)
+              'contract': {
+                ..._map(_data['contract']),
+                ..._map(result['contract']),
+              },
+            'sprints': sprints,
+            'payments': payments,
+            'minutes': minutes,
+          };
+        });
+      }
+      bumpSurfaces(
+          [Surfaces.contracts, Surfaces.invoices, Surfaces.myDay,
+           Surfaces.badges],
+          detail: {'contract': _map(result['contract'])});
       _snack((result['message'] ?? 'تم التنفيذ.').toString());
-      await _load();
     } catch (e) {
       _snack(_errorText(e, fallback));
     } finally {

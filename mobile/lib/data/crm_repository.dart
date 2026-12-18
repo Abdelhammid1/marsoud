@@ -4,6 +4,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
+import 'realtime_surfaces.dart';
 import 'auth_state.dart';
 
 class CrmRepository {
@@ -21,6 +22,11 @@ class CrmRepository {
     });
   }
 
+  /// ب3 — CRM hub counters in one request.
+  Future<Map<String, dynamic>> crmCounts() async =>
+      (await _api.get('/api/v1/crm/counts'))
+          as Map<String, dynamic>;
+
   Future<Map<String, dynamic>> customer(int id) =>
       _api.getCached('customer_$id', '/api/v1/customers/$id');
 
@@ -31,18 +37,30 @@ class CrmRepository {
       _api.getCached('customer_options', '/api/v1/customers/options');
 
   Future<Map<String, dynamic>> createCustomer(
-          Map<String, dynamic> body) async =>
-      (await _api.postOnlineOnly('/api/v1/customers', body: body))
-          as Map<String, dynamic>;
+          Map<String, dynamic> body) async {
+    final r = (await _api.postOnlineOnly('/api/v1/customers',
+        body: body)) as Map<String, dynamic>;
+    bumpSurfaces([Surfaces.customers, Surfaces.badges],
+        detail: {'customer': r['customer']});
+    return r;
+  }
 
   Future<Map<String, dynamic>> updateCustomer(
-          int id, Map<String, dynamic> body) async =>
-      (await _api.put('/api/v1/customers/$id', body: body))
-          as Map<String, dynamic>;
+          int id, Map<String, dynamic> body) async {
+    final r = (await _api.put('/api/v1/customers/$id', body: body))
+        as Map<String, dynamic>;
+    bumpSurfaces([Surfaces.customers],
+        detail: {'customer': r['customer']});
+    return r;
+  }
 
-  Future<Map<String, dynamic>> deleteCustomer(int id) async =>
-      (await _api.delete('/api/v1/customers/$id',
-          body: {'confirm': true})) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> deleteCustomer(int id) async {
+    final r = (await _api.delete('/api/v1/customers/$id',
+        body: {'confirm': true})) as Map<String, dynamic>;
+    bumpSurfaces([Surfaces.customers, Surfaces.badges],
+        detail: {'deleted_customer_id': id, ...r});
+    return r;
+  }
 }
 
 final crmRepoProvider = Provider<CrmRepository>(

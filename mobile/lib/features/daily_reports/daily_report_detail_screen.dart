@@ -12,7 +12,11 @@ import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/section_card.dart';
+import '../../data/auth_state.dart';
+import '../../data/form_drafts.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../widgets/error_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 class DailyReportDetailScreen extends ConsumerStatefulWidget {
   final int reportId;
@@ -28,15 +32,36 @@ class _DailyReportDetailScreenState
   final _notesCtrl = TextEditingController();
   bool _saving = false;
   bool _notesLoaded = false;
+  // أ5 — merged report from the write response (no refetch).
+  Map<String, dynamic>? _merged;
+  // ب6 — notes draft survives leaving the screen.
+  final _autosaver = DraftAutosaver();
+  Map<String, dynamic>? _pendingDraft;
+
+  (int?, int?) get _ids {
+    final session = ref.read(authProvider).valueOrNull;
+    return (session?.user.id, session?.activeCompanyId);
+  }
+
+  String get _draftEntity => 'daily_notes_${widget.reportId}';
 
   @override
   void initState() {
     super.initState();
     _future = ref.read(myAccountRepoProvider).dailyReport(widget.reportId);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final (uid, cid) = _ids;
+      final draft = await FormDrafts.load(
+          userId: uid, companyId: cid, entity: _draftEntity);
+      if (draft != null && mounted) {
+        setState(() => _pendingDraft = draft);
+      }
+    });
   }
 
   @override
   void dispose() {
+    _autosaver.dispose();
     _notesCtrl.dispose();
     super.dispose();
   }
@@ -44,11 +69,15 @@ class _DailyReportDetailScreenState
   Future<void> _saveNotes() async {
     setState(() => _saving = true);
     try {
-      await ref.read(myAccountRepoProvider).saveDailyReportNotes(
+      final r = await ref
+          .read(myAccountRepoProvider)
+          .saveDailyReportNotes(
             widget.reportId,
             _notesCtrl.text.trim(),
           );
       if (!mounted) return;
+      setState(() => _merged =
+          (r['report'] as Map?)?.cast<String, dynamic>());
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('تم حفظ الملاحظات.'),
       ));
@@ -85,22 +114,23 @@ class _DailyReportDetailScreenState
     if (ok != true) return;
     setState(() => _saving = true);
     try {
-      // Save notes first, then submit.
-      if (_notesCtrl.text.trim().isNotEmpty) {
-        await ref.read(myAccountRepoProvider).saveDailyReportNotes(
-              widget.reportId,
-              _notesCtrl.text.trim(),
-            );
-      }
-      await ref
+      // أ5 — ONE request: notes ride the submit, and the
+      // returned report merges locally (no save+submit+refetch
+      // chain). Confirm guard dialog already shown above.
+      final r = await ref
           .read(myAccountRepoProvider)
-          .submitDailyReport(widget.reportId);
+          .submitDailyReport(widget.reportId,
+              notes: _notesCtrl.text.trim());
+      final (uid, cid) = _ids;
+      await FormDrafts.clear(
+          userId: uid, companyId: cid, entity: _draftEntity);
       if (!mounted) return;
-      setState(() {
-        _future = ref
-            .read(myAccountRepoProvider)
-            .dailyReport(widget.reportId);
-      });
+      final report =
+          (r['report'] as Map?)?.cast<String, dynamic>();
+      setState(() => _merged = report);
+      bumpSurfaces([Surfaces.dailyReports, Surfaces.myDay,
+          Surfaces.badges],
+          detail: {'report': report});
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('تم إرسال التقرير للمالك.'),
       ));
@@ -119,7 +149,7 @@ class _DailyReportDetailScreenState
       future: _future,
       builder: (context, snap) {
         if (!snap.hasData && !snap.hasError) {
-          return const Center(child: CircularProgressIndicator());
+          return const SkeletonList(rows: 4);
         }
         if (snap.hasError) {
           return Padding(
@@ -135,7 +165,10 @@ class _DailyReportDetailScreenState
           );
         }
         final data = snap.data!;
-        final r = data['report'] as Map<String, dynamic>;
+        final r = {
+          ...(data['report'] as Map<String, dynamic>),
+          ...?_merged,
+        };
         final status = r['status'];
         final statusVal =
             status is Map ? status['value'] : status?.toString();
@@ -209,11 +242,39 @@ class _DailyReportDetailScreenState
                     ),
                   ),
                   const SizedBox(height: 6),
+                  if (_pendingDraft != null && isDraft)
+                    ResumeDraftBar(
+                      onResume: () {
+                        setState(() {
+                          _notesCtrl.text =
+                              textOr(_pendingDraft!['notes'], '');
+                          _pendingDraft = null;
+                          _notesLoaded = true;
+                        });
+                      },
+                      onDiscard: () {
+                        setState(() => _pendingDraft = null);
+                        final (uid, cid) = _ids;
+                        FormDrafts.clear(
+                            userId: uid,
+                            companyId: cid,
+                            entity: _draftEntity);
+                      },
+                    ),
                   TextField(
                     controller: _notesCtrl,
                     enabled: isDraft && !_saving,
                     minLines: 3,
                     maxLines: 8,
+                    textInputAction: TextInputAction.newline,
+                    onChanged: (v) => _autosaver.schedule(() async {
+                      final (uid, cid) = _ids;
+                      await FormDrafts.save(
+                          userId: uid,
+                          companyId: cid,
+                          entity: _draftEntity,
+                          fields: {'notes': v});
+                    }),
                     decoration: InputDecoration(
                       hintText: isDraft
                           ? 'اكتب أي ملاحظة قبل الإرسال…'

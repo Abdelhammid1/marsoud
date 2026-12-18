@@ -29,22 +29,11 @@ class MobileCapabilities {
   bool has(String permission) => permissions.contains(permission);
 }
 
-final capabilitiesProvider =
-    FutureProvider.autoDispose<MobileCapabilities>((ref) async {
-  // أ1: live with short grace; badges surface bump (resume /
-  // push / changes poll) refetches counts instead of freezing
-  // them at login for the whole session.
-  ref.keepAliveFor(const Duration(minutes: 5));
-  watchSurface(ref, Surface.badges);
-  final session = ref.watch(authProvider).valueOrNull;
-  final api = ref.watch(apiClientProvider);
-  // MARSOUD-MOBILE-OFFLINE-01 — cached (user+company isolated,
-  // 24h) so opening the app offline keeps the same tabs; the
-  // server still enforces access on every real call.
-  final data = await api.getCached('capabilities', '/api/v1/me');
+MobileCapabilities _fromData(
+    Map<String, dynamic> data, String? fallbackRole) {
   final accessRaw = (data['access'] as Map?) ?? const {};
   return MobileCapabilities(
-    role: (data['role'] ?? session?.activeRole ?? 'employee').toString(),
+    role: (data['role'] ?? fallbackRole ?? 'employee').toString(),
     permissions: ((data['permissions'] as List?) ?? const [])
         .map((e) => e.toString())
         .toSet(),
@@ -59,4 +48,28 @@ final capabilitiesProvider =
         e.key.toString(): (e.value as num?)?.toInt() ?? 0,
     },
   );
+}
+
+/// MARSOUD-MOBILE-REALTIME-SCREENS-01 (plan ب5) — paint tabs from
+/// the cached access map immediately, then refresh from the
+/// network behind it, so the bottom bar does not change shape
+/// after capabilities land. Same AsyncValue surface for callers;
+/// the server still enforces access on every real call.
+final capabilitiesProvider =
+    StreamProvider.autoDispose<MobileCapabilities>((ref) async* {
+  // أ1: live with short grace; a badges-surface bump (resume /
+  // push / changes poll / any write) refetches counts instead
+  // of freezing them at login for the whole session. The
+  // cached paint below keeps the bar shape stable meanwhile,
+  // and live poll badges override these counts in «المزيد».
+  ref.keepAliveFor(const Duration(minutes: 5));
+  watchSurface(ref, Surface.badges);
+  final session = ref.watch(authProvider).valueOrNull;
+  final api = ref.watch(apiClientProvider);
+  final cached = await api.peekCache('capabilities');
+  if (cached != null) {
+    yield _fromData(cached, session?.activeRole);
+  }
+  final data = await api.getCached('capabilities', '/api/v1/me');
+  yield _fromData(data, session?.activeRole);
 });

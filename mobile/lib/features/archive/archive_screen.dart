@@ -10,6 +10,7 @@ import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../widgets/error_card.dart';
 import '../../widgets/ux_helpers.dart';
 
@@ -58,6 +59,9 @@ class _ArchiveState extends ConsumerState<ArchiveScreen> {
       if (undone || !mounted) return;
       try {
         await ref.read(myAccountRepoProvider).restoreArchived(id);
+        // أ5: the restored task reappears in tasks/يومي at once.
+        bumpSurfaces(
+            [Surfaces.archive, Surfaces.tasks, Surfaces.myDay]);
       } on ApiException catch (e) {
         if (mounted) {
           setState(() => _restoring.remove(id));
@@ -72,7 +76,7 @@ class _ArchiveState extends ConsumerState<ArchiveScreen> {
   Widget build(BuildContext context) {
     final async = ref.watch(_archiveProvider);
     return async.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => const SkeletonList(rows: 5),
       error: (e, _) => Padding(
         padding: const EdgeInsets.all(16),
         // Item 15 — every error gets «حاول مرة أخرى».
@@ -132,10 +136,8 @@ class _ArchivedTaskRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final status = t['status'];
     final statusLabel = enumLabelAr(status);
-    final archivedRaw = t['archived_at']?.toString() ?? '';
-    final archivedAt = archivedRaw.length >= 16
-        ? archivedRaw.substring(0, 16)
-        : textOr(archivedRaw, '—');
+    // Relative Arabic time (UTC-aware), never a raw timestamp.
+    final archivedAt = relativeDateTimeAr(t['archived_at']);
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(14),
@@ -161,7 +163,7 @@ class _ArchivedTaskRow extends StatelessWidget {
               StatusBadge.draft(statusLabel),
               const SizedBox(width: 8),
               Text(
-                archivedAt.replaceAll('T', ' '),
+                archivedAt.isEmpty ? '—' : archivedAt,
                 style: const TextStyle(
                   color: BrandColors.slate500,
                   fontSize: 11,

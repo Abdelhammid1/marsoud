@@ -47,6 +47,13 @@ final _leadProvider = FutureProvider.autoDispose
   return ref.watch(mobileExtrasRepoProvider).leadDetail(id);
 });
 
+/// أ3 (merge completion) — optimistic lead activity: the new
+/// row appears in the timeline the moment the user saves, with
+/// a «جارٍ الحفظ» mark, and is removed if the server refuses.
+/// Cleared when the real list lands (onCreated invalidate).
+final _pendingActivitiesProvider = StateProvider.autoDispose
+    .family<List<Map<String, dynamic>>, int>((ref, id) => const []);
+
 final _stagesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>(
     (ref) async {
   ref.keepAliveFor(const Duration(minutes: 5));
@@ -73,9 +80,14 @@ class LeadDetailScreen extends ConsumerWidget {
       ),
       data: (data) {
         final lead = data['lead'] as Map<String, dynamic>;
-        final activities = (lead['activities'] as List?)
-                ?.cast<Map<String, dynamic>>() ??
-            const [];
+        final pending =
+            ref.watch(_pendingActivitiesProvider(leadId));
+        final activities = [
+          ...pending,
+          ...(lead['activities'] as List?)
+                  ?.cast<Map<String, dynamic>>() ??
+              const <Map<String, dynamic>>[],
+        ];
         final history = (lead['history'] as List?)
                 ?.cast<Map<String, dynamic>>() ??
             const [];
@@ -375,7 +387,24 @@ class LeadDetailScreen extends ConsumerWidget {
       isScrollControlled: true,
       builder: (_) => _AddActivitySheet(
         leadId: leadId,
-        onCreated: () => ref.invalidate(_leadProvider(leadId)),
+        onOptimistic: (local) => ref
+            .read(_pendingActivitiesProvider(leadId).notifier)
+            .state = [
+          local,
+          ...ref.read(_pendingActivitiesProvider(leadId)),
+        ],
+        onOptimisticFailed: (local) => ref
+            .read(_pendingActivitiesProvider(leadId).notifier)
+            .state = ref
+            .read(_pendingActivitiesProvider(leadId))
+            .where((a) => !identical(a, local))
+            .toList(),
+        onCreated: () {
+          ref
+              .read(_pendingActivitiesProvider(leadId).notifier)
+              .state = const [];
+          ref.invalidate(_leadProvider(leadId));
+        },
       ),
     );
   }
@@ -683,6 +712,21 @@ class _ActivityCard extends StatelessWidget {
               ),
             ),
           ],
+          if (activity['_pending'] == true) ...[
+            const SizedBox(height: 6),
+            const Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Chip(
+                avatar: SizedBox(
+                  width: 14,
+                  height: 14,
+                  child:
+                      CircularProgressIndicator(strokeWidth: 2),
+                ),
+                label: Text('جارٍ الحفظ…'),
+              ),
+            ),
+          ],
           if (followUp != null && followUp.isNotEmpty) ...[
             const SizedBox(height: 6),
             Container(
@@ -865,9 +909,14 @@ class _HistoryTile extends StatelessWidget {
 class _AddActivitySheet extends ConsumerStatefulWidget {
   final int leadId;
   final VoidCallback onCreated;
+  final void Function(Map<String, dynamic> local)? onOptimistic;
+  final void Function(Map<String, dynamic> local)?
+      onOptimisticFailed;
   const _AddActivitySheet({
     required this.leadId,
     required this.onCreated,
+    this.onOptimistic,
+    this.onOptimisticFailed,
   });
   @override
   ConsumerState<_AddActivitySheet> createState() =>
@@ -1060,6 +1109,28 @@ class _AddActivitySheetState extends ConsumerState<_AddActivitySheet> {
     setState(() => _submitting = true);
     final messenger = ScaffoldMessenger.of(context);
     final repo = ref.read(mobileExtrasRepoProvider);
+    // أ3: show the activity in the timeline immediately.
+    const typeLabels = {
+      'CALL': 'مكالمة',
+      'EMAIL': 'إيميل',
+      'MEETING': 'اجتماع',
+      'NOTE': 'ملاحظة',
+      'WHATSAPP': 'واتساب',
+      'VISIT': 'زيارة',
+      'FILE_SENT': 'إرسال ملف',
+      'QUOTE_SENT': 'إرسال عرض سعر',
+      'CONTRACT_SIGNED': 'توقيع عقد',
+    };
+    final local = <String, dynamic>{
+      '_pending': true,
+      'type_label_ar': typeLabels[_type] ?? _type,
+      'subject': _subject.text.trim(),
+      'body': _body.text.trim(),
+      if (_outcome != null) 'outcome': _outcome,
+      'activity_date': DateTime.now().toUtc().toIso8601String(),
+    };
+    widget.onOptimistic?.call(local);
+    var created = false;
     try {
       final res = await repo.addLeadActivity(
         widget.leadId,
@@ -1123,11 +1194,13 @@ class _AddActivitySheetState extends ConsumerState<_AddActivitySheet> {
           );
         }
       }
+      created = true;
       widget.onCreated();
       if (mounted) Navigator.of(context).pop();
     } on ApiException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
+      if (!created) widget.onOptimisticFailed?.call(local);
       if (mounted) setState(() => _submitting = false);
     }
   }

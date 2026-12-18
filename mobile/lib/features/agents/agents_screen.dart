@@ -18,6 +18,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../data/agents_repository.dart';
 import '../../data/api_client.dart';
+import '../../data/realtime_surfaces.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
 import '../../widgets/ux_helpers.dart';
@@ -517,13 +518,24 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
       final data =
           await ref.read(agentsRepoProvider).conversations(_key);
       if (!mounted) return;
+      // ب3 — latest messages ride along; fall back to the
+      // detail request only against an older server.
+      final latest = _map(data['latest']);
       setState(() {
         _agent = _map(data['agent']);
         _conversations = _maps(data['conversations']);
         _proposals = _maps(data['pending_proposals']);
+        if (latest.isNotEmpty && _conversationId == null) {
+          _conversationId =
+              _map(latest['conversation'])['id']?.toString();
+          _messages = _maps(latest['messages']);
+        }
         _loading = false;
       });
-      if (_conversations.isNotEmpty && _conversationId == null) {
+      if (latest.isNotEmpty) {
+        _scrollToEnd();
+      } else if (_conversations.isNotEmpty &&
+          _conversationId == null) {
         await _openConversation(
             _conversations.first['id'].toString());
       }
@@ -730,6 +742,18 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
             .where((x) => '${x['id']}' != '${proposal['id']}')
             .toList();
       });
+      // أ6 — executed proposal invalidates the surfaces it
+      // touched (server-declared), so lists/badges are fresh
+      // when the user navigates there.
+      final surfaces = ((proposal['surfaces'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toList();
+      bumpSurfaces(
+        surfaces.isEmpty
+            ? [Surfaces.tasks, Surfaces.myDay, Surfaces.badges]
+            : surfaces,
+        detail: {'agent_proposal': proposal['tool']},
+      );
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -750,6 +774,7 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
             .where((x) => '${x['id']}' != '${proposal['id']}')
             .toList();
       });
+      bumpSurfaces([Surfaces.agents, Surfaces.badges]);
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(

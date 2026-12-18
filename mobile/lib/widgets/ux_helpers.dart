@@ -119,13 +119,21 @@ class SkeletonList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      // shrinkWrap: skeleton often sits inside another list
-      // (notifications) — unbounded height otherwise.
-      shrinkWrap: true,
+    // MARSOUD-MOBILE-REALTIME-SCREENS-01 (Abdelhamid 2026-12-18)
+    // — ROOT CAUSE of «الفواتير/العملاء لا تفتح ولا تستجيب»: this
+    // skeleton was a ListView nested inside each screen's own
+    // ListView, which throws «Vertical viewport was given
+    // unbounded height» and breaks layout for as long as the
+    // first load runs. Invoices/customers are the slowest list
+    // endpoints (overdue sweep + counts / balance rollup), so
+    // the broken skeleton stayed longest there and the screen
+    // looked frozen. A Column works nested and standalone.
+    return Padding(
       padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
-      physics: const NeverScrollableScrollPhysics(),
-      children: [
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
         for (var i = 0; i < rows; i++)
           Container(
             margin: const EdgeInsets.only(bottom: 10),
@@ -144,7 +152,8 @@ class SkeletonList extends StatelessWidget {
               ],
             ),
           ),
-      ],
+        ],
+      ),
     );
   }
 
