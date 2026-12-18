@@ -52,3 +52,32 @@ worker لا يصل للبقية، لكن TTL قصير (٣٠–٦٠ ثانية غ
   endpoint نفسه (لا cron مطلوب).
 - مفاتيح: الشركة من التطبيق/الـAPI، والمنصة من
   `/admin/change-feed` (رؤية عبر الشركات + عدادات + إيقاف منصّي).
+
+## أساس السيرفر الفعلي (فحص قراءة فقط 2026-12-19، MARSOUD-PERF-CHEAPEST-01)
+
+- **gunicorn:** وحدة systemd `accountant` على `/opt/accountant`:
+  `gunicorn -w 4 -b 0.0.0.0:5050 --timeout 120 flask_app:app` —
+  ٤ workers متزامنين (thread واحد لكل worker)، بلا `--preload`،
+  keep-alive افتراضي (ثانيتان)، يعمل root. السيرفر ٤ أنوية و7.7GB RAM،
+  كل worker حوالي 175–200MB RSS. أي طلب بطيء (PDF/إيميل متزامن)
+  يحجز ربع الطاقة حتى ينتهي — مرشح لاحق: gthread (٤×٤) بعد قياس.
+- **nginx:** حاوية `manasety-nginx-1` (صورة nginx الرسمية 1.29.8)
+  تملك 80/443؛ إعداد مرصود في `/opt/manasety/nginx/marsoud-com.conf`
+  (marsoud.com + *.marsoud.com) وكل شيء يُمرَّر لـFlask على 5050 بما فيه
+  `/static/`، بلا upstream keepalive. gzip مفعّل level 5 من 2026-11-13.
+- **Brotli غير متاح:** لا موديول ngx_brotli في الصورة الرسمية ولا على
+  المضيف (فقط libbrotli1) — تفعيله يحتاج صورة nginx مخصصة، مؤجل؛
+  gzip يبقى، والمقترح الرخيص level 6 مع تطبيق snippet الثابت.
+- **static على السيرفر 189MB** بينما أصول الكود في الريبو 5.1MB —
+  الباقي ملفات تشغيل (uploads/logos/backups/staging وAPK تجربة).
+  لذلك snippet nginx الجاهز (`docs/nginx/marsoud-static.conf`) يقدّم
+  css/js/img/fonts فقط ويترك الباقي على Flask. تنبيه يستحق قرارًا:
+  مجلد `backups/` داخل static يعني روابطه العامة تمر على Flask اليوم؛
+  نقله خارج static بند أمني منفصل لم يُمس في هذه الدفعة.
+- **قياس قبل (2026-12-19):** من الخارج عبر الشبكة: `/` ‏1.27–1.37s،
+  `/login` ‏0.75–0.89s، `/api/v1/me` (401) ‏0.74–0.89s،
+  `/static/js/agent-common.js` ‏0.79–1.12s، `/static/img/logo.png`
+  (87KB) ‏1.40–1.52s — أرضية الشبكة نفسها ~0.75s فالفروق النسبية هي
+  المعنى. على السيرفر نفسه (localhost، بلا حمل) كلها 1–2ms: الخادم
+  سريع فارغًا، والثقل يظهر عند انشغال الـworkers الأربعة وغياب كاش
+  طويل للأصول. «بعد» الحقيقي يُقاس بعد تطبيق snippet بموافقة عبدالحميد.

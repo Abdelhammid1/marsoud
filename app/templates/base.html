@@ -7,7 +7,9 @@
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://unpkg.com/htmx.org@1.9.12"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Cairo:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script>
 tailwind.config = {
   theme: {
@@ -483,10 +485,10 @@ tailwind.config = {
   }
 </style>
 {% block head %}{% endblock %}
-  <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='img/favicon.ico') }}">
-  <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='img/favicon-32.png') }}">
-  <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('static', filename='img/favicon-16.png') }}">
-  <link rel="apple-touch-icon" href="{{ url_for('static', filename='img/apple-touch-icon.png') }}">
+  <link rel="icon" type="image/x-icon" href="{{ static_v('img/favicon.ico') }}">
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ static_v('img/favicon-32.png') }}">
+  <link rel="icon" type="image/png" sizes="16x16" href="{{ static_v('img/favicon-16.png') }}">
+  <link rel="apple-touch-icon" href="{{ static_v('img/apple-touch-icon.png') }}">
   <!-- MARSOUD-META-PIXEL-01 (Abdelhamid 2026-08-07) — base code, fires
        PageView on every app page (dashboard, verify-pending, choose-plan..).
        Must stay in base.html (not just landing.html) since those pages
@@ -537,7 +539,7 @@ tailwind.config = {
   <aside id="sidebar" class="sidebar-aside w-64 bg-slate-50 text-slate-600 flex flex-col fixed h-screen right-0 top-0 border-l border-slate-200 z-40">
     <div class="px-6 py-5 border-b border-slate-200">
       <a href="/home" title="الذهاب إلى الرئيسية" class="flex items-center gap-2 group rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500">
-        <img src="{{ url_for('static', filename='img/logo.png') }}" alt="مرصود" class="w-10 h-10 object-contain transition-transform group-hover:scale-105">
+        <img src="{{ static_v('img/logo.png') }}" alt="مرصود" class="w-10 h-10 object-contain transition-transform group-hover:scale-105">
         <div>
           <div class="text-slate-800 font-bold text-lg leading-none group-hover:text-emerald-700 transition-colors">مرصود</div>
           <div class="sr-only">Marsoud</div>

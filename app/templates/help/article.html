@@ -62,7 +62,7 @@
         {% for m in article.media %}
           <div>
             {% if m.is_image %}
-              <img src="{{ url_for('help.media', media_id=m.id) }}"
+              <img loading="lazy" decoding="async" src="{{ url_for('help.media', media_id=m.id) }}"
                    class="w-full rounded border" alt="{{ m.caption or '' }}">
             {% elif m.is_video %}
               <div class="aspect-video">

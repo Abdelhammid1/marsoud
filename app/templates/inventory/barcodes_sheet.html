@@ -54,7 +54,7 @@
   <div class="label">
     <div class="sku">{{ v.sku }}</div>
     <div class="name">{{ v.display_name }}</div>
-    <img src="{{ url_for('inventory.variant_barcode', variant_id=v.id) }}" alt="{{ v.barcode or v.sku }}">
+    <img loading="lazy" decoding="async" src="{{ url_for('inventory.variant_barcode', variant_id=v.id) }}" alt="{{ v.barcode or v.sku }}">
     {% if v.product.default_price %}
     <div style="font-size:10pt;font-weight:bold;">{{ v.product.default_price|money }}</div>
     {% endif %}

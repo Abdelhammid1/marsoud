@@ -5,7 +5,7 @@
    helpers (escapeHtml + renderMarkdownTables). The insights
    template loads the same file so table-rendering + XSS-escape
    behavior stays consistent across both agents. #}
-<script src="{{ url_for('static', filename='js/agent-common.js') }}"></script>
+<script src="{{ static_v('js/agent-common.js') }}"></script>
 <style>
 /* MARSOUD-AGENT-UX-P75 - smart accountant chat redesign (front-end only) */
 #ag-root{gap:16px}
