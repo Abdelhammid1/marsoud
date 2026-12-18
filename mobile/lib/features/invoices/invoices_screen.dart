@@ -1,6 +1,6 @@
 // MARSOUD-MOBILE-INVOICES-01 — invoices & collection (batch 1).
 //
-// Approved prototype identity: emerald/navy, Cairo, summary card,
+// Approved prototype identity: emerald/navy, Rubik, summary card,
 // status chips, one clear primary action, guided empty states,
 // Material icons only (no emoji). Every card opens a real screen.
 // The recognition state is stated plainly: a sent invoice under
@@ -11,24 +11,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
+import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/invoices_repository.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
 
-String _money(Object? v, String? currency) {
-  final n = (v as num?)?.toDouble() ?? 0;
-  const labels = {
-    'SAR': 'ر.س',
-    'EGP': 'ج.م',
-    'AED': 'د.إ',
-    'USD': 'دولار',
-    'EUR': 'يورو',
-  };
-  final c = labels[currency] ?? (currency ?? '');
-  return '${n.toStringAsFixed(2)} $c'.trim();
-}
+String _money(Object? v, String? currency) =>
+    moneyAr(v, currency, alwaysDecimals: true);
 
 ({Color bg, Color fg}) _statusColors(Map<String, dynamic> inv) {
   if (inv['recognition_pending'] == true &&
@@ -49,7 +40,7 @@ String _money(Object? v, String? currency) {
 
 Widget _statusChip(Map<String, dynamic> inv) {
   final colors = _statusColors(inv);
-  var label = (inv['status_label_ar'] ?? '').toString();
+  var label = textOr(inv['status_label_ar'], 'حالة أخرى');
   final days = (inv['days_overdue'] as num?)?.toInt() ?? 0;
   if (inv['status'] == 'OVERDUE' && days > 0) {
     label = 'متأخرة $days يوم';
@@ -290,6 +281,15 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
         children: [
           _title('الفواتير',
               'متابعة الإصدار والتحصيل والترحيل. الفاتورة المرسلة لا تُرحّل محاسبيًا إلا عند أول دفعة.'),
+          FilledButton.icon(
+            onPressed: () => context.push(
+                widget.customerId == null
+                    ? '/invoices/new'
+                    : '/invoices/new?customer_id=${widget.customerId}'),
+            icon: const Icon(Icons.add),
+            label: const Text('فاتورة جديدة'),
+          ),
+          const SizedBox(height: 14),
           if (_error == null && !_loading) ...[
             _summaryCard(),
             const SizedBox(height: 14),
@@ -364,7 +364,7 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
               icon: Icons.receipt_long_outlined,
               title: 'لا توجد فواتير هنا بعد',
               subtitle: _filter == 'all'
-                  ? 'عند إصدار فاتورة من الويب ستظهر هنا فورًا، وتتابع تحصيلها من التطبيق.'
+                  ? 'أنشئ أول فاتورة من زر «فاتورة جديدة» وتابع تحصيلها من هنا.'
                   : 'لا توجد فواتير بهذه الحالة الآن. جرّب فلترًا آخر.',
               child: ModuleCard(
                 icon: Icons.people_outline,
@@ -378,8 +378,7 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
               _invoiceCard(inv),
               const SizedBox(height: 10),
             ],
-          const DeveloperFooter(),
-        ],
+                  ],
       ),
     );
   }
@@ -431,22 +430,100 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(label,
-                style: const TextStyle(
-                  color: BrandColors.slate500,
-                  fontSize: 12.5,
-                )),
-            Text(value,
+            Expanded(
+              child: Text(label,
+                  style: const TextStyle(
+                    color: BrandColors.slate500,
+                    fontSize: 12.5,
+                    height: 1.4,
+                  )),
+            ),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text(value,
+                  textAlign: TextAlign.end,
                 style: TextStyle(
                   color: BrandColors.navy900,
                   fontSize: bold ? 15 : 13,
                   fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
                 )),
+            ),
           ],
         ),
       );
+
+  String _paymentMethodAr(Object? raw) => switch ('$raw') {
+        'cash' => 'نقدي',
+        'bank' || 'bank_transfer' || 'transfer' => 'تحويل بنكي',
+        'card' => 'بطاقة',
+        'wallet' => 'محفظة إلكترونية',
+        'cheque' || 'check' => 'شيك',
+        'null' || '' => 'طريقة دفع مسجلة',
+        _ => textOr(raw, 'طريقة دفع مسجلة'),
+      };
+
+  Future<void> _sendDraft() async {
+    final inv = _inv;
+    final currency = (inv['currency'] ?? '').toString();
+    var emailCustomer = true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          scrollable: true,
+          title: const Text('تأكيد إرسال المسودة'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'إرسال فاتورة ${textOr(inv['number'])} إلى '
+                '${textOr(inv['customer_name'], 'العميل')} '
+                'بإجمالي ${_money(inv['total'], currency)}؟\n'
+                'لن تُرحّل محاسبيًا إلا عند أول دفعة.',
+                style: const TextStyle(height: 1.7),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('إرسال إشعار بالبريد للعميل'),
+                value: emailCustomer,
+                onChanged: (v) =>
+                    setDialog(() => emailCustomer = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('رجوع')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('تأكيد الإرسال')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final r = await ref.read(invoicesRepoProvider).sendDraft(
+            widget.invoiceId,
+            emailCustomer: emailCustomer,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(r['emailed'] == true
+            ? 'تم إرسال الفاتورة وإشعار العميل بالبريد.'
+            : 'تم إرسال الفاتورة.'),
+      ));
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(arabicErrorMessage(e))),
+      );
+    }
+  }
 
   Future<void> _recordPayment() async {
     final currency = (_inv['currency'] ?? '').toString();
@@ -469,7 +546,8 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
         builder: (sheetContext, setSheet) => Padding(
           padding: EdgeInsets.fromLTRB(
               18, 18, 18, MediaQuery.of(sheetContext).viewInsets.bottom + 18),
-          child: Column(
+          child: SingleChildScrollView(
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -496,13 +574,14 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
-                  labelText: 'المبلغ المستلم ($currency)',
+                  labelText: 'المبلغ المستلم (${currencyNameAr(currency)})',
                   prefixIcon: const Icon(Icons.payments_outlined),
                 ),
               ),
               const SizedBox(height: 12),
               if (methods.isNotEmpty)
                 DropdownButtonFormField<int>(
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'طريقة الدفع',
                     prefixIcon: Icon(Icons.account_balance_wallet_outlined),
@@ -573,6 +652,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
                 onPressed: () => Navigator.of(sheetContext).pop(true),
               ),
             ],
+            ),
           ),
         ),
       ),
@@ -607,6 +687,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
     final go = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('تأكيد تسجيل الدفعة'),
         content: Text(
           'تسجيل ${_money(amount, currency)} على فاتورة '
@@ -652,7 +733,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e is ApiException
-              ? e.message
+              ? e.userMessage
               : 'تعذّر تسجيل الدفعة. حاول مرة أخرى.'),
         ),
       );
@@ -725,7 +806,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
                       style: TextStyle(color: BrandColors.slate500)),
                 for (final it in items)
                   _row(
-                    '${it['description']} × ${it['quantity']}',
+                    '${textOr(it['description'], 'بند')} × ${it['quantity'] ?? 1}',
                     _money(it['line_total'], currency),
                   ),
                 const Divider(),
@@ -748,13 +829,21 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
               children: [
                 for (final p in payments)
                   _row(
-                    '${p['payment_date'] ?? '—'} · ${p['method'] ?? ''}',
+                    '${textOr(p['payment_date'], '—')} · ${_paymentMethodAr(p['method'])}',
                     _money(p['amount'], currency),
                   ),
               ],
             ),
           ),
           const SizedBox(height: 16),
+          if (inv['status'] == 'DRAFT') ...[
+            GradientButton(
+              label: 'إرسال هذه المسودة',
+              icon: Icons.send_outlined,
+              onPressed: _sendDraft,
+            ),
+            const SizedBox(height: 12),
+          ],
           if (inv['can_record_payment'] == true)
             GradientButton(
               label: inv['recognition_pending'] == true
@@ -768,7 +857,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
               icon: Icons.info_outline,
               title: 'لا يمكن تسجيل دفعة على هذه الفاتورة',
               subtitle:
-                  'الفاتورة مدفوعة بالكامل أو ملغاة أو مسودة لم تُرسل بعد.',
+                  'الفاتورة مدفوعة بالكامل أو ملغاة، أو ما زالت مسودة تحتاج الإرسال أولًا.',
               child: SizedBox.shrink(),
             ),
           const SizedBox(height: 14),
@@ -787,8 +876,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
             subtitle: 'قائمة فواتير الشركة وفلاترها',
             onTap: () => context.go('/invoices'),
           ),
-          const DeveloperFooter(),
-        ],
+                  ],
       ),
     );
   }

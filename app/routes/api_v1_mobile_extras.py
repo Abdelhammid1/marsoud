@@ -129,6 +129,7 @@ def _lead_activity_brief(a, attachments=None):
             a.type.icon if a.type else None,
         "subject": a.subject,
         "body": a.body,
+        "outcome": getattr(a, "outcome", None),
         "activity_date":
             a.activity_date.isoformat()
             if a.activity_date else None,
@@ -216,7 +217,15 @@ def lead_create():
     body = _body()
     client_name = (body.get("client_name") or "").strip()
     phone = (body.get("phone") or "").strip()
-    service_needed = (body.get("service_needed") or "").strip()
+    # Item 12: systems multi-select like the web form; service_needed
+    # is derived from it when not sent as free text.
+    from app.services.lead_options import (
+        parse_selected, parse_single, dumps_list)
+    _systems = parse_selected(
+        g.active_company.id, "system",
+        body.get("systems_needed") or [])
+    service_needed = (body.get("service_needed") or "").strip() \
+        or "، ".join(_systems)
     if not client_name or not phone or not service_needed:
         return _err(
             "الاسم والهاتف والخدمة حقول مطلوبة", 400,
@@ -288,7 +297,12 @@ def lead_create():
         try:
             campaign_id = int(raw_cid)
         except (TypeError, ValueError):
-            return _err("invalid_campaign_id", 400)
+            return _err("الحملة غير صحيحة", 400)
+        from app.models import Campaign
+        campaign = Campaign.query.filter_by(
+            id=campaign_id, company_id=g.active_company.id).first()
+        if not campaign:
+            return _err("الحملة غير موجودة في هذه الشركة", 400)
 
     next_meeting = _parse_dt(body.get("next_meeting"))
     from app.services.leads_automation import validate_whatsapp_username
@@ -297,6 +311,21 @@ def lead_create():
     if wa_err:
         return _err(wa_err, 400)
 
+    # Item 12: duplicate guard like the web (phone/email), explicit
+    # dup_ok confirmation required to proceed anyway.
+    if body.get("dup_ok") is not True:
+        from sqlalchemy import or_ as _or
+        _conds = [Lead.phone == phone]
+        if email:
+            _conds.append(Lead.email == email)
+        _dup = Lead.query.filter(
+            Lead.company_id == g.active_company.id,
+            Lead.deleted_at.is_(None), _or(*_conds)).first()
+        if _dup is not None:
+            return _err(
+                "يوجد عميل محتمل بنفس الهاتف أو البريد بالفعل",
+                409, {"code": "duplicate_lead",
+                      "duplicate": _lead_brief(_dup)})
     lead = Lead(
         company_id=g.active_company.id,
         number=next_number(g.active_company.id, "LEAD"),
@@ -315,6 +344,12 @@ def lead_create():
         sales_action_required=sales_action_required,
         expected_value=expected_value,
         campaign_id=campaign_id,
+        systems_needed=dumps_list(_systems),
+        industry=parse_single(g.active_company.id, "industry",
+                              body.get("industry")),
+        idea_stage=parse_single(g.active_company.id, "idea_stage",
+                                body.get("idea_stage")),
+        meeting_notes=(body.get("meeting_notes") or "").strip() or None,
         status=LeadStatus.NEW_LEAD,
     )
     db.session.add(lead); db.session.flush()
@@ -502,6 +537,10 @@ def lead_add_activity(lead_id):
     subject = (body.get("subject") or "").strip()[:255] or None
     body_text = (body.get("body") or body.get("details") or
                   "").strip() or None
+    from app.services.activity_outcomes import outcomes_for, suggest_status
+    outcome = (body.get("outcome") or "").strip() or None
+    if outcome and outcome not in outcomes_for(atype):
+        return _err("اختر نتيجة صحيحة لهذا النوع من النشاط", 400)
     when = _parse_dt(body.get("activity_date")) or datetime.utcnow()
     follow_up = _parse_dt(body.get("follow_up_date"))
     row = LeadActivity(
@@ -512,13 +551,20 @@ def lead_add_activity(lead_id):
         body=body_text,
         activity_date=when,
         follow_up_date=follow_up,
+        outcome=outcome,
         created_by_id=current_user.id,
     )
     db.session.add(row)
     db.session.commit()
+    suggested = suggest_status(atype, outcome, lead.status)
     return jsonify({
         "ok": True,
         "activity": _lead_activity_brief(row),
+        # Web parity: suggest, never auto-apply, a status change.
+        "status_suggestion": None if suggested is None else {
+            "status": suggested.name,
+            "label_ar": suggested.label_ar,
+        },
     }), 201
 
 
@@ -595,6 +641,707 @@ def _get_lead_or_404(lead_id):
             and not has_permission("leads.view_all")):
         return _err("forbidden", 403)
     return lead
+
+
+
+# ─── Lead actions parity (trial fixes) ───────────────────────────
+# MARSOUD-MOBILE-TRIAL-FIXES-01 (Abdelhamid 2026-12-18) — items
+# 9/12: every web lead-page action reachable from mobile, reusing
+# the same services as app/routes/leads.py (WhatsApp suggested
+# text + click logging, next-step, quick follow-up, edit/delete,
+# comments with @mentions, contacts, convert, link customer,
+# linked invoices) plus create-form options + duplicate check.
+
+def _lead_manage_or_error():
+    from app.services.permissions import has_permission
+    if not has_permission("leads.manage"):
+        return _err("ليست لديك صلاحية إدارة العملاء المحتملين", 403)
+    return None
+
+
+@leads_bp.route("/options", methods=["GET"])
+def lead_options():
+    from app.services.lead_options import active_labels
+    from app.models import LeadType, LeadSource
+    cid = g.active_company.id
+    campaigns = []
+    try:
+        from app.models import Campaign
+        rows = (Campaign.query.filter_by(company_id=cid)
+                .order_by(Campaign.id.desc()).limit(50).all())
+        campaigns = [{"id": c.id, "name": getattr(c, "name", str(c.id))}
+                     for c in rows]
+    except Exception:
+        campaigns = []
+    reps = []
+    try:
+        from app.models.user import user_companies
+        rows = db.session.execute(
+            user_companies.select().where(
+                user_companies.c.company_id == cid)).fetchall()
+        seen = set()
+        for r in rows:
+            if r.user_id in seen:
+                continue
+            seen.add(r.user_id)
+            u = db.session.get(User, r.user_id)
+            if u and u.is_active:
+                reps.append({"id": u.id,
+                             "name": getattr(u, "full_name", None)
+                             or getattr(u, "name", "")})
+    except Exception:
+        reps = []
+    return jsonify({
+        "systems": active_labels(cid, "system"),
+        "industries": active_labels(cid, "industry"),
+        "idea_stages": active_labels(cid, "idea_stage"),
+        "unqualified_reasons": active_labels(cid, "unqualified_reason"),
+        "lead_types": [{"code": m.name, "label_ar": m.label_ar}
+                       for m in LeadType],
+        "sources": [{"code": m.name, "label_ar": m.label_ar}
+                    for m in LeadSource],
+        "campaigns": campaigns,
+        "reps": reps,
+    })
+
+
+@leads_bp.route("/dup-check", methods=["GET"])
+def lead_dup_check():
+    phone = (request.args.get("phone") or "").strip()
+    email = (request.args.get("email") or "").strip().lower()
+    q = Lead.query.filter(
+        Lead.company_id == g.active_company.id,
+        Lead.deleted_at.is_(None))
+    from sqlalchemy import or_ as _or
+    conds = []
+    if phone:
+        conds.append(Lead.phone == phone)
+    if email:
+        conds.append(Lead.email == email)
+    if not conds:
+        return jsonify({"duplicates": []})
+    rows = q.filter(_or(*conds)).limit(5).all()
+    return jsonify({"duplicates": [_lead_brief(l) for l in rows]})
+
+
+@leads_bp.route("/<int:lead_id>/actions", methods=["GET"])
+def lead_actions(lead_id):
+    """Everything the web lead page shows around the lead: next
+    step, suggested WhatsApp text, contacts, comments, linked
+    customer + invoices."""
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    from app.routes.leads import _p11_next_step, _p17_wa_pack
+    activities = (LeadActivity.query.filter_by(lead_id=lead.id)
+                  .order_by(LeadActivity.activity_date.desc())
+                  .limit(100).all())
+    ns = _p11_next_step(lead, activities)
+    wa_kind, wa_text = _p17_wa_pack(lead, ns)
+    contacts = []
+    try:
+        from app.models import LeadContact as Contact
+        rows = (Contact.query.filter_by(lead_id=lead.id)
+                .order_by(Contact.id).all())
+        contacts = [{
+            "id": c.id, "name": c.name,
+            "role": getattr(c, "role", None),
+            "email": c.email, "phone": c.phone,
+            "is_primary": bool(getattr(c, "is_primary", False)),
+        } for c in rows]
+    except Exception:
+        contacts = []
+    comments = []
+    try:
+        from app.models.crm import LeadComment
+        rows = (LeadComment.query.filter_by(lead_id=lead.id)
+                .order_by(LeadComment.created_at.desc())
+                .limit(50).all())
+        comments = [{
+            "id": c.id,
+            "user": {"id": c.user_id,
+                     "name": getattr(c.user, "full_name", None)
+                     or getattr(c.user, "name", "") if c.user else ""},
+            "content": c.content,
+            "created_at": c.created_at.isoformat()
+            if c.created_at else None,
+        } for c in rows]
+    except Exception:
+        comments = []
+    invoices = []
+    if lead.converted_customer_id:
+        from app.models import Invoice
+        rows = (Invoice.query.filter_by(
+            company_id=lead.company_id,
+            customer_id=lead.converted_customer_id)
+            .order_by(Invoice.id.desc()).limit(20).all())
+        invoices = [{
+            "id": i.id, "number": i.number,
+            "status": i.status.value if i.status else None,
+            "total": float(i.total or 0),
+            "paid_amount": float(i.paid_amount or 0),
+            "remaining": float(i.balance or 0),
+            "currency": i.currency,
+        } for i in rows]
+    # Files centre (web P19) + activity outcomes + scheduled
+    # WhatsApp follow-ups, serialized for mobile.
+    from app.routes.leads import _P19_KINDS, _p19_files
+    from app.services.activity_outcomes import all_outcomes_json
+    from app.services.permissions import has_permission as _has_perm
+    p19 = _p19_files(lead)
+    file_kinds = []
+    for kind, cfg in _P19_KINDS.items():
+        items = []
+        for it in p19["by_kind"].get(kind, []):
+            doc = it["doc"]
+            status_label = dict(cfg["statuses"]).get(
+                it["status"], "بدون حالة" if it["status"] == "NA"
+                else it["status"])
+            items.append({
+                "id": doc.id, "kind": kind, "name": it["name"],
+                "status": it["status"],
+                "status_label_ar": status_label,
+                "note": it["note"],
+                "amount": (float(it["amount"])
+                           if it["amount"] is not None else None),
+                "url": _abs_doc_url(doc.file_path),
+                "mimetype": doc.mimetype,
+                "size_bytes": doc.size_bytes,
+                "created_at": (doc.created_at.isoformat()
+                               if doc.created_at else None),
+            })
+        sums = p19.get("sums", {}).get(kind) or {}
+        file_kinds.append({
+            "kind": kind, "label_ar": cfg["label"],
+            "one_ar": cfg["one"], "has_amount": bool(cfg["amount"]),
+            "statuses": [{"value": v, "label_ar": label}
+                         for v, label in cfg["statuses"]],
+            "items": items,
+            "total": float(sums.get("total") or 0),
+            "paid": float(sums.get("paid") or 0),
+        })
+    wa_followups = []
+    wa_templates = []
+    can_wa_followup = _has_perm("whatsapp.reply")
+    if can_wa_followup:
+        from app.models import WhatsAppFollowup, WhatsAppTemplate
+        rows = (WhatsAppFollowup.query.filter_by(
+            company_id=lead.company_id, lead_id=lead.id)
+            .order_by(WhatsAppFollowup.scheduled_at.desc())
+            .limit(20).all())
+        wa_followups = [{
+            "id": f.id,
+            "template_id": f.template_id,
+            "template_name": (f.template.name if f.template else None),
+            "scheduled_at": (f.scheduled_at.isoformat()
+                             if f.scheduled_at else None),
+            "status": f.status,
+            "status_label_ar": f.status_label_ar,
+        } for f in rows]
+        templates = (WhatsAppTemplate.query.filter_by(
+            company_id=lead.company_id, status="APPROVED")
+            .order_by(WhatsAppTemplate.name).all())
+        wa_templates = [{
+            "id": t.id, "name": t.name,
+            "title_ar": getattr(t, "title_ar", None) or t.name,
+            "category_label_ar": t.category_label_ar,
+            "variables": list(t.variables() or []),
+        } for t in templates]
+    return jsonify({
+        "files": file_kinds,
+        "can_manage_files": bool(
+            _has_perm("leads.view_all")
+            or lead.assigned_to_id == current_user.id),
+        "activity_outcomes": all_outcomes_json(),
+        "currency": g.active_company.base_currency,
+        "can_whatsapp_followup": can_wa_followup,
+        "whatsapp_followups": wa_followups,
+        "whatsapp_templates": wa_templates,
+        "next_step": None if ns is None else {
+            "level": ns["level"], "last_days": ns["last_days"],
+            "follow_up_days": ns["fu_days"],
+            "follow_up_overdue": ns["fu_overdue"],
+            "follow_up_date": ns["fu"].isoformat() if ns["fu"] else None,
+            "meeting": ns["meeting"].isoformat() if ns["meeting"] else None,
+        },
+        "whatsapp_suggestion": (
+            {"kind": wa_kind, "text": wa_text} if wa_text else None),
+        "contacts": contacts,
+        "comments": comments,
+        "linked_customer_id": lead.converted_customer_id,
+        "is_converted": bool(lead.is_converted),
+        "invoices": invoices,
+        "systems": lead.systems_list or [],
+        "industry": lead.industry,
+        "idea_stage": lead.idea_stage,
+    })
+
+
+@leads_bp.route("/<int:lead_id>/files/<kind>", methods=["POST"])
+def lead_file_upload(lead_id, kind):
+    """Web files-centre upload parity (P19)."""
+    denied = _lead_manage_or_error()
+    if denied:
+        return denied
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    from app.routes.leads import _P19_KINDS, _p19_parse_amount
+    if kind not in _P19_KINDS:
+        return _err("نوع الملف غير معروف", 400)
+    file_storage = request.files.get("file")
+    if file_storage is None or not file_storage.filename:
+        return _err("اختر ملفًا أولًا", 400)
+    from app.services.opsflow_extras import save_document, DocumentError
+    from app.models import DocumentSourceType, DocumentVisibility
+    from app.models.crm import LeadQuotationMeta
+    try:
+        doc = save_document(
+            company_id=lead.company_id,
+            source_type=DocumentSourceType.LEAD,
+            source_id=lead.id,
+            file_storage=file_storage,
+            visibility=DocumentVisibility.INTERNAL,
+            uploaded_by_id=current_user.id,
+            name=f"{kind}: {file_storage.filename}",
+        )
+    except DocumentError as e:
+        return _err(str(e), 400)
+    if kind == "quotation":
+        lead.quotation_path = doc.file_path
+    elif kind == "contract":
+        lead.contract_path = doc.file_path
+    cfg = _P19_KINDS[kind]
+    codes = [c for c, _ in cfg["statuses"]]
+    status = (request.form.get("status") or "").strip()
+    if status not in codes:
+        status = codes[0] if codes else "NA"
+    db.session.add(LeadQuotationMeta(
+        company_id=lead.company_id, lead_id=lead.id,
+        document_id=doc.id, status=status,
+        note=((request.form.get("note") or "").strip()[:500] or None),
+        amount=(_p19_parse_amount(request.form.get("amount"))
+                if cfg["amount"] else None)))
+    db.session.commit()
+    return jsonify({"ok": True, "file": {
+        "id": doc.id, "kind": kind,
+        "name": file_storage.filename,
+        "url": _abs_doc_url(doc.file_path),
+    }}), 201
+
+
+@leads_bp.route("/<int:lead_id>/files/<int:doc_id>", methods=["PUT", "PATCH"])
+def lead_file_update(lead_id, doc_id):
+    """Web files-centre edit parity: status / amount / note."""
+    denied = _lead_manage_or_error()
+    if denied:
+        return denied
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    from app.services.permissions import has_permission
+    if not (has_permission("leads.view_all")
+            or lead.assigned_to_id == current_user.id):
+        return _err("غير مسموح بتعديل ملفات هذا العميل", 403)
+    from app.models.opsflow_extras import Document
+    from app.models.crm import LeadQuotationMeta
+    from app.routes.leads import _P19_KINDS, _p19_parse_amount
+    doc = Document.query.filter_by(
+        id=doc_id, company_id=lead.company_id,
+        source_type="LEAD", source_id=lead.id).first()
+    if doc is None:
+        return _err("الملف غير موجود", 404)
+    pre, sep, _rest = (doc.name or "").partition(":")
+    kind = pre.strip() if sep and pre.strip() in _P19_KINDS else "other"
+    cfg = _P19_KINDS[kind]
+    body = _body()
+    meta = LeadQuotationMeta.query.filter_by(document_id=doc.id).first()
+    if meta is None:
+        meta = LeadQuotationMeta(
+            company_id=lead.company_id, lead_id=lead.id,
+            document_id=doc.id,
+            status=("SENT" if kind == "quotation" else "NA"))
+        db.session.add(meta)
+    if "status" in body:
+        status = (body.get("status") or "").strip()
+        if status not in [c for c, _ in cfg["statuses"]]:
+            return _err("حالة غير معروفة", 400)
+        meta.status = status
+    if "amount" in body and cfg["amount"]:
+        raw = body.get("amount")
+        meta.amount = _p19_parse_amount(
+            "" if raw is None else str(raw))
+    if "note" in body:
+        meta.note = (body.get("note") or "").strip()[:500] or None
+    meta.updated_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+@leads_bp.route("/<int:lead_id>/whatsapp-followups", methods=["POST"])
+def lead_whatsapp_followup_create(lead_id):
+    """Schedule a WhatsApp template follow-up like the web lead
+    page. External send is future/scheduled, so explicit confirm
+    is required; nothing is sent by this call itself."""
+    from app.services.permissions import has_permission
+    if not has_permission("whatsapp.reply"):
+        return _err("ليست لديك صلاحية متابعات واتساب", 403)
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    body = _body()
+    if body.get("confirm") is not True:
+        return _err("يلزم تأكيد صريح قبل جدولة رسالة واتساب", 400,
+                    {"code": "confirmation_required"})
+    from app.models import WhatsAppTemplate
+    try:
+        template_id = int(body.get("template_id") or 0)
+    except (TypeError, ValueError):
+        template_id = 0
+    template = WhatsAppTemplate.query.filter_by(
+        id=template_id, company_id=lead.company_id).first()
+    if template is None:
+        return _err("اختر قالبًا معتمدًا للمتابعة", 400)
+    when = _parse_dt(body.get("scheduled_at"))
+    if when is None:
+        return _err("اختر موعد إرسال المتابعة", 400)
+    params = body.get("params") or []
+    if not isinstance(params, list):
+        return _err("متغيرات القالب غير صحيحة", 400)
+    params = [str(x) for x in params if str(x).strip()] or None
+    import uuid
+    from app.services import whatsapp_automation as auto
+    from app.services.whatsapp_inbox import WhatsAppError
+    try:
+        row, _created = auto.schedule_followup(
+            lead.company_id, template, when,
+            dedupe_key=f"manual:{uuid.uuid4().hex}",
+            lead=lead, params=params, source="manual",
+            actor_id=current_user.id,
+            respect_work_hours=body.get("respect_work_hours") is not False)
+    except WhatsAppError as e:
+        return _err(str(e), 400)
+    db.session.commit()
+    return jsonify({"ok": True, "followup": {
+        "id": row.id, "status": row.status,
+        "status_label_ar": row.status_label_ar,
+        "scheduled_at": row.scheduled_at.isoformat(),
+    }}), 201
+
+
+@leads_bp.route(
+    "/<int:lead_id>/whatsapp-followups/<int:followup_id>/cancel",
+    methods=["POST"])
+def lead_whatsapp_followup_cancel(lead_id, followup_id):
+    from app.services.permissions import has_permission
+    if not has_permission("whatsapp.reply"):
+        return _err("ليست لديك صلاحية متابعات واتساب", 403)
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    body = _body()
+    if body.get("confirm") is not True:
+        return _err("يلزم تأكيد صريح قبل إلغاء المتابعة", 400,
+                    {"code": "confirmation_required"})
+    from app.models import WhatsAppFollowup
+    row = WhatsAppFollowup.query.filter_by(
+        id=followup_id, company_id=lead.company_id,
+        lead_id=lead.id).first()
+    if row is None:
+        return _err("المتابعة غير موجودة", 404)
+    from app.services import whatsapp_automation as auto
+    auto.cancel_followup(row, reason="manual",
+                         actor_id=current_user.id)
+    db.session.commit()
+    return jsonify({"ok": True, "status": row.status,
+                    "status_label_ar": row.status_label_ar})
+
+
+@leads_bp.route("/<int:lead_id>/whatsapp-click", methods=["POST"])
+def lead_whatsapp_click(lead_id):
+    denied = _lead_manage_or_error()
+    if denied:
+        return denied
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    from app.models.crm_expansion import LeadActivityType as _T
+    body = _body()
+    wa_text = (body.get("wa_text") or "").strip()
+    wa_kind = (body.get("wa_kind") or "").strip()
+    status_changed = False
+    if lead.status == LeadStatus.NEW_LEAD and not lead.is_converted:
+        from app.services.crm import change_lead_status, CRMError
+        try:
+            change_lead_status(
+                lead, LeadStatus.CONTACTED.name,
+                changed_by_id=current_user.id,
+                note="تم التواصل عبر واتساب من التطبيق")
+            status_changed = True
+        except CRMError:
+            pass
+    subject = (f"واتساب ({wa_kind}) — إرسال عرض للنظام"
+               if wa_kind else "إرسال عرض للنظام عبر واتساب")
+    lines = ["تم إرسال عرض للنظام عبر واتساب من التطبيق."]
+    if wa_text:
+        lines += ["", "نص الرسالة:", wa_text]
+    act = LeadActivity(
+        company_id=lead.company_id, lead_id=lead.id,
+        type=_T.WHATSAPP, subject=subject, body="\n".join(lines),
+        activity_date=datetime.utcnow(), outcome="تم الإرسال",
+        created_by_id=current_user.id)
+    db.session.add(act)
+    db.session.commit()
+    return jsonify({"ok": True, "status_changed": status_changed,
+                    "lead": _lead_brief(lead)})
+
+
+@leads_bp.route("/<int:lead_id>/followup", methods=["POST"])
+def lead_followup(lead_id):
+    denied = _lead_manage_or_error()
+    if denied:
+        return denied
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    body = _body()
+    when = _parse_dt(body.get("follow_up_date"))
+    if when is None:
+        days = body.get("days")
+        try:
+            days = int(days)
+        except (TypeError, ValueError):
+            return _err("اختر موعد المتابعة", 400)
+        when = datetime.utcnow() + timedelta(days=days)
+        when = when.replace(hour=10, minute=0, second=0, microsecond=0)
+    latest = (LeadActivity.query.filter_by(lead_id=lead.id)
+              .order_by(LeadActivity.activity_date.desc()).first())
+    if latest is None:
+        latest = LeadActivity(
+            company_id=lead.company_id, lead_id=lead.id,
+            type=LeadActivityType.NOTE,
+            subject="متابعة مجدولة من التطبيق",
+            activity_date=datetime.utcnow(),
+            created_by_id=current_user.id)
+        db.session.add(latest)
+    latest.follow_up_date = when
+    db.session.commit()
+    return jsonify({"ok": True,
+                    "follow_up_date": when.isoformat()})
+
+
+@leads_bp.route("/<int:lead_id>", methods=["PUT", "PATCH"])
+def lead_update(lead_id):
+    denied = _lead_manage_or_error()
+    if denied:
+        return denied
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    body = _body()
+    from app.services.leads_automation import validate_whatsapp_username
+    if "whatsapp_username" in body:
+        wa_user, wa_err = validate_whatsapp_username(
+            body.get("whatsapp_username"))
+        if wa_err:
+            return _err(wa_err, 400)
+        lead.whatsapp_username = wa_user
+    for field in ("client_name", "phone", "email", "service_needed",
+                  "notes", "request_description",
+                  "sales_action_required", "meeting_notes",
+                  "industry", "idea_stage"):
+        if field in body:
+            v = (body.get(field) or "").strip() or None
+            setattr(lead, field, v)
+    if "expected_value" in body:
+        try:
+            lead.expected_value = (
+                float(body["expected_value"])
+                if body["expected_value"] not in (None, "") else None)
+        except (TypeError, ValueError):
+            return _err("القيمة المتوقعة غير صحيحة", 400)
+    if "next_meeting" in body:
+        lead.next_meeting = _parse_dt(body.get("next_meeting"))
+    if "assigned_to_id" in body and body["assigned_to_id"]:
+        lead.assigned_to_id = int(body["assigned_to_id"])
+    if "systems_needed" in body:
+        from app.services.lead_options import parse_selected, dumps_list
+        systems = parse_selected(
+            lead.company_id, "system", body.get("systems_needed") or [],
+            keep=lead.systems_list or [])
+        lead.systems_needed = dumps_list(systems)
+        if systems:
+            lead.service_needed = "، ".join(systems)[:200]
+    if not lead.client_name or not lead.phone:
+        db.session.rollback()
+        return _err("الاسم والهاتف مطلوبان", 400)
+    db.session.commit()
+    return jsonify({"ok": True, "lead": _lead_brief(lead)})
+
+
+@leads_bp.route("/<int:lead_id>", methods=["DELETE"])
+def lead_delete(lead_id):
+    denied = _lead_manage_or_error()
+    if denied:
+        return denied
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    body = _body()
+    if body.get("confirm") is not True:
+        return _err("يلزم تأكيد صريح قبل حذف العميل المحتمل", 400,
+                    {"code": "confirmation_required",
+                     "summary": f"حذف العميل المحتمل «{lead.client_name}»"})
+    if lead.is_converted:
+        return _err("لا يمكن حذف عميل محتمل تم تحويله بالفعل", 422)
+    lead.deleted_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify({"ok": True, "message": "تم حذف العميل المحتمل."})
+
+
+@leads_bp.route("/<int:lead_id>/comments", methods=["POST"])
+def lead_comment_add(lead_id):
+    denied = _lead_manage_or_error()
+    if denied:
+        return denied
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    body = _body()
+    content = (body.get("content") or "").strip()
+    if not content:
+        return _err("اكتب التعليق أولًا", 400)
+    from app.models.crm import LeadComment
+    c = LeadComment(lead_id=lead.id, company_id=lead.company_id,
+                    user_id=current_user.id, content=content)
+    db.session.add(c)
+    db.session.commit()
+    try:
+        from app.services.mentions import parse_mention_ids, notify_mentions
+        mids = parse_mention_ids(content)
+        if mids:
+            notify_mentions(
+                actor_user_id=current_user.id,
+                mentioned_user_ids=mids,
+                company_id=lead.company_id,
+                entity_kind="lead",
+                entity_label=f"عميل محتمل: {lead.client_name}",
+                link_url=f"/leads/{lead.id}",
+                snippet=content[:200])
+    except Exception:
+        db.session.rollback()
+    return jsonify({"ok": True, "comment": {"id": c.id}}), 201
+
+
+@leads_bp.route("/<int:lead_id>/contacts", methods=["POST"])
+def lead_contact_add(lead_id):
+    denied = _lead_manage_or_error()
+    if denied:
+        return denied
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    body = _body()
+    name = (body.get("name") or "").strip()
+    if not name:
+        return _err("اسم جهة الاتصال مطلوب", 400)
+    from app.models import LeadContact as Contact
+    c = Contact(
+        company_id=lead.company_id, lead_id=lead.id, name=name,
+        role=(body.get("role") or "").strip() or None,
+        email=(body.get("email") or "").strip() or None,
+        phone=(body.get("phone") or "").strip() or None,
+        is_primary=bool(body.get("is_primary")))
+    db.session.add(c)
+    db.session.commit()
+    return jsonify({"ok": True, "contact": {"id": c.id}}), 201
+
+
+@leads_bp.route("/<int:lead_id>/contacts/<int:contact_id>",
+                methods=["DELETE"])
+def lead_contact_delete(lead_id, contact_id):
+    denied = _lead_manage_or_error()
+    if denied:
+        return denied
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    from app.models import LeadContact as Contact
+    c = Contact.query.filter_by(
+        id=contact_id, lead_id=lead.id,
+        company_id=lead.company_id).first()
+    if not c:
+        return _err("contact not found", 404)
+    db.session.delete(c)
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+@leads_bp.route("/<int:lead_id>/convert", methods=["POST"])
+def lead_convert(lead_id):
+    denied = _lead_manage_or_error()
+    if denied:
+        return denied
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    if lead.status != LeadStatus.WON:
+        return _err("لا يمكن التحويل قبل الوصول لحالة (ربحناها)", 422)
+    if lead.is_converted:
+        return _err("تم تحويل هذا العميل المحتمل مسبقًا", 422)
+    body = _body()
+    if body.get("confirm") is not True:
+        return _err("يلزم تأكيد صريح قبل التحويل لمشروع", 400,
+                    {"code": "confirmation_required",
+                     "summary": f"تحويل «{lead.client_name}» إلى مشروع"})
+    from app.services.crm import convert_lead_to_project, CRMError
+    try:
+        project = convert_lead_to_project(
+            lead,
+            project_name=(body.get("project_name") or "").strip()
+            or f"مشروع: {lead.service_needed} — {lead.client_name}",
+            project_type=(body.get("project_type") or "").strip()
+            or (lead.service_needed or ""),
+            manager_id=int(body.get("manager_id") or current_user.id),
+            start_date=(_parse_dt(body.get("start_date"))
+                        or datetime.utcnow()).date(),
+            end_date=(_parse_dt(body.get("end_date"))
+                      or (datetime.utcnow()
+                          + timedelta(days=30))).date(),
+            created_by_id=current_user.id,
+            customer_id=lead.converted_customer_id or None)
+    except (CRMError, ValueError, TypeError) as e:
+        db.session.rollback()
+        return _err(str(e), 400)
+    return jsonify({"ok": True,
+                    "project": {"id": project.id,
+                                "name": project.name}})
+
+
+@leads_bp.route("/<int:lead_id>/link-customer", methods=["POST"])
+def lead_link_customer(lead_id):
+    denied = _lead_manage_or_error()
+    if denied:
+        return denied
+    lead = _get_lead_or_404(lead_id)
+    if not isinstance(lead, Lead):
+        return lead
+    body = _body()
+    from app.models import Customer
+    cid = body.get("customer_id")
+    if cid in (None, "", 0):
+        lead.converted_customer_id = None
+        db.session.commit()
+        return jsonify({"ok": True, "linked_customer_id": None})
+    customer = Customer.query.filter_by(
+        id=int(cid), company_id=lead.company_id).first()
+    if not customer:
+        return _err("customer not found", 404)
+    lead.converted_customer_id = customer.id
+    db.session.commit()
+    return jsonify({"ok": True,
+                    "linked_customer_id": customer.id})
+
 
 
 # ══════════════════════════════════════════════════════════════════════

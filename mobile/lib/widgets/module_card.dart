@@ -102,25 +102,19 @@ class ModuleCard extends StatelessWidget {
   }
 }
 
-/// Developer footer — «تطوير منصتي». The word منصتي opens the
-/// tracked Manasety-for-business link supplied by the owner at
-/// build time (Env.manasetyBusinessUrl). Until he supplies it the
-/// tap explains honestly instead of opening an invented URL.
+/// MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 17) — developer
+/// footer «تطوير منصتي» with the real Manasety logo. Shown ONLY in
+/// the side drawer and the More screen. The logo + word open the
+/// tracked Manasety-for-business link (Env.manasetyBusinessUrl,
+/// verbatim from the owner).
 class DeveloperFooter extends StatelessWidget {
   const DeveloperFooter({super.key});
 
   Future<void> _open(BuildContext context) async {
     final url = Env.manasetyBusinessUrl.trim();
-    if (url.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('رابط منصتي للأعمال سيُفعّل قريبًا.'),
-        ),
-      );
-      return;
-    }
     final uri = Uri.tryParse(url);
-    if (uri == null || !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+    if (uri == null ||
+        !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('تعذّر فتح رابط منصتي.')),
@@ -132,32 +126,38 @@ class DeveloperFooter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 18),
+      padding: const EdgeInsets.symmetric(vertical: 14),
       child: Center(
-        child: Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            const Text('تطوير ',
-                style: TextStyle(
-                  color: BrandColors.slate500,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                )),
-            InkWell(
-              onTap: () => _open(context),
-              borderRadius: BorderRadius.circular(6),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-                child: Text('منصتي',
+        child: InkWell(
+          onTap: () => _open(context),
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('تطوير',
                     style: TextStyle(
-                      color: BrandColors.emerald700,
+                      color: BrandColors.slate500,
                       fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      decoration: TextDecoration.underline,
+                      fontWeight: FontWeight.w600,
                     )),
-              ),
+                const SizedBox(width: 8),
+                Image.asset(
+                  'assets/images/manasety-logo.png',
+                  height: 30,
+                  fit: BoxFit.contain,
+                  semanticLabel: 'منصتي',
+                  errorBuilder: (_, __, ___) => const Text('منصتي',
+                      style: TextStyle(
+                        color: BrandColors.emerald700,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      )),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

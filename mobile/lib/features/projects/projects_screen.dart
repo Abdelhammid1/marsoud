@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
 
 final _projectsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
@@ -21,7 +22,7 @@ class ProjectsScreen extends ConsumerWidget {
       error: (e, _) => Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(e is ApiException ? e.message : e.toString()),
+          child: Text(arabicErrorMessage(e)),
         ),
       ),
       data: (data) {
@@ -109,7 +110,7 @@ class _ProjectRow extends StatelessWidget {
                       style: const TextStyle(
                         color: BrandColors.emerald700,
                         fontWeight: FontWeight.w800,
-                        fontFamily: 'monospace',
+                        fontFamily: 'Rubik',
                         fontSize: 13,
                       )),
                   const SizedBox(width: 10),
@@ -146,7 +147,7 @@ class _ProjectRow extends StatelessWidget {
                         style: const TextStyle(
                           color: BrandColors.slate500,
                           fontSize: 11,
-                          fontFamily: 'monospace',
+                          fontFamily: 'Rubik',
                         )),
                   ],
                 ],
@@ -173,7 +174,7 @@ class _ProjectRow extends StatelessWidget {
       case 'CLOSED':
         return StatusBadge.approved('مُغلق');
       default:
-        return StatusBadge.draft(s);
+        return StatusBadge.draft(enumLabelAr(s));
     }
   }
 }

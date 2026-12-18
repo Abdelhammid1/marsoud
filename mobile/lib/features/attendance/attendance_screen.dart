@@ -175,7 +175,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
       ));
       ref.invalidate(_attendanceProvider);
     } on ApiException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      messenger.showSnackBar(SnackBar(content: Text(e.userMessage)));
     } catch (e) {
       // MARSOUD-MOBILE-SHIP-READY-01 (M9) — used to only catch
       // ApiException. A TimeoutException or a TypeError from bad
@@ -198,7 +198,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
       error: (e, _) => Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(e is ApiException ? e.message : e.toString()),
+          child: Text(arabicErrorMessage(e)),
         ),
       ),
       data: (data) {
@@ -289,7 +289,7 @@ class _TodayCard extends StatelessWidget {
                 style: const TextStyle(
                   color: BrandColors.slate500,
                   fontSize: 12,
-                  fontFamily: 'monospace',
+                  fontFamily: 'Rubik',
                 ),
               ),
             ],
@@ -423,7 +423,7 @@ class _MetricTile extends StatelessWidget {
             style: TextStyle(
               color: color,
               fontWeight: FontWeight.w800,
-              fontFamily: 'monospace',
+              fontFamily: 'Rubik',
               fontSize: 18,
             ),
           ),
@@ -477,7 +477,7 @@ class _MonthlyCard extends StatelessWidget {
                 style: const TextStyle(
                   color: BrandColors.slate500,
                   fontSize: 12,
-                  fontFamily: 'monospace',
+                  fontFamily: 'Rubik',
                 ),
               ),
             ],
@@ -530,7 +530,7 @@ class _CheckinRow extends StatelessWidget {
                   date,
                   style: const TextStyle(
                     color: BrandColors.navy900,
-                    fontFamily: 'monospace',
+                    fontFamily: 'Rubik',
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -562,7 +562,7 @@ class _CheckinRow extends StatelessWidget {
                 style: const TextStyle(
                   color: BrandColors.emerald700,
                   fontWeight: FontWeight.w800,
-                  fontFamily: 'monospace',
+                  fontFamily: 'Rubik',
                   fontSize: 12,
                 ),
               ),
@@ -594,7 +594,7 @@ class _Chip extends StatelessWidget {
           label,
           style: TextStyle(
             color: color,
-            fontFamily: 'monospace',
+            fontFamily: 'Rubik',
             fontSize: 12,
             fontWeight: FontWeight.w600,
           ),

@@ -22,6 +22,7 @@ import '../../data/auth_state.dart';
 import '../../data/capabilities.dart';
 import '../../data/crm_repository.dart';
 import '../../data/mobile_extras_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/section_card.dart';
 
@@ -69,6 +70,10 @@ final _crmCounts = FutureProvider.autoDispose<Map<String, int>>((ref) async {
   return {'leads': leads, 'customers': customers};
 });
 
+final _customerOptionsProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>>(
+        (ref) => ref.watch(crmRepoProvider).customerOptions());
+
 class CrmScreen extends ConsumerWidget {
   const CrmScreen({super.key});
   @override
@@ -106,7 +111,7 @@ class CrmScreen extends ConsumerWidget {
         subtitle: 'مواعيد العملاء والمتابعات القادمة',
         onTap: () => context.go('/meetings'),
       ),
-      const DeveloperFooter(),
+
     ]);
   }
 }
@@ -138,6 +143,17 @@ class _CustomersState extends ConsumerState<CustomersScreen> {
         onSubmitted: (v) => setState(() => _q = v.trim()),
         textInputAction: TextInputAction.search,
       ),
+      const SizedBox(height: 12),
+      FilledButton.icon(
+        onPressed: () async {
+          final saved = await _openCustomerForm(context);
+          if (saved == true && mounted) {
+            ref.invalidate(_customersProvider(_q));
+          }
+        },
+        icon: const Icon(Icons.person_add_alt_1),
+        label: const Text('عميل جديد'),
+      ),
       const SizedBox(height: 14),
       async.when(
         loading: () => const Padding(
@@ -162,30 +178,27 @@ class _CustomersState extends ConsumerState<CustomersScreen> {
                   ?.cast<Map<String, dynamic>>() ??
               const [];
           if (rows.isEmpty) {
-            return const SectionCard(
+            return SectionCard(
               icon: Icons.people_outline,
               title: 'لا يوجد عملاء بعد',
               subtitle:
-                  'عند تحويل عميل محتمل إلى عميل أو إضافة عميل من الويب سيظهر هنا فورًا.',
-              child: SizedBox.shrink(),
+                  'أضف أول عميل من هنا، أو حوّل عميلًا محتملًا ربحته إلى عميل فعلي.',
+              child: FilledButton.icon(
+                onPressed: () async {
+                  final saved = await _openCustomerForm(context);
+                  if (saved == true && mounted) {
+                    ref.invalidate(_customersProvider(_q));
+                  }
+                },
+                icon: const Icon(Icons.person_add_alt_1),
+                label: const Text('إضافة أول عميل'),
+              ),
             );
           }
           return Column(
             children: [
               for (final c in rows) ...[
-                ModuleCard(
-                  icon: Icons.person_outline,
-                  title: (c['name'] ?? '').toString(),
-                  subtitle: [
-                    if ((c['contact_person'] ?? '').toString().isNotEmpty)
-                      c['contact_person'],
-                    if ((c['phone'] ?? '').toString().isNotEmpty)
-                      c['phone'],
-                    'الرصيد: ${(c['balance'] as num?)?.toStringAsFixed(2) ?? '0.00'}',
-                  ].join(' · '),
-                  onTap: () =>
-                      context.push('/customers/${c['id']}'),
-                ),
+                _CustomerCard(customer: c),
                 _gap(),
               ],
             ],
@@ -203,13 +216,14 @@ final _customerProvider = FutureProvider.autoDispose
 class CustomerDetailScreen extends ConsumerWidget {
   final int customerId;
   const CustomerDetailScreen({super.key, required this.customerId});
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(_customerProvider(customerId));
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (e, _) => _page([
-        _title('العميل', 'تعذّر تحميل بيانات العميل.'),
+        _title('العميل', arabicErrorMessage(e)),
         ModuleCard(
           icon: Icons.people_outline,
           title: 'رجوع إلى العملاء',
@@ -219,10 +233,13 @@ class CustomerDetailScreen extends ConsumerWidget {
       ]),
       data: (m) {
         final c = (m['customer'] as Map?)?.cast<String, dynamic>() ??
-            const {};
-        final phone = (c['phone'] ?? '').toString();
-        final email = (c['email'] ?? '').toString();
-        final waUser = (c['whatsapp_username'] ?? '').toString();
+            const <String, dynamic>{};
+        final phone = textOr(c['phone'], '');
+        final email = textOr(c['email'], '');
+        final waUser = textOr(c['whatsapp_username'], '');
+        final balance = (c['balance'] as num?)?.toDouble() ?? 0;
+        final active = c['is_active'] != false;
+
         Future<void> open(String url) async {
           final uri = Uri.tryParse(url);
           if (uri != null) {
@@ -230,90 +247,634 @@ class CustomerDetailScreen extends ConsumerWidget {
           }
         }
 
-        Widget row(String label, Object? value) => Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
+        Future<void> edit() async {
+          final saved = await _openCustomerForm(context, initial: c);
+          if (saved == true) {
+            ref.invalidate(_customerProvider(customerId));
+          }
+        }
+
+        Future<void> deleteCustomer() async {
+          final ok = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              scrollable: true,
+              title: const Text('حذف العميل'),
+              content: Text(
+                'حذف «${textOr(c['name'], 'هذا العميل')}»؟\n'
+                'إذا كان له فواتير أو رصيد سيُعطَّل بدل الحذف النهائي '
+                'حفاظًا على القيود المحاسبية.',
+                style: const TextStyle(height: 1.7),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('إلغاء'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  style: FilledButton.styleFrom(
+                      backgroundColor: BrandColors.red700),
+                  child: const Text('تأكيد الحذف'),
+                ),
+              ],
+            ),
+          );
+          if (ok != true || !context.mounted) return;
+          try {
+            final r =
+                await ref.read(crmRepoProvider).deleteCustomer(customerId);
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(textOr(r['message'], 'تم حذف العميل.')),
+            ));
+            context.go('/customers');
+          } catch (e) {
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(arabicErrorMessage(e)),
+              backgroundColor: Colors.red.shade600,
+            ));
+          }
+        }
+
+        Widget infoRow(IconData icon, String label, Object? value) =>
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    width: 110,
-                    child: Text(label,
-                        style: const TextStyle(
-                          color: BrandColors.slate500,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                        )),
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: BrandColors.emerald50,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(icon,
+                        size: 17, color: BrandColors.emerald700),
                   ),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: Text(
-                        (value ?? '').toString().isEmpty
-                            ? '—'
-                            : value.toString(),
-                        style: const TextStyle(
-                          color: BrandColors.navy900,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        )),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(label,
+                            style: const TextStyle(
+                                color: BrandColors.slate500,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 2),
+                        Text(textOr(value),
+                            style: const TextStyle(
+                                color: BrandColors.navy900,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                height: 1.5)),
+                      ],
+                    ),
                   ),
                 ],
               ),
             );
+
+        Widget action(IconData icon, String label, VoidCallback? onTap) =>
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: onTap,
+                icon: Icon(icon, size: 18),
+                label: Text(label),
+              ),
+            );
+
         return _page([
-          _title((c['name'] ?? 'عميل').toString(),
-              'بيانات العميل ورصيده الحالي في شركتك.'),
-          SectionCard(
-            icon: Icons.person_outline,
-            title: 'بيانات التواصل',
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: [BrandColors.navy900, BrandColors.emerald700],
+              ),
+              borderRadius: BorderRadius.circular(22),
+            ),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                row('جهة الاتصال', c['contact_person']),
-                row('الهاتف', phone),
-                row('البريد', email),
-                row('واتساب', waUser.isEmpty ? null : '@$waUser'),
-                row('العنوان', c['address']),
-                row('الرقم الضريبي', c['tax_number']),
-                row('الرصيد الحالي',
-                    (c['balance'] as num?)?.toStringAsFixed(2)),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    CircleAvatar(
+                      radius: 27,
+                      backgroundColor:
+                          Colors.white.withValues(alpha: 0.16),
+                      child: Text(
+                        textOr(c['name'], '؟').characters.first,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(textOr(c['name'], 'عميل'),
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 3),
+                          Text(
+                            active ? 'عميل نشط' : 'عميل معطّل',
+                            style: TextStyle(
+                                color: Colors.white
+                                    .withValues(alpha: 0.82),
+                                fontSize: 12.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'تعديل العميل',
+                      onPressed: edit,
+                      icon: const Icon(Icons.edit_outlined,
+                          color: Colors.white),
+                    ),
+                    IconButton(
+                      tooltip: 'حذف العميل',
+                      onPressed: deleteCustomer,
+                      icon: const Icon(Icons.delete_outline,
+                          color: Colors.white),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Text('الرصيد الحالي',
+                    style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.78),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700)),
+                const SizedBox(height: 3),
+                Text(moneyAr(balance, c['currency'],
+                        alwaysDecimals: true),
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800)),
+                Text(
+                  balance > 0.005
+                      ? 'مبلغ مستحق على العميل'
+                      : balance < -0.005
+                          ? 'رصيد دائن لصالح العميل'
+                          : 'لا يوجد رصيد مستحق',
+                  style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.82),
+                      fontSize: 12),
+                ),
               ],
             ),
           ),
           const SizedBox(height: 14),
-          if (phone.isNotEmpty) ...[
-            ModuleCard(
-              icon: Icons.call_outlined,
-              title: 'اتصال بالعميل',
-              subtitle: phone,
-              onTap: () => open('tel:$phone'),
+          Row(
+            children: [
+              action(Icons.call_outlined, 'اتصال',
+                  phone.isEmpty ? null : () => open('tel:$phone')),
+              const SizedBox(width: 8),
+              action(
+                Icons.chat_bubble_outline,
+                'واتساب',
+                (waUser.isEmpty && phone.isEmpty)
+                    ? null
+                    : () => open(waUser.isNotEmpty
+                        ? 'https://wa.me/$waUser'
+                        : 'https://wa.me/${phone.replaceAll(RegExp(r'[^0-9]'), '')}'),
+              ),
+              const SizedBox(width: 8),
+              action(Icons.email_outlined, 'بريد',
+                  email.isEmpty ? null : () => open('mailto:$email')),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SectionCard(
+            icon: Icons.contact_page_outlined,
+            title: 'بيانات العميل',
+            child: Column(
+              children: [
+                infoRow(Icons.person_outline, 'جهة الاتصال',
+                    c['contact_person']),
+                infoRow(Icons.phone_outlined, 'الهاتف', phone),
+                infoRow(Icons.email_outlined, 'البريد الإلكتروني',
+                    email),
+                infoRow(Icons.chat_bubble_outline, 'واتساب',
+                    waUser.isEmpty ? null : '@$waUser'),
+                infoRow(Icons.location_on_outlined, 'العنوان',
+                    c['address']),
+                infoRow(Icons.badge_outlined, 'الرقم الضريبي',
+                    c['tax_number']),
+                if ((c['sales_rep'] as Map?)?['name'] != null)
+                  infoRow(Icons.support_agent_outlined, 'مسؤول المبيعات',
+                      (c['sales_rep'] as Map)['name']),
+              ],
             ),
-            _gap(),
-            ModuleCard(
-              icon: Icons.chat_bubble_outline,
-              title: 'واتساب العميل',
-              subtitle: waUser.isNotEmpty
-                  ? 'يفتح محادثة @${waUser}'
-                  : 'يفتح محادثة رقم العميل',
-              onTap: () => open(waUser.isNotEmpty
-                  ? 'https://wa.me/$waUser'
-                  : 'https://wa.me/${phone.replaceAll(RegExp(r'[^0-9]'), '')}'),
-            ),
-            _gap(),
-          ],
-          if (email.isNotEmpty)
-            ModuleCard(
-              icon: Icons.email_outlined,
-              title: 'إرسال بريد',
-              subtitle: email,
-              onTap: () => open('mailto:$email'),
-            ),
-          _gap(),
+          ),
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            onPressed: () =>
+                context.push('/invoices/new?customer_id=${c['id']}'),
+            icon: const Icon(Icons.receipt_long_outlined),
+            label: const Text('إنشاء فاتورة لهذا العميل'),
+          ),
+          const SizedBox(height: 10),
           ModuleCard(
             icon: Icons.receipt_long_outlined,
             title: 'فواتير العميل',
             subtitle: 'فواتيره وحالة تحصيلها وترحيلها',
             onTap: () =>
-                context.go('/invoices?customer_id=${c['id']}'),
+                context.push('/invoices?customer_id=${c['id']}'),
+          ),
+          _gap(),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: edit,
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('تعديل البيانات'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: deleteCustomer,
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: BrandColors.red700),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('حذف العميل'),
+                ),
+              ),
+            ],
           ),
         ]);
       },
+    );
+  }
+}
+
+class _CustomerCard extends StatelessWidget {
+  final Map<String, dynamic> customer;
+  const _CustomerCard({required this.customer});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = customer;
+    final balance = (c['balance'] as num?)?.toDouble() ?? 0;
+    final active = c['is_active'] != false;
+    final details = <String>[
+      if (hasText(c['contact_person'])) textOr(c['contact_person']),
+      if (hasText(c['phone'])) textOr(c['phone']),
+      if (hasText(c['email'])) textOr(c['email']),
+    ];
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: () => context.push('/customers/${c['id']}'),
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            border: Border.all(color: BrandColors.slate200),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: [
+                    BrandColors.navy900,
+                    BrandColors.emerald600,
+                  ]),
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                child: Text(
+                  textOr(c['name'], '؟').characters.first,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(textOr(c['name'], 'عميل'),
+                            style: const TextStyle(
+                                color: BrandColors.navy900,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800)),
+                        if (!active)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: BrandColors.red50,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: const Text('معطّل',
+                                style: TextStyle(
+                                    color: BrandColors.red700,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800)),
+                          ),
+                      ],
+                    ),
+                    if (details.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(details.join(' · '),
+                          style: const TextStyle(
+                              color: BrandColors.slate500,
+                              fontSize: 12,
+                              height: 1.5)),
+                    ],
+                    const SizedBox(height: 8),
+                    Text(
+                      balance.abs() <= 0.005
+                          ? 'لا يوجد رصيد مستحق'
+                          : 'الرصيد: ${moneyAr(balance, c['currency'], alwaysDecimals: true)}',
+                      style: TextStyle(
+                          color: balance > 0.005
+                              ? BrandColors.amber700
+                              : BrandColors.emerald700,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_left,
+                  color: BrandColors.slate400),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<bool?> _openCustomerForm(BuildContext context,
+    {Map<String, dynamic>? initial}) {
+  return showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (ctx) => Padding(
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+      child: _CustomerFormSheet(initial: initial),
+    ),
+  );
+}
+
+class _CustomerFormSheet extends ConsumerStatefulWidget {
+  final Map<String, dynamic>? initial;
+  const _CustomerFormSheet({this.initial});
+
+  @override
+  ConsumerState<_CustomerFormSheet> createState() =>
+      _CustomerFormSheetState();
+}
+
+class _CustomerFormSheetState
+    extends ConsumerState<_CustomerFormSheet> {
+  late final _name =
+      TextEditingController(text: textOr(widget.initial?['name'], ''));
+  late final _contact = TextEditingController(
+      text: textOr(widget.initial?['contact_person'], ''));
+  late final _phone =
+      TextEditingController(text: textOr(widget.initial?['phone'], ''));
+  late final _email =
+      TextEditingController(text: textOr(widget.initial?['email'], ''));
+  late final _wa = TextEditingController(
+      text: textOr(widget.initial?['whatsapp_username'], ''));
+  late final _address = TextEditingController(
+      text: textOr(widget.initial?['address'], ''));
+  late final _tax = TextEditingController(
+      text: textOr(widget.initial?['tax_number'], ''));
+  late final _commission = TextEditingController(
+      text: widget.initial?['commission_rate']?.toString() ?? '');
+  final _openingBalance = TextEditingController();
+  late bool _active = widget.initial?['is_active'] != false;
+  late int? _salesRepId =
+      (widget.initial?['sales_rep_id'] as num?)?.toInt();
+  bool _saving = false;
+
+  bool get _editing => widget.initial?['id'] != null;
+
+  @override
+  void dispose() {
+    for (final c in [
+      _name,
+      _contact,
+      _phone,
+      _email,
+      _wa,
+      _address,
+      _tax,
+      _commission,
+      _openingBalance,
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Widget _field(TextEditingController c, String label,
+          {TextInputType? keyboard, int lines = 1}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: c,
+          keyboardType: keyboard,
+          minLines: lines,
+          maxLines: lines == 1 ? 1 : lines + 2,
+          decoration: InputDecoration(labelText: label),
+        ),
+      );
+
+  Future<void> _save() async {
+    if (_name.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('اسم العميل مطلوب.')),
+      );
+      return;
+    }
+    final opening =
+        double.tryParse(_openingBalance.text.trim()) ?? 0;
+    if (!_editing && opening.abs() > 0.001) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: const Text('تأكيد الرصيد الافتتاحي'),
+          content: Text(
+            'سيُسجَّل رصيد افتتاحي قدره '
+            '${moneyAr(opening, widget.initial?['currency'])} '
+            'على العميل ويؤثر في القيود المحاسبية. هل تؤكد؟',
+            style: const TextStyle(height: 1.7),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('رجوع')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('تأكيد')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    setState(() => _saving = true);
+    final body = <String, dynamic>{
+      'name': _name.text.trim(),
+      'contact_person': _contact.text.trim(),
+      'phone': _phone.text.trim(),
+      'email': _email.text.trim(),
+      'whatsapp_username': _wa.text.trim(),
+      'address': _address.text.trim(),
+      'tax_number': _tax.text.trim(),
+      'sales_rep_id': _salesRepId,
+      'commission_rate':
+          double.tryParse(_commission.text.trim()),
+      if (_editing) 'is_active': _active,
+      if (!_editing && opening.abs() > 0.001)
+        'opening_balance': opening,
+    };
+    try {
+      if (_editing) {
+        await ref.read(crmRepoProvider).updateCustomer(
+            (widget.initial!['id'] as num).toInt(), body);
+      } else {
+        await ref.read(crmRepoProvider).createCustomer(body);
+      }
+      if (!mounted) return;
+      Navigator.pop(context, true);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_editing
+            ? 'تم حفظ تعديلات العميل.'
+            : 'تمت إضافة العميل.'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(arabicErrorMessage(e)),
+        backgroundColor: Colors.red.shade600,
+      ));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(_editing ? 'تعديل العميل' : 'عميل جديد',
+              style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: BrandColors.navy900)),
+          const SizedBox(height: 6),
+          const Text(
+            'بيانات التواصل والفوترة. اسم العميل فقط هو المطلوب، '
+            'والباقي يمكن إكماله لاحقًا.',
+            style: TextStyle(
+                color: BrandColors.slate500, height: 1.6),
+          ),
+          const SizedBox(height: 16),
+          _field(_name, 'اسم العميل *'),
+          _field(_contact, 'جهة الاتصال'),
+          _field(_phone, 'الهاتف',
+              keyboard: TextInputType.phone),
+          _field(_email, 'البريد الإلكتروني',
+              keyboard: TextInputType.emailAddress),
+          _field(_wa, 'اسم مستخدم واتساب (بدون @)'),
+          _field(_address, 'العنوان', lines: 2),
+          _field(_tax, 'الرقم الضريبي'),
+          Consumer(builder: (context, ref, _) {
+            final options =
+                ref.watch(_customerOptionsProvider).valueOrNull;
+            final reps = ((options?['sales_reps'] as List?) ??
+                    const [])
+                .cast<Map<String, dynamic>>();
+            final valid = reps.any(
+                (r) => (r['id'] as num?)?.toInt() == _salesRepId);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: DropdownButtonFormField<int?>(
+                isExpanded: true,
+                initialValue: valid ? _salesRepId : null,
+                decoration: const InputDecoration(
+                    labelText: 'مندوب المبيعات (اختياري)'),
+                items: [
+                  const DropdownMenuItem<int?>(
+                      value: null, child: Text('بدون مندوب')),
+                  for (final r in reps)
+                    DropdownMenuItem<int?>(
+                      value: (r['id'] as num).toInt(),
+                      child: Text(textOr(r['name'], 'مندوب')),
+                    ),
+                ],
+                onChanged: (v) =>
+                    setState(() => _salesRepId = v),
+              ),
+            );
+          }),
+          _field(_commission, 'نسبة عمولة المبيعات % (اختياري)',
+              keyboard: const TextInputType.numberWithOptions(
+                  decimal: true)),
+          if (!_editing)
+            _field(_openingBalance,
+                'الرصيد الافتتاحي (اختياري، موجب = مستحق على العميل)',
+                keyboard: const TextInputType.numberWithOptions(
+                    decimal: true, signed: true)),
+          if (_editing)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('عميل نشط'),
+              subtitle: const Text(
+                  'إيقافه يخفيه من قوائم الاختيار دون حذف تاريخه.'),
+              value: _active,
+              onChanged: (v) => setState(() => _active = v),
+            ),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: _saving ? null : _save,
+            icon: _saving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.check),
+            label: Text(_editing ? 'حفظ التعديلات' : 'إضافة العميل'),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -411,7 +972,7 @@ class ModuleScreen extends StatelessWidget {
         ),
         _gap(),
       ],
-      const DeveloperFooter(),
+
     ]);
   }
 }

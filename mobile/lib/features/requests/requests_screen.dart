@@ -28,7 +28,7 @@ class RequestsScreen extends ConsumerWidget {
       error: (e, _) => Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(e is ApiException ? e.message : e.toString()),
+          child: Text(arabicErrorMessage(e)),
         ),
       ),
       data: (data) {
@@ -95,6 +95,7 @@ class _LeaveRequestCardState extends ConsumerState<_LeaveRequestCard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           DropdownButtonFormField<int>(
+            isExpanded: true,
             initialValue: _typeId,
             decoration: const InputDecoration(
                 labelText: 'نوع الإجازة'),
@@ -161,7 +162,7 @@ class _LeaveRequestCardState extends ConsumerState<_LeaveRequestCard> {
       _reason.clear();
       setState(() { _typeId = null; _start = null; _end = null; });
     } on ApiException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      messenger.showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -258,7 +259,7 @@ class _PermissionRequestCardState
       _reason.clear();
       setState(() { _date = null; });
     } on ApiException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      messenger.showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -339,7 +340,7 @@ class _AdvanceRequestCardState extends ConsumerState<_AdvanceRequestCard> {
       _amount.clear();
       _reason.clear();
     } on ApiException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      messenger.showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }

@@ -56,7 +56,7 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
               padding: const EdgeInsets.all(24),
               child: Text(snap.error is ApiException
                   ? (snap.error as ApiException).message
-                  : snap.error.toString()),
+                  : arabicErrorMessage(snap.error!)),
             ),
           );
         }
@@ -104,7 +104,7 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
                         Text('${progress.toStringAsFixed(0)}%',
                             style: const TextStyle(
                               color: BrandColors.emerald700,
-                              fontFamily: 'monospace',
+                              fontFamily: 'Rubik',
                               fontSize: 14,
                               fontWeight: FontWeight.w800,
                             )),
@@ -167,7 +167,7 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
                   color: BrandColors.navy900,
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  fontFamily: mono ? 'monospace' : null,
+                  fontFamily: mono ? 'Rubik' : null,
                 ),
               ),
             ),

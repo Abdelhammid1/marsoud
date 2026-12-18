@@ -28,6 +28,11 @@ def num(v):
     return v
 
 
+def _company_currency(row):
+    company = getattr(row, "company", None)
+    return getattr(company, "base_currency", None)
+
+
 def enum_of(e):
     """Serialize a python Enum value to {value, label_ar}. Falls back to
     just the value string when there's no label_ar attribute on the
@@ -120,6 +125,7 @@ def payroll_line_brief(line, run=None):
         "amount_paid": num(line.amount_paid),
         "payment_method": line.payment_method,
         "payment_date": iso(line.payment_date),
+        "currency": _company_currency(r) if r else None,
     }
 
 
@@ -187,6 +193,7 @@ def advance_request_brief(r):
     return {
         "id": r.id,
         "amount": num(r.amount),
+        "currency": _company_currency(r),
         "reason": r.reason,
         "status": enum_of(r.status),
         "created_at": iso(r.created_at),
@@ -199,6 +206,7 @@ def advance_brief(a):
         return None
     return {
         "id": a.id,
+        "currency": _company_currency(a),
         "amount": num(a.amount),
         "remaining": num(a.remaining),
         "monthly_installment": num(a.monthly_installment),
@@ -247,6 +255,7 @@ def cash_custody_brief(c):
         return None
     return {
         "id": c.id,
+        "currency": _company_currency(c),
         "amount_issued": num(c.amount_issued),
         "amount_settled": num(c.amount_settled),
         "amount_returned": num(c.amount_returned),
@@ -265,6 +274,7 @@ def cash_custody_request_brief(r):
         return None
     return {
         "id": r.id,
+        "currency": _company_currency(r),
         "amount": num(r.amount),
         "purpose": getattr(r, "purpose", None),
         "needed_by_date": iso(getattr(r, "needed_by_date", None)),
@@ -343,6 +353,44 @@ def daily_report_full(r):
     return base
 
 
+
+def _mobile_link_url(link_url, company_id=None):
+    """Web notification link → mobile route with a numeric id.
+
+    Decodes hid segments for the surfaces the app can open; returns
+    None when the target has no mobile screen (the app then says so
+    plainly instead of crashing on int.parse).
+    """
+    if not link_url:
+        return None
+    from urllib.parse import urlparse
+    path = urlparse(link_url).path or ""
+    parts = [p for p in path.split("/") if p]
+    if len(parts) < 2:
+        return None
+    surface, token = parts[0], parts[1]
+    if surface not in ("tasks", "leads", "projects", "daily-reports",
+                       "invoices", "contracts", "customers",
+                       "whatsapp", "approvals"):
+        return None
+    if token.isdigit():
+        numeric_id = token
+    else:
+        try:
+            from app.services.url_ids import decode_id
+            numeric_id = decode_id(token)
+        except Exception:
+            return None
+    mobile_path = f"/{surface}/{numeric_id}"
+    # Keep the owning company on the deep link. Several mobile
+    # lists (notably "my tasks") intentionally cross companies;
+    # without this the detail request silently uses whichever
+    # company is active and can 404 for a visible row.
+    if company_id:
+        mobile_path += f"?company_id={int(company_id)}"
+    return mobile_path
+
+
 # ─── Notification ──────────────────────────────────────────────────────
 def notification_brief(n):
     if not n:
@@ -358,6 +406,12 @@ def notification_brief(n):
         "title": n.title,
         "body": n.body,
         "link_url": n.link_url,
+        # MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 1) — web
+        # link_url may carry a hid (/tasks/3XvoHd9k) or be absolute
+        # (mentions); the mobile router needs a numeric path.
+        "mobile_link_url": _mobile_link_url(
+            n.link_url, getattr(n, "company_id", None)),
+        "company_id": getattr(n, "company_id", None),
         "read_at": iso(n.read_at),
         "is_read": n.read_at is not None,
         "created_at": iso(n.created_at),

@@ -16,7 +16,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../data/agents_repository.dart';
 import '../../data/api_client.dart';
-import '../../widgets/module_card.dart';
+import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
 
 Map<String, dynamic> _map(Object? v) =>
@@ -294,8 +294,7 @@ class _AgentsState extends ConsumerState<AgentsScreen> {
                 const SizedBox(height: 10),
               ],
             ],
-            const DeveloperFooter(),
-          ],
+                      ],
         ),
       ),
     );
@@ -524,11 +523,10 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _sending = false);
-      final body = _map(e.body);
       final message = e.status == 429
           ? 'حصة توكنات الذكاء انتهت هذا الشهر — تتجدد مع الشهر '
               'الجديد أو بترقية الباقة من مدير الشركة.'
-          : (body['error'] ?? e.message).toString();
+          : e.userMessage;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
       _load();
@@ -541,18 +539,64 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
   }
 
   Future<void> _confirmProposal(Map<String, dynamic> proposal) async {
-    final summary = (proposal['summary_ar'] ?? '').toString();
-    final amount = (proposal['amount_readable'] ?? '').toString();
+    final summary = textOr(proposal['summary_ar'], '');
+    final amount = textOr(proposal['amount_readable'], '');
+    final details = _maps(proposal['details']);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('تأكيد تنفيذ الاقتراح'),
-        content: Text(
-          '${summary.isEmpty ? 'عملية مقترحة من الوكيل' : summary}'
-          '${amount.isEmpty ? '' : '\nالمبلغ: $amount'}\n\n'
-          'لن يُنفَّذ شيء قبل تأكيدك هنا، وبعد التأكيد تُسجَّل '
-          'العملية باسمك في سجل التدقيق.',
-          style: const TextStyle(height: 1.7),
+        scrollable: true,
+        title: Text(textOr(
+            proposal['tool_label_ar'], 'تأكيد تنفيذ الاقتراح')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (summary.isNotEmpty)
+              Text(summary, style: const TextStyle(height: 1.7)),
+            if (details.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              for (final d in details)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 7),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 92,
+                        child: Text(textOr(d['label'], 'تفاصيل'),
+                            style: const TextStyle(
+                                color: BrandColors.slate500,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700)),
+                      ),
+                      Expanded(
+                        child: Text(textOr(d['value']),
+                            style: const TextStyle(
+                                color: BrandColors.navy900,
+                                fontSize: 12.5,
+                                height: 1.55,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            if (amount.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('المبلغ: $amount',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: BrandColors.navy900)),
+            ],
+            const SizedBox(height: 12),
+            const Text(
+              'لن يُنفَّذ شيء قبل تأكيدك هنا، وبعد التأكيد تُسجَّل '
+              'العملية باسمك في سجل التدقيق.',
+              style: TextStyle(
+                  color: BrandColors.slate500, height: 1.65),
+            ),
+          ],
         ),
         actions: [
           TextButton(
@@ -579,8 +623,7 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text((_map(e.body)['error'] ?? e.message)
-              .toString())));
+          content: Text(e.userMessage)));
     }
   }
 
@@ -704,8 +747,7 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
                               ),
                             ),
                           ),
-                          const DeveloperFooter(),
-                        ],
+                                                  ],
                       )
                     : ListView(
                         controller: _scroll,
@@ -779,8 +821,7 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
                             _proposalCard(p),
                             const SizedBox(height: 10),
                           ],
-                          const DeveloperFooter(),
-                        ],
+                                                  ],
                       ),
           ),
           if (!denied)
@@ -839,7 +880,7 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SelectableText(
-              (m['content'] ?? '').toString(),
+              textOr(m['content'], ''),
               style: TextStyle(
                 color: mine ? Colors.white : BrandColors.slate900,
                 fontSize: 13.5,
@@ -858,8 +899,7 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
                         avatar: const Icon(Icons.open_in_new,
                             size: 15, color: BrandColors.emerald700),
                         label: Text(
-                            (link['label_ar'] ?? 'فتح الشاشة')
-                                .toString()),
+                            textOr(link['label_ar'], 'فتح الشاشة')),
                         onPressed: () => context
                             .go(link['mobile_route'].toString()),
                       )
@@ -868,7 +908,7 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
                         avatar: const Icon(Icons.language_outlined,
                             size: 15, color: BrandColors.slate500),
                         label: Text(
-                            '${link['label_ar']} · على الويب'),
+                            '${textOr(link['label_ar'], 'شاشة')} · على الويب'),
                       ),
                 ],
               ),
@@ -881,74 +921,199 @@ class _AgentChatState extends ConsumerState<AgentChatScreen> {
 
   Widget _proposalCard(Map<String, dynamic> p) {
     final canWrite = _agent['can_write'] == true;
+    final details = _maps(p['details']);
+    final expiresAt = DateTime.tryParse(textOr(p['expires_at'], ''));
+    final expired = textOr(p['status'], '').toUpperCase() ==
+            'EXPIRED' ||
+        (expiresAt != null && expiresAt.isBefore(DateTime.now()));
+    final statusLabel = expired
+        ? 'انتهت صلاحية هذا الاقتراح'
+        : textOr(p['status_label_ar'], 'بانتظار تأكيدك');
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: BrandColors.amber50,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFFDE68A)),
+        color: expired ? BrandColors.slate50 : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+            color: expired
+                ? BrandColors.slate200
+                : const Color(0xFFFDE68A)),
+        boxShadow: expired
+            ? null
+            : [
+                BoxShadow(
+                  color: BrandColors.navy900.withValues(alpha: 0.06),
+                  blurRadius: 18,
+                  offset: const Offset(0, 8),
+                ),
+              ],
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Row(
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.fact_check_outlined,
-                  color: BrandColors.amber700, size: 19),
-              SizedBox(width: 8),
-              Text('اقتراح بانتظار تأكيدك',
-                  style: TextStyle(
-                      color: BrandColors.amber700,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w900)),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: expired
+                      ? BrandColors.slate100
+                      : BrandColors.amber50,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  expired
+                      ? Icons.hourglass_disabled_outlined
+                      : Icons.fact_check_outlined,
+                  color: expired
+                      ? BrandColors.slate500
+                      : BrandColors.amber700,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      textOr(p['tool_label_ar'], 'اقتراح من الوكيل'),
+                      style: const TextStyle(
+                          color: BrandColors.navy900,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(statusLabel,
+                        style: TextStyle(
+                            color: expired
+                                ? BrandColors.slate500
+                                : BrandColors.amber700,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800)),
+                  ],
+                ),
+              ),
+              if (p['is_financial'] == true)
+                _chip('عملية مالية', BrandColors.blue100,
+                    BrandColors.blue700),
+              if (p['is_external'] == true)
+                _chip('إرسال خارجي', BrandColors.amber50,
+                    BrandColors.amber700),
             ],
           ),
-          const SizedBox(height: 8),
-          Text((p['summary_ar'] ?? '').toString(),
-              style: const TextStyle(
-                  color: BrandColors.slate900,
-                  fontSize: 13,
-                  height: 1.7)),
-          if ((p['amount_readable'] ?? '').toString().isNotEmpty)
-            Text('المبلغ: ${p['amount_readable']}',
+          if (hasText(p['summary_ar'])) ...[
+            const SizedBox(height: 12),
+            Text(textOr(p['summary_ar']),
                 style: const TextStyle(
                     color: BrandColors.slate700,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700)),
-          const SizedBox(height: 6),
+                    fontSize: 13,
+                    height: 1.7)),
+          ],
+          if (details.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: BrandColors.slate50,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: BrandColors.slate200),
+              ),
+              child: Column(
+                children: [
+                  for (var i = 0; i < details.length; i++) ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 92,
+                          child: Text(
+                            textOr(details[i]['label'], 'تفاصيل'),
+                            style: const TextStyle(
+                                color: BrandColors.slate500,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                height: 1.5),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            textOr(details[i]['value']),
+                            style: const TextStyle(
+                                color: BrandColors.navy900,
+                                fontSize: 12.5,
+                                height: 1.6,
+                                fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (i != details.length - 1)
+                      const Divider(height: 16),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          if (hasText(p['amount_readable'])) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const Icon(Icons.payments_outlined,
+                    size: 17, color: BrandColors.emerald700),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text('المبلغ: ${textOr(p['amount_readable'])}',
+                      style: const TextStyle(
+                          color: BrandColors.navy900,
+                          fontWeight: FontWeight.w800)),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 10),
           Text(
-            canWrite
-                ? 'لن يُنفَّذ شيء قبل ما تضغط «تأكيد ونفّذ» وتراجع الملخص.'
-                : 'عندك صلاحية المحادثة فقط — التنفيذ يحتاج صلاحية '
-                    'كتابة الوكيل من مدير الشركة.',
+            expired
+                ? 'مرّ أكثر من 24 ساعة على إنشاء الاقتراح، لذلك لا يمكن '
+                    'تأكيده أو تنفيذه. اطلب من الوكيل إنشاء اقتراح جديد '
+                    'إذا ما زلت تحتاجه.'
+                : canWrite
+                    ? 'راجع التفاصيل جيدًا. لن يُنفَّذ شيء قبل ضغط '
+                        '«تأكيد ونفّذ» ثم تأكيد الملخص.'
+                    : 'عندك صلاحية المحادثة فقط — التنفيذ يحتاج صلاحية '
+                        'كتابة الوكيل من مدير الشركة.',
             style: const TextStyle(
                 color: BrandColors.slate500,
                 fontSize: 11.5,
-                height: 1.6),
+                height: 1.65),
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed:
-                      canWrite ? () => _confirmProposal(p) : null,
-                  icon: const Icon(Icons.check_circle_outline),
-                  label: const Text('تأكيد ونفّذ'),
+          if (!expired) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed:
+                        canWrite ? () => _confirmProposal(p) : null,
+                    icon: const Icon(Icons.check_circle_outline),
+                    label: const Text('تأكيد ونفّذ'),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => _cancelProposal(p),
-                  icon: const Icon(Icons.cancel_outlined),
-                  label: const Text('إلغاء الاقتراح'),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _cancelProposal(p),
+                    icon: const Icon(Icons.cancel_outlined),
+                    label: const Text('إلغاء الاقتراح'),
+                  ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ],
       ),
     );
   }
+
 }

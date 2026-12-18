@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/section_card.dart';
 
@@ -21,7 +22,7 @@ class ItemsScreen extends ConsumerWidget {
       error: (e, _) => Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(e is ApiException ? e.message : e.toString()),
+            child: Text(arabicErrorMessage(e)),
           )),
       data: (data) {
         final custodies = (data['custodies'] as List?)
@@ -134,7 +135,7 @@ class _NewItemFormState extends ConsumerState<_NewItemForm> {
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+          .showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -146,8 +147,8 @@ class _NewItemFormState extends ConsumerState<_NewItemForm> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         DropdownButtonFormField<int>(
-          initialValue: _pickedItemId,
           isExpanded: true,
+          initialValue: _pickedItemId,
           decoration: const InputDecoration(labelText: 'العنصر'),
           items: [
             for (final it in widget.available)
@@ -189,8 +190,8 @@ class _ItemRequestRow extends StatelessWidget {
   const _ItemRequestRow({required this.r});
   @override
   Widget build(BuildContext context) {
-    final name = r['item_name']?.toString() ?? '—';
-    final purpose = r['purpose']?.toString() ?? '—';
+    final name = textOr(r['item_name'], '—');
+    final purpose = textOr(r['purpose'], '—');
     final status = r['status'];
     final statusVal = status is Map ? status['value'] : status;
     late final StatusBadge b;
@@ -205,7 +206,7 @@ class _ItemRequestRow extends StatelessWidget {
         b = StatusBadge.rejected('مرفوضة');
         break;
       default:
-        b = StatusBadge.draft(statusVal?.toString() ?? '—');
+        b = StatusBadge.draft(enumLabelAr(statusVal, '—'));
     }
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -252,7 +253,7 @@ class _ItemCustodyRow extends StatelessWidget {
   const _ItemCustodyRow({required this.c});
   @override
   Widget build(BuildContext context) {
-    final name = c['item_name']?.toString() ?? '—';
+    final name = textOr(c['item_name'], '—');
     final handed =
         (c['handed_over_on'] as String?)?.substring(0, 10) ?? '—';
     final settled = (c['settled_on'] as String?)?.substring(0, 10) ?? '—';
@@ -276,7 +277,7 @@ class _ItemCustodyRow extends StatelessWidget {
         b = StatusBadge.pending('محوّلة');
         break;
       default:
-        b = StatusBadge.draft(statusVal?.toString() ?? '—');
+        b = StatusBadge.draft(enumLabelAr(statusVal, '—'));
     }
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -305,7 +306,10 @@ class _ItemCustodyRow extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               const Icon(Icons.download,
                   size: 12, color: BrandColors.slate500),
@@ -314,9 +318,8 @@ class _ItemCustodyRow extends StatelessWidget {
                   style: const TextStyle(
                     color: BrandColors.slate500,
                     fontSize: 11,
-                    fontFamily: 'monospace',
+                    fontFamily: 'Rubik',
                   )),
-              const SizedBox(width: 12),
               const Icon(Icons.check_circle_outline,
                   size: 12, color: BrandColors.slate500),
               const SizedBox(width: 4),
@@ -324,7 +327,7 @@ class _ItemCustodyRow extends StatelessWidget {
                   style: const TextStyle(
                     color: BrandColors.slate500,
                     fontSize: 11,
-                    fontFamily: 'monospace',
+                    fontFamily: 'Rubik',
                   )),
             ],
           ),

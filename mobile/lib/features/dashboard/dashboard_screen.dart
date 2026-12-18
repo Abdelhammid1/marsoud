@@ -18,7 +18,6 @@ import '../../data/auth_state.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../data/my_account_repository.dart';
 import '../../widgets/error_card.dart';
-import '../../widgets/module_card.dart';
 import '../home/home_shell.dart' show unreadCountProvider;
 
 final _tasksSummary = FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
@@ -164,41 +163,53 @@ class DashboardScreen extends ConsumerWidget {
           const SizedBox(height: 20),
           const _SectionHeader(text: 'شركتك'),
           const SizedBox(height: 8),
-          ModuleCard(
-            icon: Icons.people_outline,
-            title: 'إدارة علاقات العملاء CRM',
-            subtitle: 'عملاء محتملون وعملاء ومتابعات',
-            onTap: () => context.go('/crm'),
+          // MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 18) —
+          // module cards side by side in a grid, not a long list.
+          GridView.count(
+            crossAxisCount: 2,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 1.18,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            children: [
+              _ModuleTile(
+                icon: Icons.people_outline,
+                title: 'علاقات العملاء CRM',
+                subtitle: 'محتملون وعملاء ومتابعات',
+                accent: BrandColors.blue600,
+                onTap: () => context.go('/crm'),
+              ),
+              _ModuleTile(
+                icon: Icons.chat_bubble_outline,
+                title: 'واتساب الأعمال',
+                subtitle: 'محادثات عملائك وحالتها',
+                accent: BrandColors.emerald600,
+                onTap: () => context.go('/whatsapp'),
+              ),
+              _ModuleTile(
+                icon: Icons.description_outlined,
+                title: 'العقود والمشاريع',
+                subtitle: 'سبرنتات وقبول ودفعات',
+                accent: BrandColors.navy700,
+                onTap: () => context.go('/contracts'),
+              ),
+              _ModuleTile(
+                icon: Icons.receipt_long_outlined,
+                title: 'الفواتير والتحصيل',
+                subtitle: 'فواتير وذمم عملاء',
+                accent: BrandColors.emerald700,
+                onTap: () => context.go('/invoices'),
+              ),
+              _ModuleTile(
+                icon: Icons.grid_view_outlined,
+                title: 'كل وحدات مرصود',
+                subtitle: 'تقارير وخزينة ومخزون ووكلاء',
+                accent: BrandColors.blue700,
+                onTap: () => context.go('/more'),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
-          ModuleCard(
-            icon: Icons.chat_bubble_outline,
-            title: 'واتساب الأعمال',
-            subtitle: 'محادثات عملائك وحالتها',
-            onTap: () => context.go('/whatsapp'),
-          ),
-          const SizedBox(height: 10),
-          ModuleCard(
-            icon: Icons.description_outlined,
-            title: 'العقود وتشغيل المشاريع',
-            subtitle: 'سبرنتات وقبول ودفعات',
-            onTap: () => context.go('/contracts'),
-          ),
-          const SizedBox(height: 10),
-          ModuleCard(
-            icon: Icons.receipt_long_outlined,
-            title: 'الفواتير والتحصيل',
-            subtitle: 'فواتير وذمم عملاء',
-            onTap: () => context.go('/invoices'),
-          ),
-          const SizedBox(height: 10),
-          ModuleCard(
-            icon: Icons.grid_view_outlined,
-            title: 'كل وحدات مرصود',
-            subtitle: 'تقارير وخزينة ومخزون وموارد بشرية ووكلاء',
-            onTap: () => context.go('/more'),
-          ),
-
           const SizedBox(height: 20),
           const _SectionHeader(text: 'إجراءات سريعة'),
           const SizedBox(height: 8),
@@ -209,7 +220,7 @@ class DashboardScreen extends ConsumerWidget {
               _QuickAction(
                 icon: Icons.add,
                 label: 'مهمة جديدة',
-                onTap: () => context.go('/tasks/new'),
+                onTap: () => context.push('/tasks/new'),
               ),
               _QuickAction(
                 icon: Icons.track_changes_outlined,
@@ -271,8 +282,7 @@ class DashboardScreen extends ConsumerWidget {
               );
             },
           ),
-          const DeveloperFooter(),
-        ],
+                  ],
       ),
     );
   }
@@ -446,7 +456,7 @@ class _UpcomingRow extends StatelessWidget {
                 Text(
                   when,
                   style: const TextStyle(
-                    fontFamily: 'monospace',
+                    fontFamily: 'Rubik',
                     fontSize: 11,
                     color: BrandColors.slate500,
                   ),
@@ -455,6 +465,75 @@ class _UpcomingRow extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// MARSOUD-MOBILE-TRIAL-FIXES-01 (item 18) — compact grid tile for
+/// a company module: tinted icon, title, one-line subtitle.
+class _ModuleTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color accent;
+  final VoidCallback onTap;
+  const _ModuleTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.accent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: BrandColors.slate200),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, color: accent, size: 22),
+              ),
+              const SizedBox(height: 10),
+              Text(title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: BrandColors.navy900,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  )),
+              const SizedBox(height: 2),
+              Text(subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: BrandColors.slate500,
+                    fontSize: 11.5,
+                    height: 1.35,
+                  )),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
+import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
 
 final _notificationsProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>(
@@ -23,7 +25,7 @@ class NotificationsScreen extends ConsumerWidget {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            e.toString(),
+            arabicErrorMessage(e),
             textAlign: TextAlign.center,
             style: const TextStyle(color: BrandColors.slate500),
           ),
@@ -52,23 +54,26 @@ class NotificationsScreen extends ConsumerWidget {
                 // whitelist as push deep-links.
                 if (items[i]['is_read'] != true) {
                   try {
-                    await ref
-                        .read(myAccountRepoProvider)
-                        .markRead(items[i]['id'] as int);
+                    final nid = items[i]['id'];
+                    if (nid is num) {
+                      await ref
+                          .read(myAccountRepoProvider)
+                          .markRead(nid.toInt());
+                    }
                   } catch (_) {}
                   ref.invalidate(_notificationsProvider);
                 }
-                final linkUrl = items[i]['link_url']?.toString() ?? '';
-                if (linkUrl.isEmpty) return;
-                String? target;
-                if (linkUrl.startsWith('/tasks/') ||
-                    linkUrl.startsWith('/projects/') ||
-                    linkUrl.startsWith('/leads/') ||
-                    linkUrl.startsWith('/daily-reports/')) {
-                  target = linkUrl;
-                }
-                if (target != null && context.mounted) {
-                  context.push(target);
+                // Item 1: never route the raw web link — it may
+                // carry a hid (/tasks/3XvoHd9k) or be absolute.
+                // The backend resolves it to a numeric mobile
+                // route (with owning company) in mobile_link_url.
+                final target =
+                    items[i]['mobile_link_url']?.toString();
+                final hasWebLink =
+                    hasText(items[i]['link_url']);
+                if (!hasText(target) && !hasWebLink) return;
+                if (hasText(target) && context.mounted) {
+                  context.push(target!);
                 } else if (context.mounted) {
                   // Rendered on desktop only — tell the user so
                   // they don't think the tap is broken.
@@ -146,7 +151,7 @@ class _NotificationTile extends StatelessWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              (n['title'] ?? '—').toString(),
+                              textOr(n['title'], 'إشعار'),
                               style: TextStyle(
                                 color: BrandColors.navy900,
                                 fontWeight: read
@@ -171,10 +176,10 @@ class _NotificationTile extends StatelessWidget {
                           ],
                         ],
                       ),
-                      if (n['body'] != null) ...[
+                      if (hasText(n['body'])) ...[
                         const SizedBox(height: 4),
                         Text(
-                          n['body'].toString(),
+                          textOr(n['body']),
                           style: const TextStyle(
                             color: BrandColors.slate500,
                             fontSize: 12,

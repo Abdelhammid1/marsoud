@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/section_card.dart';
 
@@ -23,7 +24,7 @@ class CustodyScreen extends ConsumerWidget {
       error: (e, _) => Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(e is ApiException ? e.message : e.toString()),
+            child: Text(arabicErrorMessage(e)),
           )),
       data: (data) {
         final custodies = (data['custodies'] as List?)
@@ -144,7 +145,7 @@ class _NewRequestFormState extends ConsumerState<_NewRequestForm> {
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.message)));
+          SnackBar(content: Text(e.userMessage)));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -252,7 +253,7 @@ class _CustodyRequestRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final amount = (r['amount'] as num?)?.toDouble() ?? 0;
-    final purpose = r['purpose']?.toString() ?? '—';
+    final purpose = textOr(r['purpose'], '—');
     final status = r['status'];
     final statusVal = status is Map ? status['value'] : status;
     final label = _statusLabel(statusVal);
@@ -284,10 +285,10 @@ class _CustodyRequestRow extends StatelessWidget {
             ),
           ),
           Text(
-            amount.toStringAsFixed(2),
+            moneyAr(amount, r['currency'], alwaysDecimals: true),
             style: const TextStyle(
               color: BrandColors.navy900,
-              fontFamily: 'monospace',
+              fontFamily: 'Rubik',
               fontWeight: FontWeight.w800,
               fontSize: 14,
             ),
@@ -308,7 +309,7 @@ class _CustodyRequestRow extends StatelessWidget {
       case 'CANCELLED':
         return 'ملغى';
       default:
-        return v?.toString() ?? '—';
+        return enumLabelAr(v);
     }
   }
 }
@@ -318,7 +319,7 @@ class _CustodyRow extends StatelessWidget {
   const _CustodyRow({required this.c});
   @override
   Widget build(BuildContext context) {
-    final purpose = c['purpose']?.toString() ?? '—';
+    final purpose = textOr(c['purpose'], '—');
     final issued = (c['amount_issued'] as num?)?.toDouble() ?? 0;
     final settled = (c['amount_settled'] as num?)?.toDouble() ?? 0;
     final pending = (c['amount_pending'] as num?)?.toDouble() ?? 0;
@@ -358,17 +359,17 @@ class _CustodyRow extends StatelessWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              _NumTile(label: 'مصروف', value: issued.toStringAsFixed(2)),
+              _NumTile(label: 'مصروف', value: moneyAr(issued, c['currency'], alwaysDecimals: true)),
               const SizedBox(width: 8),
               _NumTile(
                 label: 'مُنفَق',
-                value: settled.toStringAsFixed(2),
+                value: moneyAr(settled, c['currency'], alwaysDecimals: true),
                 mute: true,
               ),
               const SizedBox(width: 8),
               _NumTile(
                 label: 'متبقّي',
-                value: pending.toStringAsFixed(2),
+                value: moneyAr(pending, c['currency'], alwaysDecimals: true),
                 bold: true,
               ),
             ],
@@ -380,7 +381,7 @@ class _CustodyRow extends StatelessWidget {
               style: const TextStyle(
                 color: BrandColors.slate500,
                 fontSize: 11,
-                fontFamily: 'monospace',
+                fontFamily: 'Rubik',
               ),
             ),
           ],
@@ -400,7 +401,7 @@ class _CustodyRow extends StatelessWidget {
       case 'CANCELLED':
         return 'ملغاة';
       default:
-        return v?.toString() ?? '—';
+        return enumLabelAr(v);
     }
   }
 }
@@ -440,7 +441,7 @@ class _NumTile extends StatelessWidget {
               value,
               style: TextStyle(
                 color: mute ? BrandColors.slate500 : BrandColors.navy900,
-                fontFamily: 'monospace',
+                fontFamily: 'Rubik',
                 fontSize: 13,
                 fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
               ),

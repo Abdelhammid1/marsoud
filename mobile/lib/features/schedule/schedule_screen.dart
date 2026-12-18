@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/mobile_extras_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
 
 final _schedulesProvider =
@@ -23,7 +24,7 @@ class ScheduleScreen extends ConsumerWidget {
       error: (e, _) => Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(e is ApiException ? e.message : e.toString()),
+          child: Text(arabicErrorMessage(e)),
         ),
       ),
       data: (data) {
@@ -89,7 +90,7 @@ class _ScheduleCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    schedule['title']?.toString() ?? '',
+                    textOr(schedule['title'], 'جدولة مهمة'),
                     style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 13,
@@ -116,24 +117,26 @@ class _ScheduleCard extends StatelessWidget {
                 ),
               ],
             ),
-            if ((schedule['description'] ?? '').toString().isNotEmpty) ...[
+            if (hasText(schedule['description'])) ...[
               const SizedBox(height: 6),
-              Text(schedule['description'].toString(),
+              Text(textOr(schedule['description']),
                   style: const TextStyle(
                       fontSize: 11, color: BrandColors.slate500)),
             ],
             const SizedBox(height: 6),
-            Row(
+            Wrap(
+              spacing: 12,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 const Icon(Icons.repeat,
                     size: 12, color: BrandColors.slate400),
                 const SizedBox(width: 4),
                 Text(
-                  schedule['recurrence']?.toString() ?? '',
+                  enumLabelAr(schedule['recurrence'], 'تكرار'),
                   style: const TextStyle(
                       fontSize: 11, color: BrandColors.slate500),
                 ),
-                const SizedBox(width: 12),
                 const Icon(Icons.play_arrow,
                     size: 12, color: BrandColors.slate400),
                 const SizedBox(width: 4),

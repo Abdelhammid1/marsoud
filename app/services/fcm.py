@@ -194,6 +194,20 @@ def push_to_user(user_id, *, title, body=None, link_url=None,
     payload_data = {"kind": str(kind or "")}
     if link_url:
         payload_data["link_url"] = link_url
+        # MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 1) —
+        # push payloads must carry the same numeric mobile route
+        # as the in-app notification feed. The web link may use
+        # a hid (/tasks/3XvoHd9k), which the mobile router cannot
+        # parse as an id. Company scope rides along for the same
+        # reason as in notification_brief.
+        try:
+            from app.services.api_serializers import _mobile_link_url
+            mobile_link = _mobile_link_url(
+                link_url, (data_extras or {}).get("company_id"))
+        except Exception:
+            mobile_link = None
+        if mobile_link:
+            payload_data["mobile_link_url"] = mobile_link
     if data_extras:
         for k, v in data_extras.items():
             payload_data[str(k)] = str(v) if v is not None else ""

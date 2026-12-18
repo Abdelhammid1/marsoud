@@ -685,10 +685,10 @@ with app.app_context():
           "/api/v1/approvals" in repo_dart
           and "/api/v1/reports/summary" in repo_dart
           and "'confirm': true" in repo_dart)
-    check("screens: Arabic labels, guided empty states, footer",
+    check("screens: Arabic labels, guided empty states, no footer (item 17)",
           "الموافقات" in appr and "لا شيء ينتظر قرارك" in appr
-          and "التقارير" in reps and "DeveloperFooter" in appr
-          and "DeveloperFooter" in reps)
+          and "التقارير" in reps and "DeveloperFooter" not in appr
+          and "DeveloperFooter" not in reps)
     check("more screen cards open real approvals/reports",
           "'/approvals'" in more and "'/reports'" in more)
     check("developer footer link unchanged",

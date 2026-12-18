@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
 
 final _activityProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
@@ -23,7 +24,7 @@ class ActivityScreen extends ConsumerWidget {
       error: (e, _) => Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(e is ApiException ? e.message : e.toString()),
+          child: Text(arabicErrorMessage(e)),
         ),
       ),
       data: (data) {
@@ -114,7 +115,7 @@ class _ActionRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${a['action_type'] ?? '—'} · ${a['entity_type'] ?? ''}',
+                  '${enumLabelAr(a['action_type'], 'إجراء')} · ${enumLabelAr(a['entity_type'], 'عنصر')}',
                   style: const TextStyle(
                     color: BrandColors.navy900,
                     fontWeight: FontWeight.w700,
@@ -122,9 +123,9 @@ class _ActionRow extends StatelessWidget {
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (a['entity_label'] != null)
+                if (hasText(a['entity_label']))
                   Text(
-                    (a['entity_label']).toString(),
+                    textOr(a['entity_label']),
                     style: const TextStyle(
                       color: BrandColors.slate500,
                       fontSize: 11,
@@ -139,7 +140,7 @@ class _ActionRow extends StatelessWidget {
             style: const TextStyle(
               color: BrandColors.slate400,
               fontSize: 10,
-              fontFamily: 'monospace',
+              fontFamily: 'Rubik',
             ),
           ),
         ],
@@ -208,7 +209,7 @@ class _SessionRow extends StatelessWidget {
                       color: BrandColors.navy900,
                       fontWeight: FontWeight.w700,
                       fontSize: 12,
-                      fontFamily: 'monospace',
+                      fontFamily: 'Rubik',
                     ),
                   ),
                 ),
@@ -218,7 +219,7 @@ class _SessionRow extends StatelessWidget {
                     style: const TextStyle(
                       color: BrandColors.slate500,
                       fontSize: 11,
-                      fontFamily: 'monospace',
+                      fontFamily: 'Rubik',
                     ),
                   ),
               ],
@@ -232,7 +233,7 @@ class _SessionRow extends StatelessWidget {
               style: const TextStyle(
                 color: BrandColors.slate400,
                 fontSize: 10,
-                fontFamily: 'monospace',
+                fontFamily: 'Rubik',
               ),
             ),
         ],

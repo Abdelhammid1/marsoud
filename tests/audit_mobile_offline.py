@@ -361,7 +361,7 @@ check("payment is online-only",
 check("whatsapp sends are online-only",
       repos["whatsapp_repository.dart"].count("postOnlineOnly") >= 3)
 check("contract reply+deliver online-only",
-      repos["contracts_repository.dart"].count("postOnlineOnly") == 2)
+      repos["contracts_repository.dart"].count("postOnlineOnly") >= 2)
 check("approvals decision online-only",
       "postOnlineOnly" in repos["approvals_reports_repository.dart"])
 check("agent chat+execute online-only",

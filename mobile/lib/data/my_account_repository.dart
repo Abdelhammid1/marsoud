@@ -187,29 +187,60 @@ class MyAccountRepository {
         'limit': limit,
       });
 
-  Future<Map<String, dynamic>> taskDetail(int id) =>
-      _api.getCached('task_$id', '/api/v1/tasks/$id');
+  Future<Map<String, dynamic>> taskDetail(int id, {int? companyId}) =>
+      _api.getCached(
+        'task_$id',
+        '/api/v1/tasks/$id',
+        query: {
+          if (companyId != null) 'company_id': companyId,
+        },
+        cacheCompanyId: companyId,
+      );
 
   /// MARSOUD-MOBILE-OFFLINE-01 — low-risk: may queue offline
   /// (latest queued status per task wins; server idempotency
   /// key prevents duplicate execution). Returns
   /// {'queued': true} when stored instead of sent.
-  Future<Map<String, dynamic>> setTaskStatus(int id, String status) =>
+  Future<Map<String, dynamic>> setTaskStatus(
+    int id,
+    String status, {
+    int? companyId,
+  }) =>
       _api.postQueueable(
         '/api/v1/tasks/$id/status',
         queueType: 'task_status',
-        queuePayload: {'task_id': id, 'status': status},
+        queuePayload: {
+          'task_id': id,
+          'status': status,
+          if (companyId != null) 'company_id': companyId,
+        },
         body: {'status': status},
+        query: {
+          if (companyId != null) 'company_id': companyId,
+        },
+        queueCompanyId: companyId,
       );
 
   /// MARSOUD-MOBILE-OFFLINE-01 — internal comment, low-risk:
   /// may queue offline with a server idempotency key.
-  Future<Map<String, dynamic>> addTaskComment(int id, String content) =>
+  Future<Map<String, dynamic>> addTaskComment(
+    int id,
+    String content, {
+    int? companyId,
+  }) =>
       _api.postQueueable(
         '/api/v1/tasks/$id/comments',
         queueType: 'task_comment',
-        queuePayload: {'task_id': id, 'content': content},
+        queuePayload: {
+          'task_id': id,
+          'content': content,
+          if (companyId != null) 'company_id': companyId,
+        },
         body: {'content': content},
+        query: {
+          if (companyId != null) 'company_id': companyId,
+        },
+        queueCompanyId: companyId,
       );
 
   Future<Map<String, dynamic>> projects({String? q, int limit = 50}) async =>
@@ -245,6 +276,12 @@ class MyAccountRepository {
     String? deadline,       // ISO date, YYYY-MM-DD
     String? notes,
     int? parentTaskId,
+    String scheduleMode = 'NONE',
+    String? scheduleStartDate,
+    String? scheduleEndDate,
+    String? scheduleTime,
+    List<int> scheduleExcludeWeekdays = const [],
+    List<String> scheduleExcludeDates = const [],
   }) async =>
       (await _api.post('/api/v1/tasks', body: {
         'title': title,
@@ -258,7 +295,68 @@ class MyAccountRepository {
           'deadline': deadline,
         if (notes != null && notes.isNotEmpty) 'notes': notes,
         if (parentTaskId != null) 'parent_task_id': parentTaskId,
+        if (scheduleMode != 'NONE') ...{
+          'schedule_mode': scheduleMode,
+          if (scheduleStartDate != null)
+            'schedule_start_date': scheduleStartDate,
+          if (scheduleEndDate != null)
+            'schedule_end_date': scheduleEndDate,
+          if (scheduleTime != null && scheduleTime.isNotEmpty)
+            'schedule_time': scheduleTime,
+          if (scheduleExcludeWeekdays.isNotEmpty)
+            'schedule_exclude_weekdays': scheduleExcludeWeekdays,
+          if (scheduleExcludeDates.isNotEmpty)
+            'schedule_exclude_dates': scheduleExcludeDates,
+        },
       })) as Map<String, dynamic>;
+
+  // MARSOUD-MOBILE-TRIAL-FIXES-01 (item 11) — web task-form parity.
+  Future<Map<String, dynamic>> taskCreateOptions() async =>
+      (await _api.get('/api/v1/tasks/create-options'))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> quickCreateProject(
+          Map<String, dynamic> body) async =>
+      (await _api.postOnlineOnly('/api/v1/tasks/quick-project',
+          body: body)) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> quickCreateMilestone(
+          Map<String, dynamic> body) async =>
+      (await _api.postOnlineOnly('/api/v1/tasks/quick-milestone',
+          body: body)) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> uploadTaskAttachment(
+    int taskId, {
+    required String filePath,
+    String? filename,
+  }) async =>
+      (await _api.postFile(
+        '/api/v1/tasks/$taskId/attachments',
+        field: 'file',
+        filePath: filePath,
+        filename: filename,
+      )) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> saveTaskTemplate(
+    int taskId, {
+    String? name,
+    int? companyId,
+  }) async =>
+      (await _api.postOnlineOnly(
+        '/api/v1/tasks/$taskId/save-template',
+        query: {
+          if (companyId != null) 'company_id': companyId,
+        },
+        body: {
+          if (name != null && name.trim().isNotEmpty)
+            'name': name.trim(),
+        },
+      )) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> deleteTaskTemplate(
+          int templateId) async =>
+      (await _api.delete('/api/v1/tasks/templates/$templateId',
+          body: {'confirm': true})) as Map<String, dynamic>;
 
   // ─── Notifications ─────────────────────────────────────────────
   Future<Map<String, dynamic>> notifications({int limit = 50}) async =>

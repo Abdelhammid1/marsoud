@@ -32,7 +32,7 @@ class MeetingsScreen extends ConsumerWidget {
         error: (e, _) => Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(e is ApiException ? e.message : e.toString()),
+            child: Text(arabicErrorMessage(e)),
           ),
         ),
         data: (data) {
@@ -114,7 +114,7 @@ class _MeetingCard extends StatelessWidget {
                   .split('.')
                   .first,
               style: const TextStyle(
-                  fontFamily: 'monospace',
+                  fontFamily: 'Rubik',
                   fontSize: 11,
                   color: BrandColors.slate500),
             ),
@@ -230,7 +230,7 @@ class _CreateMeetingSheetState extends ConsumerState<_CreateMeetingSheet> {
       widget.onCreated();
       if (mounted) Navigator.of(context).pop();
     } on ApiException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      messenger.showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }

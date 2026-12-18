@@ -23,8 +23,8 @@ import '../../app/env.dart';
 import '../../data/api_client.dart';
 import '../../data/biometric_service.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
-import '../../widgets/module_card.dart';
 
 final _accountProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
     (ref) => ref.watch(myAccountRepoProvider).account());
@@ -62,7 +62,7 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
       loading: () =>
           const Center(child: CircularProgressIndicator()),
       error: (e, _) => _ErrorView(
-        message: e is ApiException ? _friendly(e) : e.toString(),
+        message: e is ApiException ? _friendly(e) : arabicErrorMessage(e),
         onRetry: () => ref.invalidate(_accountProvider),
       ),
       data: (data) {
@@ -179,8 +179,7 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
               // credential, so we don't offer a setting the user
               // can't actually turn on.
               const _BiometricSection(),
-              const DeveloperFooter(),
-            ],
+                          ],
           ),
         );
       },
@@ -191,7 +190,7 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
     if (e.message == 'no_employee_record') {
       return 'حسابك ليس مرتبطاً بسجل موارد بشرية في هذه الشركة — تواصل مع الإدارة.';
     }
-    return e.message;
+    return e.userMessage;
   }
 }
 
@@ -343,7 +342,7 @@ class _IdentityRow extends StatelessWidget {
                     color: BrandColors.emerald700,
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
-                    fontFamily: 'monospace',
+                    fontFamily: 'Rubik',
                   ),
                 ),
               ]),
@@ -495,10 +494,7 @@ class _MyDataGrid extends StatelessWidget {
     return n.toStringAsFixed(2);
   }
 
-  static String _enumLabel(dynamic e) {
-    if (e is Map) return (e['label_ar'] ?? e['value'] ?? '—').toString();
-    return e?.toString() ?? '—';
-  }
+  static String _enumLabel(dynamic e) => enumLabelAr(e, '—');
 }
 
 class _KV extends StatelessWidget {
@@ -529,7 +525,7 @@ class _KV extends StatelessWidget {
                   highlight ? BrandColors.emerald700 : BrandColors.navy900,
               fontSize: 14,
               fontWeight: FontWeight.w700,
-              fontFamily: mono ? 'monospace' : null,
+              fontFamily: mono ? 'Rubik' : null,
             ),
           ),
         ),
@@ -641,7 +637,7 @@ class _LeaveMiniCard extends StatelessWidget {
                   color: BrandColors.navy900,
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
-                  fontFamily: 'monospace',
+                  fontFamily: 'Rubik',
                 ),
               ),
               const TextSpan(
@@ -690,7 +686,7 @@ class _RequestsMiniTable extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 11,
                         color: BrandColors.slate500,
-                        fontFamily: 'monospace',
+                        fontFamily: 'Rubik',
                       ),
                     ),
                   ),
@@ -732,7 +728,7 @@ class _StatusBadge extends StatelessWidget {
       default:
         bg = BrandColors.slate100;
         fg = BrandColors.slate700;
-        label = val?.toString() ?? '—';
+        label = enumLabelAr(val, '—');
     }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -816,7 +812,7 @@ class _InOutTile extends StatelessWidget {
               value,
               style: const TextStyle(
                 color: BrandColors.navy900,
-                fontFamily: 'monospace',
+                fontFamily: 'Rubik',
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
               ),
@@ -895,26 +891,26 @@ class _AdvancesBody extends StatelessWidget {
                   width: w,
                   child: _MetricBox(
                     label: 'الرصيد المتبقي',
-                    value: remaining.toStringAsFixed(2),
+                    value: moneyAr(remaining, advance!['currency'], alwaysDecimals: true),
                     tone: _MetricTone.warn,
                   )),
               SizedBox(
                   width: w,
                   child: _MetricBox(
                     label: 'القسط الشهر القادم',
-                    value: next.toStringAsFixed(2),
+                    value: moneyAr(next, advance!['currency'], alwaysDecimals: true),
                   )),
               SizedBox(
                   width: w,
                   child: _MetricBox(
                     label: 'إجمالي السلفة',
-                    value: amount.toStringAsFixed(2),
+                    value: moneyAr(amount, advance!['currency'], alwaysDecimals: true),
                   )),
               SizedBox(
                   width: w,
                   child: _MetricBox(
                     label: 'المسدد حتى الآن',
-                    value: paid.toStringAsFixed(2),
+                    value: moneyAr(paid, advance!['currency'], alwaysDecimals: true),
                   )),
             ],
           );
@@ -974,7 +970,7 @@ class _MetricBox extends StatelessWidget {
               color: BrandColors.navy900,
               fontSize: 17,
               fontWeight: FontWeight.w800,
-              fontFamily: 'monospace',
+              fontFamily: 'Rubik',
             ),
           ),
         ],
@@ -1006,19 +1002,19 @@ class _AdvanceRequestsTable extends StatelessWidget {
             child: Row(
               children: [
                 Text(
-                  ((r['amount'] as num?)?.toDouble() ?? 0)
-                      .toStringAsFixed(2),
+                  moneyAr(r['amount'], r['currency'],
+                      alwaysDecimals: true),
                   style: const TextStyle(
                     color: BrandColors.navy900,
                     fontWeight: FontWeight.w700,
-                    fontFamily: 'monospace',
+                    fontFamily: 'Rubik',
                     fontSize: 13,
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    r['reason']?.toString() ?? '—',
+                    textOr(r['reason'], '—'),
                     style: const TextStyle(
                       color: BrandColors.slate500,
                       fontSize: 12,
@@ -1062,9 +1058,9 @@ class _PayslipsTable extends StatelessWidget {
         dataTextStyle: const TextStyle(
           color: BrandColors.navy900,
           fontSize: 12,
-          fontFamily: 'monospace',
+          fontFamily: 'Rubik',
         ),
-        columns: const [
+        columns: [
           DataColumn(label: Text('الفترة')),
           DataColumn(label: Text('الأساسي'), numeric: true),
           DataColumn(label: Text('البدلات'), numeric: true),
@@ -1153,7 +1149,7 @@ class _PasswordFormState extends ConsumerState<_PasswordForm> {
     } on ApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(e.message),
+        content: Text(e.userMessage),
       ));
     } finally {
       if (mounted) setState(() => _submitting = false);

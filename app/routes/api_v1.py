@@ -374,6 +374,18 @@ def my_tasks_global():
     ))
     if not include_archived:
         q = q.filter(Task.archived_at.is_(None))
+    # MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 4) — web parity:
+    # future-scheduled TODO tasks (contract sprint tasks) are hidden
+    # by default on the web list; mobile showed them, which read as
+    # "a task that doesn't exist on the web". ?show_scheduled=1 opts in.
+    if request.args.get("show_scheduled", "0") != "1":
+        from datetime import date as _date
+        from app.models import TaskStatus as _TS
+        q = q.filter(or_(
+            Task.start_date.is_(None),
+            Task.start_date <= _date.today(),
+            Task.status != _TS.TODO,
+        ))
     if status_arg:
         try:
             q = q.filter(Task.status == TaskStatus[status_arg])
@@ -394,6 +406,8 @@ def my_tasks_global():
             "status": t.status.value if t.status else None,
             "priority": t.priority.value if t.priority else None,
             "deadline": t.deadline.isoformat() if t.deadline else None,
+            "start_date": t.start_date.isoformat()
+            if getattr(t, "start_date", None) else None,
             "is_overdue": t.is_overdue,
             "project": _project_brief(t.project),
             # Critical for cross-company follow-ups: tells the caller
@@ -505,6 +519,11 @@ def _customer_brief(c):
         "tax_number": c.tax_number,
         "is_active": bool(c.is_active),
         "balance": float(c.balance or 0),
+        "currency": (c.company.base_currency
+                     if getattr(c, "company", None) else None),
+        "sales_rep_id": c.sales_rep_id,
+        "commission_rate": (float(c.commission_rate)
+                            if c.commission_rate is not None else None),
         "sales_rep": _user_brief(c.sales_rep),
         "created_at": _iso(c.created_at),
     }
@@ -563,6 +582,450 @@ def customer_detail(customer_id):
     if not c:
         return _err("customer not found", 404)
     return jsonify({"customer": _customer_brief(c)})
+
+# ─── Mobile write parity (trial fixes) ───────────────────────────
+# MARSOUD-MOBILE-TRIAL-FIXES-01 (Abdelhamid 2026-12-18) — items
+# 13/14/16/19/23: customers create/edit/delete, invoice create +
+# send-draft, acceptance-item toggle. Every endpoint reuses the
+# exact web services/permissions (partners.manage, invoices.create,
+# invoices.send, contracts.manage) and company isolation; the
+# first-payment recognition rule lives in post_invoice_to_ledger
+# and is untouched. External/financial sends require confirm:true.
+
+def _customer_write_or_error():
+    denied = _customers_access_or_error()
+    if denied:
+        return denied
+    if not has_permission("partners.manage"):
+        return _err("ليست لديك صلاحية إدارة العملاء", 403,
+                    reason="permission")
+    return None
+
+
+def _apply_customer_body(c, body):
+    from app.services.leads_automation import validate_whatsapp_username
+    wa_user, wa_err = validate_whatsapp_username(
+        body.get("whatsapp_username"))
+    if wa_err:
+        return wa_err
+    c.name = (body.get("name") or "").strip()
+    c.contact_person = (body.get("contact_person") or "").strip() or None
+    c.email = (body.get("email") or "").strip() or None
+    c.phone = (body.get("phone") or "").strip() or None
+    c.whatsapp_username = wa_user
+    c.address = (body.get("address") or "").strip() or None
+    c.tax_number = (body.get("tax_number") or "").strip() or None
+    rep = body.get("sales_rep_id")
+    if rep in (None, ""):
+        c.sales_rep_id = None
+    else:
+        try:
+            rep_id = int(rep)
+        except (TypeError, ValueError):
+            return "اختر مندوب مبيعات صحيحًا"
+        from app.models.user import user_companies
+        member = db.session.execute(
+            user_companies.select().where(
+                user_companies.c.company_id == g.active_company.id,
+                user_companies.c.user_id == rep_id)).first()
+        rep_user = db.session.get(User, rep_id)
+        if (member is None or rep_user is None
+                or not rep_user.is_active
+                or rep_user.linked_customer_id is not None):
+            return "مندوب المبيعات لا يخص شركتك"
+        c.sales_rep_id = rep_id
+    rate = body.get("commission_rate")
+    try:
+        rate = float(rate) if rate not in (None, "") else None
+    except (TypeError, ValueError):
+        rate = None
+    c.commission_rate = rate if rate is not None and 0 <= rate <= 100 else None
+    return None
+
+
+@bp.route("/customers/options", methods=["GET"])
+def customer_options():
+    """Web customer-form parity: eligible sales reps for this company."""
+    denied = _customers_access_or_error()
+    if denied:
+        return denied
+    from app.routes.customers import _company_reps
+    return jsonify({
+        "sales_reps": [_user_brief(u) for u in _company_reps()],
+        "currency": g.active_company.base_currency,
+    })
+
+
+@bp.route("/customers", methods=["POST"])
+def customer_create():
+    denied = _customer_write_or_error()
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    c = Customer(company_id=g.active_company.id, name="")
+    err = _apply_customer_body(c, body)
+    if err:
+        return _err(err, 400)
+    if not c.name:
+        return _err("اسم العميل مطلوب", 400)
+    db.session.add(c)
+    db.session.flush()
+    try:
+        from app.services.subsidiary import ensure_customer_account
+        ensure_customer_account(c)
+    except Exception as e:  # noqa: BLE001
+        db.session.rollback()
+        return _err(f"تعذّر إنشاء الحساب الفرعي للعميل: {e}", 400)
+    ob = body.get("opening_balance")
+    try:
+        ob_amount = float(ob) if ob not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        ob_amount = 0.0
+    if abs(ob_amount) > 0.001:
+        from app.services.subsidiary import (
+            record_customer_opening_balance)
+        from app.services.ledger import LedgerError
+        try:
+            record_customer_opening_balance(
+                c, ob_amount, created_by=current_user.id)
+        except LedgerError as e:
+            db.session.rollback()
+            return _err(str(e), 400)
+    db.session.commit()
+    try:
+        from app.services.activity import log_action
+        log_action(action_type="CREATE", entity_type="customer",
+                   entity_id=c.id, entity_label=c.name,
+                   company_id=c.company_id)
+    except Exception:
+        pass
+    return jsonify({"ok": True, "customer": _customer_brief(c)}), 201
+
+
+@bp.route("/customers/<int:customer_id>", methods=["PUT", "PATCH"])
+def customer_update(customer_id):
+    denied = _customer_write_or_error()
+    if denied:
+        return denied
+    c = Customer.query.filter_by(
+        id=customer_id, company_id=g.active_company.id).first()
+    if not c:
+        return _err("customer not found", 404)
+    body = request.get_json(silent=True) or {}
+    err = _apply_customer_body(c, body)
+    if err:
+        db.session.rollback()
+        return _err(err, 400)
+    if not c.name:
+        db.session.rollback()
+        return _err("اسم العميل مطلوب", 400)
+    if "is_active" in body:
+        c.is_active = bool(body["is_active"])
+    db.session.commit()
+    return jsonify({"ok": True, "customer": _customer_brief(c)})
+
+
+@bp.route("/customers/<int:customer_id>", methods=["DELETE"])
+def customer_delete(customer_id):
+    """Delete = deactivate when the customer has financial history
+    (invoices/balance) so journals never orphan; a customer with no
+    history is removed for real. The web has no customer delete at
+    all — this is the safe mobile equivalent, confirm-guarded."""
+    denied = _customer_write_or_error()
+    if denied:
+        return denied
+    c = Customer.query.filter_by(
+        id=customer_id, company_id=g.active_company.id).first()
+    if not c:
+        return _err("customer not found", 404)
+    body = request.get_json(silent=True) or {}
+    if body.get("confirm") is not True:
+        return _err("يلزم تأكيد صريح قبل حذف العميل", 400,
+                    code="confirmation_required",
+                    summary=f"حذف العميل «{c.name}»")
+    has_invoices = Invoice.query.filter_by(
+        company_id=c.company_id, customer_id=c.id).first() is not None
+    if has_invoices or abs(float(c.balance or 0)) > 0.005:
+        c.is_active = False
+        db.session.commit()
+        return jsonify({
+            "ok": True, "deactivated": True,
+            "message": "العميل له فواتير أو رصيد، فتم تعطيله بدل "
+                       "حذفه نهائيًا حفاظًا على القيود.",
+            "customer": _customer_brief(c)})
+    name = c.name
+    db.session.delete(c)
+    db.session.commit()
+    return jsonify({"ok": True, "deleted": True,
+                    "message": f"تم حذف العميل «{name}»."})
+
+
+class _JsonForm:
+    """Adapt a JSON invoice body to the form interface the web
+    _populate_invoice_from_form expects (get/getlist), so mobile
+    creation runs the identical population/recalc path as web."""
+    def __init__(self, body):
+        self._body = body or {}
+        self._items = self._body.get("items") or []
+
+    def get(self, key, default=None):
+        v = self._body.get(key, default)
+        if v is None:
+            return default
+        if isinstance(v, bool):
+            return "1" if v else "0"
+        return str(v)
+
+    def getlist(self, key):
+        if key in ("custom_due_date[]", "custom_amount[]"):
+            rows = (self._body.get("custom_installments")
+                    or self._body.get("installments") or [])
+            field = ("due_date" if key == "custom_due_date[]"
+                     else "amount")
+            return ["" if (r or {}).get(field) is None
+                    else str((r or {}).get(field)) for r in rows]
+        field = {
+            "item_product_id[]": "product_id",
+            "item_description[]": "description",
+            "item_quantity[]": "quantity",
+            "item_unit_price[]": "unit_price",
+            "item_discount_type[]": "discount_type",
+            "item_discount_value[]": "discount_value",
+            "item_unit_id[]": "unit_id",
+            "item_serial_numbers[]": "serial_numbers",
+            "item_cost_center_id[]": "cost_center_id",
+        }.get(key)
+        if field is None:
+            return []
+        return ["" if (it or {}).get(field) is None
+                else str((it or {}).get(field)) for it in self._items]
+
+
+@bp.route("/invoices/create-options", methods=["GET"])
+def invoice_create_options():
+    denied = _invoices_access_or_error()
+    if denied:
+        return denied
+    from app.services.currency import CURRENCY_ORDER, currency_name_ar
+    customers = (Customer.query.filter_by(
+        company_id=g.active_company.id, is_active=True)
+        .order_by(Customer.name).limit(200).all())
+    products = []
+    try:
+        from app.models import Product
+        rows = (Product.query.filter_by(
+            company_id=g.active_company.id)
+            .order_by(Product.name).limit(200).all())
+        products = [{
+            "id": p.id, "name": p.name,
+            "price": float(getattr(p, "default_price", 0) or 0),
+            # Web invoice-form parity: sellable units per product.
+            "units": [{
+                "id": u.id,
+                "name": u.unit_name,
+                "label": u.display_label,
+                "sale_price": float(u.effective_sale_price or 0),
+                "is_base": bool(u.is_base),
+                "conversion_factor": float(u.conversion_factor or 1),
+            } for u in (getattr(p, "units", None) or [])
+                if u.company_id == g.active_company.id],
+        } for p in rows]
+    except Exception:
+        products = []
+    payment_methods = (PaymentMethod.query.filter_by(
+        company_id=g.active_company.id, is_active=True)
+        .order_by(PaymentMethod.is_default.desc(),
+                  PaymentMethod.name).all())
+    cost_centers = []
+    try:
+        from app.routes.invoices import _company_cost_centers
+        cost_centers = [{"id": c.id, "name": c.name,
+                         "code": getattr(c, "code", None)}
+                        for c in _company_cost_centers(
+                            g.active_company.id)]
+    except Exception:
+        cost_centers = []
+    return jsonify({
+        "currencies": [{"code": c, "name_ar": currency_name_ar(c)}
+                       for c in CURRENCY_ORDER],
+        "base_currency": g.active_company.base_currency,
+        "vat_rate": float(g.active_company.vat_rate or 0),
+        "customers": [{"id": c.id, "name": c.name,
+                       "email": c.email} for c in customers],
+        "products": products,
+        "payment_methods": [{"id": m.id, "name": m.name}
+                            for m in payment_methods],
+        "cost_centers": cost_centers,
+    })
+
+
+@bp.route("/invoices", methods=["POST"])
+def invoice_create():
+    denied = _invoices_access_or_error(write=True)
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    try:
+        customer_id = int(body.get("customer_id") or 0)
+    except (TypeError, ValueError):
+        customer_id = 0
+    customer = Customer.query.filter_by(
+        id=customer_id, company_id=g.active_company.id,
+        is_active=True).first()
+    if not customer:
+        return _err("اختر عميلًا صحيحًا أولًا", 400)
+    items = [it for it in (body.get("items") or [])
+             if (it or {}).get("description")]
+    if not items:
+        return _err("أضف بندًا واحدًا على الأقل للفاتورة", 400)
+    body["items"] = items
+    send = body.get("send") is True
+    if send and body.get("confirm") is not True:
+        return _err("يلزم تأكيد صريح قبل إرسال الفاتورة", 400,
+                    code="confirmation_required",
+                    summary="إنشاء الفاتورة وإرسالها للعميل الآن")
+    from app.routes.invoices import (
+        _next_number, _populate_invoice_from_form,
+        _ALLOWED_INVOICE_CURRENCIES, _validate_installment_form,
+        _apply_create_form_installments, _persist_quote_plan)
+    picked = (body.get("currency") or "").strip().upper()
+    currency = (picked if picked in _ALLOWED_INVOICE_CURRENCIES
+                else g.active_company.base_currency)
+    invoice = Invoice(
+        company_id=g.active_company.id,
+        number=_next_number(g.active_company.id),
+        customer_id=customer.id,
+        issue_date=date.today(),
+        due_date=date.today() + timedelta(days=30),
+        currency=currency,
+        tax_rate=(g.active_company.vat_rate
+                  if g.active_company.vat_rate is not None else 0),
+        status=InvoiceStatus.DRAFT,
+        created_by_id=current_user.id,
+    )
+    db.session.add(invoice)
+    db.session.flush()
+    try:
+        form = _JsonForm(body)
+        _populate_invoice_from_form(invoice, form)
+        if send:
+            _validate_installment_form(
+                form, float(invoice.total or 0), invoice.currency,
+                g.active_company.base_currency or "EGP")
+            from app.services.invoicing import post_invoice_to_ledger
+            invoice.status = InvoiceStatus.SENT
+            post_invoice_to_ledger(invoice, created_by=current_user.id)
+            _apply_create_form_installments(
+                invoice, form, current_user.id)
+        else:
+            _persist_quote_plan(invoice, form)
+        db.session.commit()
+    except Exception as e:  # noqa: BLE001
+        db.session.rollback()
+        return _err(str(e) or "تعذّر إنشاء الفاتورة", 400)
+    emailed = False
+    if send and body.get("email_customer") is True:
+        try:
+            # Installment creation already sends the plan email from
+            # _apply_create_form_installments when email_customer=1;
+            # do not double-notify with the generic invoice email.
+            if not invoice.installments:
+                from app.services.email import send_invoice_notification
+                emailed = bool(send_invoice_notification(invoice))
+            else:
+                emailed = True
+        except Exception:
+            emailed = False
+    return jsonify({"ok": True, "emailed": emailed,
+                    "invoice": _invoice_brief(invoice)}), 201
+
+
+@bp.route("/invoices/<int:invoice_id>/send", methods=["POST"])
+def invoice_send_draft(invoice_id):
+    """Item 14: draft → sent from mobile, same path as web send
+    (post_invoice_to_ledger + pending plan + optional email),
+    confirm-guarded because it is external/financial."""
+    denied = _invoices_access_or_error()
+    if denied:
+        return denied
+    if not has_permission("invoices.send"):
+        return _err("ليست لديك صلاحية إرسال الفواتير", 403,
+                    reason="permission")
+    invoice = Invoice.query.filter_by(
+        id=invoice_id, company_id=g.active_company.id).first()
+    if not invoice:
+        return _err("invoice not found", 404)
+    if invoice.status != InvoiceStatus.DRAFT:
+        return _err("الفاتورة ليست مسودة — تم إرسالها بالفعل", 422)
+    body = request.get_json(silent=True) or {}
+    if body.get("confirm") is not True:
+        return _err("يلزم تأكيد صريح قبل إرسال الفاتورة", 400,
+                    code="confirmation_required",
+                    summary=(f"إرسال الفاتورة {invoice.number} "
+                             f"إلى العميل الآن"))
+    from app.services.invoicing import post_invoice_to_ledger
+    from app.services.ledger import LedgerError
+    try:
+        invoice.status = InvoiceStatus.SENT
+        post_invoice_to_ledger(invoice, created_by=current_user.id)
+        from app.services.installments import (
+            apply_pending_plan, InstallmentError)
+        had_plan = bool(invoice.pending_plan_json)
+        try:
+            apply_pending_plan(invoice, actor_id=current_user.id)
+        except InstallmentError as e:
+            raise LedgerError(str(e))
+        db.session.commit()
+    except LedgerError as e:
+        db.session.rollback()
+        return _err(str(e), 400)
+    emailed = False
+    if body.get("email_customer", True) is not False:
+        try:
+            if had_plan and invoice.customer and invoice.customer.email:
+                from app.services.email import send_installment_email
+                send_installment_email(invoice, kind="plan_created")
+                emailed = True
+            else:
+                from app.services.email import send_invoice_notification
+                emailed = bool(send_invoice_notification(invoice))
+        except Exception:
+            emailed = False
+    return jsonify({"ok": True, "emailed": emailed,
+                    "message": "تم إرسال الفاتورة.",
+                    "invoice": _invoice_brief(invoice)})
+
+
+@bp.route("/contracts/<int:contract_id>/acceptance/<int:item_id>/toggle",
+          methods=["POST"])
+def contract_acceptance_toggle(contract_id, item_id):
+    """Item 19: the acceptance checkbox actually toggles + saves,
+    same semantics as the web toggle (is_met/met_at/met_by)."""
+    denied = _contracts_access_or_error(write=True)
+    if denied:
+        return denied
+    from app.models import SprintAcceptanceItem
+    contract = _contract_or_none(contract_id)
+    if contract is None:
+        return _err("contract not found", 404)
+    item = (SprintAcceptanceItem.query
+            .filter_by(id=item_id, company_id=g.active_company.id)
+            .first())
+    if item is None or item.sprint.contract_id != contract.id:
+        return _err("acceptance item not found", 404)
+    body = request.get_json(silent=True) or {}
+    target = body.get("is_met")
+    item.is_met = (not item.is_met) if target is None else bool(target)
+    if item.is_met:
+        item.met_at = datetime.utcnow()
+        item.met_by_id = current_user.id
+    else:
+        item.met_at = None
+        item.met_by_id = None
+    db.session.commit()
+    return jsonify({"ok": True, "item": {
+        "id": item.id, "is_met": bool(item.is_met),
+        "met_at": _iso(item.met_at)}})
 
 
 # ─── Invoices & collection (mobile) ──────────────────────────────
@@ -2331,6 +2794,11 @@ def _approval_brief(type_key, row, detail=False):
         "can_decide": status in ("PENDING", "REQUESTED"),
     }
     rows = []
+    from app.services.currency import currency_name_ar
+
+    def money_text(amount, currency=None):
+        return (f"{float(amount or 0):,.2f} "
+                f"{currency_name_ar(currency or brief['currency'])}")
 
     def add(label, value):
         if value is not None and str(value).strip() != "":
@@ -2371,20 +2839,20 @@ def _approval_brief(type_key, row, detail=False):
         brief["title"] = f"سلفة {row.employee.name}"
         brief["requester_name"] = row.employee.name
         brief["amount"] = float(row.amount or 0)
-        brief["subtitle"] = f"المبلغ المطلوب {brief['amount']:.2f}"
+        brief["subtitle"] = f"المبلغ المطلوب {money_text(brief['amount'])}"
         brief["is_own_request"] = row.created_by == current_user.id
         add("الموظف", row.employee.name)
-        add("المبلغ المطلوب", f"{brief['amount']:.2f}")
+        add("المبلغ المطلوب", money_text(brief['amount']))
         add("سبب الطلب", row.reason)
     elif type_key == "cash_custody":
         brief["title"] = f"عهدة نقدية — {row.holder_name}"
         brief["requester_name"] = row.holder_name
         brief["amount"] = float(row.amount or 0)
         brief["subtitle"] = (
-            f"المبلغ المطلوب {brief['amount']:.2f} · {row.purpose}")
+            f"المبلغ المطلوب {money_text(brief['amount'])} · {row.purpose}")
         brief["is_own_request"] = row.created_by == current_user.id
         add("المستلم", row.holder_name)
-        add("المبلغ المطلوب", f"{brief['amount']:.2f}")
+        add("المبلغ المطلوب", money_text(brief['amount']))
         add("الغرض", row.purpose)
         add("مطلوبة قبل",
             row.needed_by_date.isoformat()
@@ -2406,7 +2874,7 @@ def _approval_brief(type_key, row, detail=False):
         brief["currency"] = row.currency
         brief["subtitle"] = (
             f"{row.vendor.name if row.vendor else '—'} · "
-            f"الإجمالي {brief['amount']:.2f} {row.currency}")
+            f"الإجمالي {money_text(brief['amount'], row.currency)}")
         brief["is_own_request"] = (
             row.requested_by_id == current_user.id)
         add("رقم الطلب", row.number)
@@ -2416,9 +2884,9 @@ def _approval_brief(type_key, row, detail=False):
             row.issue_date.isoformat() if row.issue_date else None)
         add("الاستلام المتوقع",
             row.expected_date.isoformat() if row.expected_date else None)
-        add("قبل الضريبة", f"{float(row.subtotal or 0):.2f}")
-        add("الضريبة", f"{float(row.tax_amount or 0):.2f}")
-        add("الإجمالي", f"{brief['amount']:.2f} {row.currency}")
+        add("قبل الضريبة", money_text(row.subtotal, row.currency))
+        add("الضريبة", money_text(row.tax_amount, row.currency))
+        add("الإجمالي", money_text(brief['amount'], row.currency))
         add("ملاحظات", row.notes)
         if detail:
             brief["items"] = [{
@@ -3336,9 +3804,16 @@ def _agent_pending_proposals():
     newest first — the confirm/cancel cards. Company+user scoped
     exactly like the web chat cards."""
     from app.models import AgentProposal, PROPOSAL_PENDING
+    # MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 24) — proposals
+    # expire after 24h but the flip to EXPIRED is lazy (only on an
+    # execute attempt), so days-old PENDING rows rendered as live
+    # confirm cards and only failed when tapped. Never offer an
+    # expired proposal for confirmation again.
+    cutoff = datetime.utcnow() - timedelta(hours=24)
     return (AgentProposal.query.filter_by(
         company_id=g.active_company.id, user_id=current_user.id,
         status=PROPOSAL_PENDING)
+        .filter(AgentProposal.created_at >= cutoff)
         .order_by(AgentProposal.created_at.desc()).all())
 
 
@@ -3347,12 +3822,146 @@ def _proposal_brief(p):
     financial = p.tool_name in (
         "create_journal_entry", "create_invoice",
         "record_invoice_payment")
+    tool_labels = {
+        "create_task": "إنشاء مهمة",
+        "create_tasks": "إنشاء مهام",
+        "create_journal_entry": "إنشاء قيد محاسبي",
+        "create_invoice": "إنشاء فاتورة",
+        "record_invoice_payment": "تسجيل دفعة فاتورة",
+        "create_customer": "إنشاء عميل",
+        "create_lead": "إنشاء عميل محتمل",
+        "submit_feature_request": "إرسال طلب ميزة",
+    }
+    # Item 24: structured detail lines so the mobile card renders
+    # organised rows instead of one wall of summary text. Labels and
+    # enum values are Arabic; internal ids resolve to names where
+    # possible and are never shown raw.
+    details = []
+    try:
+        args = json.loads(p.input_json or "{}")
+    except (TypeError, ValueError):
+        args = {}
+    labels = {
+        "title": "العنوان", "name": "الاسم", "amount": "المبلغ",
+        "customer_id": "العميل", "customer_name": "العميل",
+        "invoice_id": "الفاتورة", "invoice_number": "الفاتورة",
+        "assignee_id": "المسؤول", "assigned_to_id": "المسؤول",
+        "assignee_name": "المسؤول", "priority": "الأولوية",
+        "deadline": "الاستحقاق", "due_date": "الاستحقاق",
+        "date": "التاريخ", "description": "الوصف",
+        "notes": "ملاحظات", "status": "الحالة",
+        "quantity": "الكمية", "unit_price": "سعر الوحدة",
+        "total": "الإجمالي", "currency": "العملة",
+        "phone": "الهاتف", "email": "البريد الإلكتروني",
+        "project_id": "المشروع", "project_name": "المشروع",
+        "method": "طريقة الدفع", "payment_method": "طريقة الدفع",
+        "tax_rate": "نسبة الضريبة", "discount": "الخصم",
+    }
+    values_ar = {
+        "HIGH": "عالية", "URGENT": "عاجلة", "MEDIUM": "متوسطة",
+        "LOW": "منخفضة", "TODO": "جديدة",
+        "IN_PROGRESS": "قيد التنفيذ", "REVIEW": "مراجعة",
+        "BLOCKED": "متوقفة", "DONE": "منجزة",
+        "cash": "نقدي", "bank": "تحويل بنكي",
+        "bank_transfer": "تحويل بنكي", "card": "بطاقة",
+        "SAR": "ريال سعودي", "EGP": "جنيه مصري",
+        "AED": "درهم إماراتي", "USD": "دولار أمريكي",
+        "EUR": "يورو",
+    }
+
+    def display(key, value):
+        if key in ("assignee_id", "assigned_to_id"):
+            try:
+                user = db.session.get(User, int(value))
+            except (TypeError, ValueError):
+                user = None
+            return (getattr(user, "full_name", None)
+                    or getattr(user, "name", None)
+                    or "مسؤول محدد") if user else "مسؤول محدد"
+        if key == "customer_id":
+            try:
+                customer = Customer.query.filter_by(
+                    id=int(value), company_id=p.company_id).first()
+            except (TypeError, ValueError):
+                customer = None
+            return customer.name if customer else "عميل محدد"
+        if key == "invoice_id":
+            try:
+                invoice = Invoice.query.filter_by(
+                    id=int(value), company_id=p.company_id).first()
+            except (TypeError, ValueError):
+                invoice = None
+            return (f"فاتورة {invoice.number}"
+                    if invoice else "فاتورة محددة")
+        if key == "project_id":
+            try:
+                project = Project.query.filter_by(
+                    id=int(value), company_id=p.company_id).first()
+            except (TypeError, ValueError):
+                project = None
+            return project.name if project else "مشروع محدد"
+        return values_ar.get(str(value), str(value))
+
+    if isinstance(args, dict):
+        for k, v in args.items():
+            if v in (None, "", [], {}):
+                continue
+            if k in ("company_id", "confirm", "idempotency_key"):
+                continue
+            if isinstance(v, list):
+                for i, item in enumerate(v, 1):
+                    if isinstance(item, dict):
+                        parts = [
+                            f"{labels.get(kk, 'تفاصيل')}: "
+                            f"{display(kk, vv)}"
+                            for kk, vv in item.items()
+                            if vv not in (None, "", [], {})
+                            and kk not in (
+                                "company_id", "confirm",
+                                "idempotency_key")
+                        ]
+                        if parts:
+                            details.append({
+                                "label": f"بند {i}",
+                                "value": " — ".join(parts),
+                            })
+                    else:
+                        details.append({
+                            "label": labels.get(k, "تفاصيل"),
+                            "value": display(k, item),
+                        })
+            elif isinstance(v, dict):
+                parts = [
+                    f"{labels.get(kk, 'تفاصيل')}: {display(kk, vv)}"
+                    for kk, vv in v.items()
+                    if vv not in (None, "", [], {})
+                ]
+                if parts:
+                    details.append({
+                        "label": labels.get(k, "تفاصيل"),
+                        "value": " — ".join(parts),
+                    })
+            else:
+                details.append({
+                    "label": labels.get(k, "تفاصيل"),
+                    "value": display(k, v),
+                })
+    status_ar = {
+        "PENDING": "بانتظار تأكيدك",
+        "EXECUTED": "تم التنفيذ",
+        "CANCELLED": "أُلغي",
+        "EXPIRED": "انتهت صلاحيته",
+    }.get(str(p.status or "").upper(), "حالة أخرى")
     return {
         "id": encode_id(p.id),
         "tool": p.tool_name,
+        "tool_label_ar": tool_labels.get(
+            p.tool_name, "عملية مقترحة"),
         "summary_ar": p.summary_ar or "",
+        "details": details[:20],
         "amount_readable": p.amount_readable or "",
         "status": p.status,
+        "status_label_ar": status_ar,
         "is_financial": financial,
         "is_external": p.tool_name == "submit_feature_request",
         "requires_confirmation": True,
@@ -3934,6 +4543,72 @@ def task_create():
     except KeyError:
         return _err(f"unknown priority: {priority_str}", 400)
 
+    # Item 11: web schedule modes. ONCE/DAILY create a TaskSchedule
+    # (materialised by cron / immediately if due), not a Task now.
+    schedule_mode = (body.get("schedule_mode") or "NONE").upper()
+    if schedule_mode in ("ONCE", "DAILY"):
+        def _pdate(raw):
+            try:
+                return date.fromisoformat(str(raw)[:10]) if raw else None
+            except (TypeError, ValueError):
+                return None
+        start_d = _pdate(body.get("schedule_start_date"))
+        end_d = (_pdate(body.get("schedule_end_date"))
+                 if schedule_mode == "DAILY" else None)
+        if not start_d:
+            return _err("تاريخ البدء مطلوب للجدولة", 400)
+        if schedule_mode == "DAILY" and not end_d:
+            return _err("تاريخ الانتهاء مطلوب للتكرار اليومي", 400)
+        exclude_weekdays = []
+        for x in body.get("schedule_exclude_weekdays") or []:
+            try:
+                xi = int(x)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= xi <= 6 and xi not in exclude_weekdays:
+                exclude_weekdays.append(xi)
+        exclude_dates = []
+        for x in body.get("schedule_exclude_dates") or []:
+            d = _pdate(x)
+            if d and d not in exclude_dates:
+                exclude_dates.append(d)
+        from app.services.task_schedules import (
+            create_schedule, ScheduleError)
+        from app.services.rich_text import sanitize_html
+        try:
+            sched = create_schedule(
+                company_id=cid,
+                created_by_id=current_user.id,
+                title=title,
+                description=sanitize_html(
+                    (body.get("description") or "").strip()) or None,
+                priority=priority_str,
+                project_id=project.id if project else None,
+                milestone_id=milestone_id,
+                notes=(body.get("notes") or "").strip() or None,
+                assignee_ids=assignee_ids,
+                recurrence=schedule_mode,
+                start_date=start_d,
+                end_date=end_d,
+                run_time=(body.get("schedule_time") or "").strip()
+                or None,
+                exclude_weekdays=(exclude_weekdays
+                                  if schedule_mode == "DAILY" else None),
+                exclude_dates=(exclude_dates
+                               if schedule_mode == "DAILY" else None),
+            )
+        except ScheduleError as e:
+            db.session.rollback()
+            return _err(str(e), 400)
+        return jsonify({
+            "ok": True, "scheduled": True, "schedule_id": sched.id,
+            "message": ("تمت جدولة المهمة لتاريخ "
+                        f"{start_d.isoformat()}"
+                        if schedule_mode == "ONCE" else
+                        "تم إنشاء التكرار اليومي للمهمة من "
+                        f"{start_d.isoformat()} إلى {end_d.isoformat()}"),
+        }), 201
+
     # Deadline is optional; iso date string.
     deadline = None
     d_raw = (body.get("deadline") or "").strip() if isinstance(
@@ -3949,7 +4624,8 @@ def task_create():
     t = Task(
         company_id=cid,
         title=title,
-        description=(body.get("description") or "").strip() or None,
+        description=__import__("app.services.rich_text", fromlist=["sanitize_html"]).sanitize_html(
+            (body.get("description") or "").strip()) or None,
         project_id=project.id if project else None,
         milestone_id=milestone_id,
         assigned_to_id=assignee_ids[0],
@@ -4090,6 +4766,23 @@ def task_comment(task_id):
         c = add_comment(t, content, user_id=current_user.id)
     except TaskError as e:
         return _err(str(e), 400)
+    # MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 8) — @mentions
+    # from mobile notify exactly like the web comment route.
+    try:
+        from app.services.mentions import parse_mention_ids, notify_mentions
+        _mids = parse_mention_ids(content)
+        if _mids:
+            notify_mentions(
+                actor_user_id=current_user.id,
+                mentioned_user_ids=_mids,
+                company_id=t.company_id,
+                entity_kind="task",
+                entity_label=f"مهمة: {t.title}",
+                link_url=f"/tasks/{t.id}",
+                snippet=content[:200],
+            )
+    except Exception:
+        db.session.rollback()
     return jsonify({
         "comment": {
             "id": c.id,
@@ -4098,6 +4791,274 @@ def task_comment(task_id):
             "created_at": _iso(c.created_at),
         },
     })
+
+
+
+@bp.route("/tasks/create-options", methods=["GET"])
+def task_create_options():
+    """Item 11: web task-form extras for mobile — milestones per
+    project, parent-task candidates, saved templates."""
+    from app.models import Milestone
+    cid = g.active_company.id
+    milestones = {}
+    rows = (Milestone.query.join(Project, Milestone.project_id == Project.id)
+            .filter(Project.company_id == cid)
+            .order_by(Milestone.order, Milestone.id).all())
+    for m in rows:
+        milestones.setdefault(str(m.project_id), []).append(
+            {"id": m.id, "name": m.name})
+    parents = (Task.query.filter(
+        Task.company_id == cid, Task.archived_at.is_(None),
+        Task.parent_task_id.is_(None))
+        .order_by(Task.created_at.desc()).limit(100).all())
+    templates = []
+    try:
+        from sqlalchemy import text as _text
+        trows = db.session.execute(_text(
+            "SELECT id, name, payload_json FROM task_templates "
+            "WHERE company_id = :c ORDER BY name"), {"c": cid}).fetchall()
+        for r in trows:
+            try:
+                payload = json.loads(r[2] or "{}")
+            except (TypeError, ValueError):
+                payload = {}
+            templates.append({"id": r[0], "name": r[1],
+                              "payload": payload})
+    except Exception:
+        db.session.rollback()
+        templates = []
+    customers = (Customer.query.filter_by(
+        company_id=cid, is_active=True)
+        .order_by(Customer.name).limit(200).all())
+    managers = []
+    try:
+        from app.routes.projects import _project_managers
+        managers = [{"id": u.id,
+                     "name": getattr(u, "full_name", None)
+                     or getattr(u, "name", None) or u.email}
+                    for u in _project_managers()]
+    except Exception:
+        managers = []
+    if not managers:
+        managers = [{"id": current_user.id,
+                     "name": getattr(current_user, "full_name", None)
+                     or current_user.email}]
+    project_types = [r[0] for r in db.session.query(Project.type)
+                     .filter(Project.company_id == cid,
+                             Project.type.isnot(None))
+                     .distinct().limit(20).all() if r[0]]
+    return jsonify({
+        "milestones_by_project": milestones,
+        "parent_tasks": [{"id": t.id, "title": t.title,
+                          "project_id": t.project_id} for t in parents],
+        "templates": templates,
+        "customers": [{"id": c.id, "name": c.name} for c in customers],
+        "managers": managers,
+        "project_types": project_types,
+        "can_create_project": has_permission("projects.create"),
+        "can_manage_projects": has_permission("projects.manage"),
+    })
+
+
+
+@bp.route("/tasks/<int:task_id>/save-template", methods=["POST"])
+def task_save_template(task_id):
+    """Item 11: save an existing task as a reusable template,
+    exactly like web POST /tasks/<hid>/save-template."""
+    if not has_permission("tasks.manage"):
+        return _err("ليست لديك صلاحية إدارة المهام", 403)
+    t = db.session.get(Task, task_id)
+    if not t or t.company_id != g.active_company.id:
+        return _err("المهمة غير موجودة", 404)
+    full = has_permission("tasks.view_all")
+    pm_pids = _pm_project_ids() if _role_in(("project_manager",)) else None
+    if not is_visible_to(t, current_user.id, full, pm_pids):
+        return _err("المهمة غير موجودة", 404)
+    body = request.get_json(silent=True) or {}
+    name = ((body.get("name") or "").strip()
+            or (t.title or "قالب"))[:120]
+    from app.services.tasks_extras import assignee_ids_for
+    payload = {
+        "title": t.title or "",
+        "description": t.description or "",
+        "priority": t.priority.name if t.priority else "MEDIUM",
+        "notes": t.notes or "",
+        "project_id": t.project_id,
+        "milestone_id": t.milestone_id,
+        "parent_task_id": t.parent_task_id,
+        "assignee_ids": list(assignee_ids_for(t)),
+    }
+    from sqlalchemy import text as _text
+    try:
+        count = db.session.execute(_text(
+            "SELECT COUNT(*) FROM task_templates "
+            "WHERE company_id = :c"),
+            {"c": g.active_company.id}).scalar() or 0
+        if count >= 200:
+            return _err(
+                "وصلت للحد الأقصى من القوالب (200). "
+                "احذف قالبًا قديمًا أولًا.", 400)
+        result = db.session.execute(_text(
+            "INSERT INTO task_templates "
+            "(company_id, name, payload_json, created_by_id, created_at) "
+            "VALUES (:c, :n, :p, :u, :t) RETURNING id"),
+            {"c": g.active_company.id, "n": name,
+             "p": json.dumps(payload, ensure_ascii=False),
+             "u": current_user.id,
+             "t": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")})
+        template_id = result.scalar()
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    return jsonify({"ok": True, "template": {
+        "id": template_id, "name": name, "payload": payload}}), 201
+
+
+@bp.route("/tasks/templates/<int:template_id>", methods=["DELETE"])
+def task_delete_template(template_id):
+    """Item 11: delete a saved template (web parity), confirm-guarded."""
+    if not has_permission("tasks.manage"):
+        return _err("ليست لديك صلاحية إدارة المهام", 403)
+    body = request.get_json(silent=True) or {}
+    if body.get("confirm") is not True:
+        return _err("يلزم تأكيد صريح قبل حذف القالب", 400,
+                    code="confirmation_required")
+    from sqlalchemy import text as _text
+    result = db.session.execute(_text(
+        "DELETE FROM task_templates "
+        "WHERE id = :i AND company_id = :c"),
+        {"i": template_id, "c": g.active_company.id})
+    if not result.rowcount:
+        db.session.rollback()
+        return _err("القالب غير موجود", 404)
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+@bp.route("/tasks/quick-project", methods=["POST"])
+def task_quick_project():
+    """Item 11: quick-create a project from the task form (web
+    parity), company-scoped with projects.create permission."""
+    if not has_permission("projects.create"):
+        return _err("ليست لديك صلاحية إنشاء مشروع", 403,
+                    reason="permission")
+    body = request.get_json(silent=True) or {}
+    cid = g.active_company.id
+    name = (body.get("name") or "").strip()
+    ptype = (body.get("type") or "").strip()
+    if not name or not ptype:
+        return _err("اسم المشروع والنوع مطلوبان", 400)
+    try:
+        customer_id = int(body.get("customer_id") or 0)
+        manager_id = int(body.get("manager_id") or 0)
+    except (TypeError, ValueError):
+        return _err("بيانات المشروع غير صحيحة", 400)
+    customer = Customer.query.filter_by(
+        id=customer_id, company_id=cid).first()
+    if not customer:
+        return _err("العميل غير موجود في هذه الشركة", 400)
+    try:
+        from app.routes.projects import _project_managers
+        manager_ids = [u.id for u in _project_managers()]
+    except Exception:
+        manager_ids = [current_user.id]
+    if manager_id not in manager_ids:
+        return _err("مدير المشروع غير صالح", 400)
+    def _pd(raw):
+        try:
+            return date.fromisoformat(str(raw)[:10]) if raw else None
+        except (TypeError, ValueError):
+            return None
+    start_d, end_d = _pd(body.get("start_date")), _pd(body.get("end_date"))
+    if not start_d or not end_d:
+        return _err("تواريخ البداية والنهاية مطلوبة", 400)
+    if end_d <= start_d:
+        return _err("تاريخ النهاية يجب أن يكون بعد البداية", 400)
+    from app.models import ProjectStatus, ProjectStatusEvent
+    from app.services.numbering import next_number
+    project = Project(
+        company_id=cid, number=next_number(cid, "PROJECT"),
+        name=name, customer_id=customer_id, type=ptype,
+        manager_id=manager_id, start_date=start_d, end_date=end_d,
+        status=ProjectStatus.PLANNING)
+    db.session.add(project)
+    db.session.flush()
+    db.session.add(ProjectStatusEvent(
+        project_id=project.id, from_status=None,
+        to_status=ProjectStatus.PLANNING,
+        changed_by_id=current_user.id, note="إنشاء المشروع"))
+    db.session.commit()
+    return jsonify({"ok": True,
+                    "project": {"id": project.id,
+                                "name": project.name}}), 201
+
+
+@bp.route("/tasks/quick-milestone", methods=["POST"])
+def task_quick_milestone():
+    """Item 11: quick-create a milestone from the task form."""
+    if not has_permission("projects.manage"):
+        return _err("ليست لديك صلاحية إدارة المشاريع", 403,
+                    reason="permission")
+    body = request.get_json(silent=True) or {}
+    try:
+        pid = int(body.get("project_id") or 0)
+    except (TypeError, ValueError):
+        pid = 0
+    project = Project.query.filter_by(
+        id=pid, company_id=g.active_company.id).first()
+    if not project:
+        return _err("project not found", 404)
+    name = (body.get("name") or "").strip()
+    if not name:
+        return _err("اسم المرحلة مطلوب", 400)
+    from app.models import Milestone
+    next_order = (db.session.query(
+        func.coalesce(func.max(Milestone.order), 0))
+        .filter_by(project_id=project.id).scalar() or 0) + 1
+    target = None
+    if body.get("target_date"):
+        try:
+            target = date.fromisoformat(str(body["target_date"])[:10])
+        except (TypeError, ValueError):
+            target = None
+    milestone = Milestone(project_id=project.id, name=name,
+                          target_date=target, order=next_order)
+    db.session.add(milestone)
+    db.session.commit()
+    return jsonify({"ok": True, "milestone": {
+        "id": milestone.id, "name": milestone.name,
+        "project_id": project.id}}), 201
+
+
+@bp.route("/tasks/<int:task_id>/attachments", methods=["POST"])
+def task_attachment_upload(task_id):
+    """Item 11: attach files to a task from mobile — same
+    save_document path/validation as web creation uploads."""
+    t = db.session.get(Task, task_id)
+    if not t or t.company_id != g.active_company.id:
+        return _err("task not found", 404)
+    full = has_permission("tasks.view_all")
+    pm_pids = _pm_project_ids() if _role_in(("project_manager",)) else None
+    if not is_visible_to(t, current_user.id, full, pm_pids):
+        return _err("task not found", 404)
+    fs = request.files.get("file") or request.files.get("attachment")
+    if not fs or not fs.filename:
+        return _err("اختر ملفًا أولًا", 400)
+    from app.services.opsflow_extras import save_document, DocumentError
+    from app.models import DocumentSourceType, DocumentVisibility
+    try:
+        doc = save_document(
+            company_id=t.company_id,
+            source_type=DocumentSourceType.TASK,
+            source_id=t.id,
+            file_storage=fs,
+            visibility=DocumentVisibility.INTERNAL,
+            uploaded_by_id=current_user.id)
+    except DocumentError as e:
+        return _err(str(e), 400)
+    return jsonify({"ok": True,
+                    "document": {"id": doc.id, "name": doc.name}}), 201
 
 
 # ─── Offline action queue (mobile) ──────────────────────────────

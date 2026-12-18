@@ -31,10 +31,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/theme.dart';
+import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../utils/rich_text.dart';
 import '../../widgets/section_card.dart';
+import 'lead_actions_panel.dart';
 
 final _leadProvider = FutureProvider.autoDispose
     .family<Map<String, dynamic>, int>((ref, id) {
@@ -59,7 +61,7 @@ class LeadDetailScreen extends ConsumerWidget {
       error: (e, _) => Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(e is ApiException ? e.message : e.toString()),
+          child: Text(arabicErrorMessage(e)),
         ),
       ),
       data: (data) {
@@ -104,9 +106,9 @@ class LeadDetailScreen extends ConsumerWidget {
                   children: [
                     _InfoRow(icon: Icons.phone,
                         text: lead['phone']?.toString() ?? '—'),
-                    if ((lead['email'] ?? '').toString().isNotEmpty)
+                    if (hasText(lead['email']))
                       _InfoRow(icon: Icons.email,
-                          text: lead['email'].toString()),
+                          text: textOr(lead['email'])),
                     if (lead['next_meeting'] != null)
                       _InfoRow(icon: Icons.event,
                           text: _fmtDateOnly(
@@ -114,7 +116,7 @@ class LeadDetailScreen extends ConsumerWidget {
                     if (lead['expected_value'] != null)
                       _InfoRow(icon: Icons.attach_money,
                           text:
-                              '${lead['expected_value']} ج.م (متوقّع)'),
+                              '${moneyAr(lead['expected_value'], lead['currency'])} (متوقّع)'),
                   ],
                 ),
               ),
@@ -126,6 +128,11 @@ class LeadDetailScreen extends ConsumerWidget {
                 currentStatus: lead['status']?.toString() ?? '',
                 currentLabel:
                     lead['status_label_ar']?.toString() ?? '',
+                onChanged: () => ref.invalidate(_leadProvider(leadId)),
+              ),
+              const SizedBox(height: 12),
+              LeadActionsPanel(
+                lead: lead,
                 onChanged: () => ref.invalidate(_leadProvider(leadId)),
               ),
               const SizedBox(height: 12),
@@ -494,7 +501,7 @@ class _StatusPicker extends ConsumerWidget {
                       onChanged();
                     } on ApiException catch (e) {
                       messenger.showSnackBar(
-                          SnackBar(content: Text(e.message)));
+                          SnackBar(content: Text(e.userMessage)));
                     }
                   },
                   child: Text(s['label_ar']?.toString() ?? ''),
@@ -559,7 +566,7 @@ class _ActivityCard extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 10.5,
                     color: BrandColors.slate500,
-                    fontFamily: 'monospace',
+                    fontFamily: 'Rubik',
                   )),
             ],
           ),
@@ -582,6 +589,16 @@ class _ActivityCard extends StatelessWidget {
                 fontSize: 12.5,
                 color: BrandColors.slate700,
                 height: 1.6,
+              ),
+            ),
+          ],
+          if (hasText(activity['outcome'])) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Chip(
+                avatar: const Icon(Icons.track_changes_outlined, size: 16),
+                label: Text('النتيجة: ${textOr(activity['outcome'])}'),
               ),
             ),
           ],
@@ -744,7 +761,7 @@ class _HistoryTile extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 10,
                     color: BrandColors.slate500,
-                    fontFamily: 'monospace',
+                    fontFamily: 'Rubik',
                   )),
             ],
           ),
@@ -778,6 +795,8 @@ class _AddActivitySheet extends ConsumerStatefulWidget {
 
 class _AddActivitySheetState extends ConsumerState<_AddActivitySheet> {
   String _type = 'CALL';
+  String? _outcome;
+  Map<String, dynamic> _outcomesByType = const {};
   final _subject = TextEditingController();
   final _body = TextEditingController();
   bool _submitting = false;
@@ -785,6 +804,24 @@ class _AddActivitySheetState extends ConsumerState<_AddActivitySheet> {
   // upload AFTER the activity row is created (need its id).  Cleared
   // on submit success.
   final List<PlatformFile> _stagedFiles = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOutcomes();
+  }
+
+  Future<void> _loadOutcomes() async {
+    try {
+      final actions = await ref
+          .read(mobileExtrasRepoProvider)
+          .leadActions(widget.leadId);
+      if (!mounted) return;
+      setState(() => _outcomesByType =
+          ((actions['activity_outcomes'] as Map?) ?? const {})
+              .cast<String, dynamic>());
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -808,7 +845,7 @@ class _AddActivitySheetState extends ConsumerState<_AddActivitySheet> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذّر اختيار الملف: $e')),
+        SnackBar(content: Text('تعذّر اختيار الملف. حاول مرة أخرى.')),
       );
     }
   }
@@ -829,6 +866,7 @@ class _AddActivitySheetState extends ConsumerState<_AddActivitySheet> {
                   fontSize: 15, fontWeight: FontWeight.w700)),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _type,
             decoration: const InputDecoration(labelText: 'النوع'),
             items: const [
@@ -851,8 +889,36 @@ class _AddActivitySheetState extends ConsumerState<_AddActivitySheet> {
               DropdownMenuItem(value: 'CONTRACT_SIGNED',
                   child: Text('توقيع عقد')),
             ],
-            onChanged: (v) => setState(() => _type = v ?? 'CALL'),
+            onChanged: (v) => setState(() {
+              _type = v ?? 'CALL';
+              _outcome = null;
+            }),
           ),
+          Builder(builder: (context) {
+            final outcomes =
+                ((_outcomesByType[_type] as List?) ?? const [])
+                    .map((e) => e.toString())
+                    .toList();
+            if (outcomes.isEmpty) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: DropdownButtonFormField<String?>(
+                isExpanded: true,
+                initialValue: _outcome,
+                decoration: const InputDecoration(
+                    labelText: 'نتيجة النشاط'),
+                items: [
+                  const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('بدون نتيجة محددة')),
+                  for (final o in outcomes)
+                    DropdownMenuItem<String?>(
+                        value: o, child: Text(o)),
+                ],
+                onChanged: (v) => setState(() => _outcome = v),
+              ),
+            );
+          }),
           const SizedBox(height: 8),
           TextField(
             controller: _subject,
@@ -920,6 +986,7 @@ class _AddActivitySheetState extends ConsumerState<_AddActivitySheet> {
         subject: _subject.text.trim().isEmpty
             ? null : _subject.text.trim(),
         body: _body.text.trim().isEmpty ? null : _body.text.trim(),
+        outcome: _outcome,
       );
       // MARSOUD-MOBILE-ACTIVITY-FILES-01 — upload each staged file
       // AFTER the activity exists.  Failures per-file surface as
@@ -938,15 +1005,47 @@ class _AddActivitySheetState extends ConsumerState<_AddActivitySheet> {
             );
           } on ApiException catch (e) {
             messenger.showSnackBar(SnackBar(
-              content: Text('${f.name}: ${e.message}'),
+              content: Text('${f.name}: ${e.userMessage}'),
             ));
           }
+        }
+      }
+      final suggestion =
+          (res['status_suggestion'] as Map?)?.cast<String, dynamic>();
+      if (suggestion != null && mounted) {
+        final label = textOr(suggestion['label_ar'], 'حالة جديدة');
+        final apply = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            scrollable: true,
+            title: const Text('تحديث حالة العميل المحتمل؟'),
+            content: Text(
+              'بناءً على نتيجة النشاط، نقترح نقل العميل إلى «$label». '
+              'لن تتغير الحالة إلا بتأكيدك.',
+              style: const TextStyle(height: 1.65),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('لا، اتركها كما هي')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('نعم، حدّث الحالة')),
+            ],
+          ),
+        );
+        if (apply == true) {
+          await repo.changeLeadStatus(
+            widget.leadId,
+            newStatus: textOr(suggestion['status']),
+            note: 'تحديث مقترح من نتيجة نشاط في التطبيق',
+          );
         }
       }
       widget.onCreated();
       if (mounted) Navigator.of(context).pop();
     } on ApiException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      messenger.showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }

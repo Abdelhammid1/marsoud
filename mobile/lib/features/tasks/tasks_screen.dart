@@ -53,7 +53,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       error: (e, _) => Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(e is ApiException ? e.message : e.toString()),
+          child: Text(arabicErrorMessage(e)),
         ),
       ),
       data: (data) {
@@ -89,57 +89,24 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
-              SectionCard(
-                icon: Icons.check_circle_outline,
-                title: 'مهامي',
-                subtitle:
-                    'كل مهمة أنت عليها (مسؤول أو ضمن الفريق)، عبر كل شركاتك.',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _CountsRow(
-                      buckets: buckets,
-                      activeFilter: _activeFilter,
-                      onToggle: (status) {
-                        setState(() {
-                          _activeFilter =
-                              _activeFilter == status ? null : status;
-                        });
-                      },
-                    ),
-                    if (_activeFilter != null) ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Text(
-                            'المعروض: ${_statusLabel(_activeFilter!)}',
-                            style: const TextStyle(
-                              color: BrandColors.emerald700,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const Spacer(),
-                          TextButton.icon(
-                            onPressed: () =>
-                                setState(() => _activeFilter = null),
-                            icon: const Icon(Icons.clear, size: 14),
-                            label: const Text('إلغاء الفلتر',
-                                style: TextStyle(fontSize: 11)),
-                            style: TextButton.styleFrom(
-                              minimumSize: Size.zero,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              tapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ] else
-                      const SizedBox(height: 8),
-                  ],
-                ),
+              // MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 3) —
+              // tasks screen redesigned: summary header + filter
+              // pills instead of the cramped counter cells.
+              _TasksHeader(
+                total: tasks.length,
+                open: tasks.where((t) => t['status'] != 'DONE').length,
+                overdue: tasks.where((t) => t['is_overdue'] == true).length,
+              ),
+              const SizedBox(height: 12),
+              _CountsRow(
+                buckets: buckets,
+                activeFilter: _activeFilter,
+                onToggle: (status) {
+                  setState(() {
+                    _activeFilter =
+                        _activeFilter == status ? null : status;
+                  });
+                },
               ),
               const SizedBox(height: 12),
               if (tasks.isEmpty)
@@ -207,15 +174,73 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         'REVIEW' => 'مراجعة',
         'DONE' => 'منجزة',
         'BLOCKED' => 'متوقفة',
-        _ => s,
+        'CANCELLED' => 'ملغاة',
+        _ => 'أخرى',
       };
 }
 
+class _TasksHeader extends StatelessWidget {
+  final int total;
+  final int open;
+  final int overdue;
+  const _TasksHeader(
+      {required this.total, required this.open, required this.overdue});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget stat(String label, int value, Color fg) => Expanded(
+          child: Column(
+            children: [
+              Text('$value',
+                  style: TextStyle(
+                      color: fg, fontSize: 22, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 2),
+              Text(label,
+                  style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600)),
+            ],
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: [BrandColors.navy900, BrandColors.emerald700],
+        ),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('مهامي',
+              style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800)),
+          const SizedBox(height: 2),
+          const Text('كل مهمة أنت عليها، عبر كل شركاتك.',
+              style: TextStyle(color: Colors.white70, fontSize: 12)),
+          const SizedBox(height: 16),
+          Row(children: [
+            stat('كل المهام', total, Colors.white),
+            stat('مفتوحة', open, const Color(0xFFA7F3D0)),
+            stat('متأخرة', overdue,
+                overdue > 0 ? const Color(0xFFFECACA) : Colors.white),
+          ]),
+        ],
+      ),
+    );
+  }
+}
+
+/// Filter pills (item 3): one clear pill per status with its count;
+/// tapping toggles the filter, «الكل» clears it.
 class _CountsRow extends StatelessWidget {
   final Map<String, List<Map<String, dynamic>>> buckets;
-  // MARSOUD-MOBILE-TASKS-FILTER-01 (2026-09-17) — cells are now
-  // tappable filter chips. `activeFilter` = null → no filter; a
-  // status → that cell is highlighted, others are dimmed.
   final String? activeFilter;
   final ValueChanged<String> onToggle;
   const _CountsRow({
@@ -226,65 +251,52 @@ class _CountsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget cell(String key, String label, Color bg, Color fg) {
-      final n = buckets[key]?.length ?? 0;
-      final isActive = activeFilter == key;
-      final isDimmed = activeFilter != null && !isActive;
-      return Expanded(
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () => onToggle(key),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              padding: const EdgeInsets.symmetric(
-                  vertical: 10, horizontal: 6),
-              decoration: BoxDecoration(
-                color: isActive
-                    ? bg.withValues(alpha: 0.55)
-                    : bg.withValues(alpha: isDimmed ? 0.08 : 0.18),
-                borderRadius: BorderRadius.circular(10),
-                border: isActive
-                    ? Border.all(color: fg, width: 1.5)
-                    : Border.all(color: Colors.transparent, width: 1.5),
-              ),
-              child: Column(
-                children: [
-                  Text('$n',
-                      style: TextStyle(
-                        color: isDimmed ? fg.withValues(alpha: 0.4) : fg,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 18,
-                        fontFamily: 'monospace',
-                      )),
-                  Text(label,
-                      style: TextStyle(
-                        color: isDimmed ? fg.withValues(alpha: 0.4) : fg,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                      )),
-                ],
-              ),
+    const defs = [
+      ('TODO', 'جديد'),
+      ('IN_PROGRESS', 'قيد التنفيذ'),
+      ('REVIEW', 'مراجعة'),
+      ('BLOCKED', 'متوقفة'),
+      ('DONE', 'منجزة'),
+    ];
+    Widget pill(String? key, String label, int n) {
+      final active = activeFilter == key;
+      return Padding(
+        padding: const EdgeInsetsDirectional.only(end: 8),
+        child: InkWell(
+          onTap: () => key == null
+              ? (activeFilter != null ? onToggle(activeFilter!) : null)
+              : onToggle(key),
+          borderRadius: BorderRadius.circular(999),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(
+              color: active ? BrandColors.emerald600 : Colors.white,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                  color: active
+                      ? BrandColors.emerald600
+                      : BrandColors.slate200),
             ),
+            child: Text('$label · $n',
+                style: TextStyle(
+                  color: active ? Colors.white : BrandColors.slate700,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                )),
           ),
         ),
       );
     }
 
-    return Row(
-      children: [
-        cell('TODO', 'جديد', BrandColors.slate200, BrandColors.slate700),
-        const SizedBox(width: 6),
-        cell('IN_PROGRESS', 'جاري', BrandColors.blue100, BrandColors.blue700),
-        const SizedBox(width: 6),
-        cell('REVIEW', 'مراجعة', BrandColors.amber50, BrandColors.amber700),
-        const SizedBox(width: 6),
-        cell('BLOCKED', 'متوقف', BrandColors.red50, BrandColors.red700),
-        const SizedBox(width: 6),
-        cell('DONE', 'منجز', BrandColors.emerald100, BrandColors.emerald700),
-      ],
+    final total =
+        buckets.values.fold<int>(0, (a, b) => a + b.length);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(children: [
+        pill(null, 'الكل', total),
+        for (final d in defs) pill(d.$1, d.$2, buckets[d.$1]?.length ?? 0),
+      ]),
     );
   }
 }
@@ -295,7 +307,8 @@ class _TaskRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final title = t['title']?.toString() ?? '—';
-    final deadline = (t['deadline'] as String?)?.substring(0, 10);
+    final _dl = t['deadline']?.toString();
+    final deadline = (_dl != null && _dl.length >= 10) ? _dl.substring(0, 10) : _dl;
     final isOverdue = t['is_overdue'] == true;
     final project = t['project'];
     final priority = t['priority']?.toString();
@@ -305,7 +318,14 @@ class _TaskRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         // MARSOUD-MOBILE-SHIP-READY-01 (H2) — push so back returns
         // to Tasks, not /home.
-        onTap: () => context.push('/tasks/${t['id']}'),
+        onTap: () {
+          final company = t['company'];
+          final companyId = company is Map ? company['id'] : null;
+          final suffix = companyId == null
+              ? ''
+              : '?company_id=$companyId';
+          context.push('/tasks/${t['id']}$suffix');
+        },
         child: Container(
           margin: const EdgeInsets.only(bottom: 8),
           padding: const EdgeInsets.all(12),
@@ -326,21 +346,26 @@ class _TaskRow extends StatelessWidget {
                       style: const TextStyle(
                         color: BrandColors.navy900,
                         fontWeight: FontWeight.w700,
-                        fontSize: 13,
+                        fontSize: 14,
+                        height: 1.4,
                       ),
                     ),
                   ),
-                  if (priority != null)
+                  if (priority != null) ...[
+                    const SizedBox(width: 8),
                     _prioBadge(priority),
+                  ],
                 ],
               ),
-              const SizedBox(height: 8),
-              Row(
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (project is Map) ...[
-                    _projectChip(project['name']?.toString() ?? ''),
-                    const SizedBox(width: 8),
-                  ],
+                  if (project is Map &&
+                      (project['name'] ?? '').toString().isNotEmpty)
+                    _projectChip(project['name'].toString()),
                   if (deadline != null)
                     Row(
                       children: [
@@ -361,16 +386,13 @@ class _TaskRow extends StatelessWidget {
                                 ? BrandColors.red700
                                 : BrandColors.slate500,
                             fontSize: 11,
-                            fontFamily: 'monospace',
+                            fontFamily: 'Rubik',
                             fontWeight:
                                 isOverdue ? FontWeight.w800 : FontWeight.w600,
                           ),
                         ),
                       ],
                     ),
-                  const Spacer(),
-                  const Icon(Icons.chevron_left,
-                      color: BrandColors.slate400, size: 18),
                 ],
               ),
             ],

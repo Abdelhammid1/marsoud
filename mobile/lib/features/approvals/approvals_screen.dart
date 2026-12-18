@@ -3,7 +3,7 @@
 // manager's decision, per server permission + plan: leave,
 // late-permission, advance, cash custody, item custody and
 // purchase-order requests. Approved prototype identity:
-// emerald/navy, Cairo, Material icons only (no emoji). Every
+// emerald/navy, Rubik, Material icons only (no emoji). Every
 // card opens its real detail; approve/reject always go through
 // an explicit confirmation dialog and rejection requires a
 // documented reason — the server enforces both.
@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
+import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/approvals_reports_repository.dart';
 import '../../widgets/module_card.dart';
@@ -23,13 +24,8 @@ Map<String, dynamic> _map(Object? v) =>
 List<Map<String, dynamic>> _maps(Object? v) =>
     ((v as List?) ?? const []).cast<Map<String, dynamic>>();
 
-String _money(Object? v, Object? currency) {
-  if (v == null) return '';
-  final n = (v as num).toDouble();
-  final text =
-      n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsFixed(2);
-  return '$text ${(currency ?? '').toString()}'.trim();
-}
+String _money(Object? v, Object? currency) =>
+    v == null ? '' : moneyAr(v, currency);
 
 IconData _typeIcon(String type) {
   switch (type) {
@@ -254,8 +250,7 @@ class _ApprovalsState extends ConsumerState<ApprovalsScreen> {
               ),
               const SizedBox(height: 10),
             ],
-          const DeveloperFooter(),
-        ],
+                  ],
       ),
     );
   }
@@ -339,6 +334,7 @@ class _ApprovalDetailState
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           title: Text('رفض $typeLabel'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -392,6 +388,7 @@ class _ApprovalDetailState
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           title: Text('اعتماد $typeLabel'),
           content: Text('سيُعتمد «$title».$extra'),
           actions: [
@@ -444,7 +441,7 @@ class _ApprovalDetailState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e is ApiException && e.message.isNotEmpty
-              ? e.message
+              ? e.userMessage
               : 'تعذّر تنفيذ القرار. حاول مرة أخرى.'),
         ),
       );
@@ -605,6 +602,7 @@ class _ApprovalDetailState
               icon: Icons.payments_outlined,
               title: 'طريقة الصرف',
               child: DropdownButtonFormField<int>(
+                isExpanded: true,
                 initialValue: _paymentMethodId,
                 items: [
                   for (final m in methods)
@@ -647,8 +645,7 @@ class _ApprovalDetailState
             child: SizedBox.shrink(),
           ),
         ],
-        const DeveloperFooter(),
-      ],
+              ],
     );
   }
 }

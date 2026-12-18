@@ -3,9 +3,8 @@
 // Tokens taken directly from app/templates/base.html: emerald primary
 // (#047857 → #059669 gradient), navy headings (#0A2540), blue accent
 // (#2563EB), sky background gradient (#FFFFFF → #F0F7FF), slate text,
-// Cairo type at weights 400/600/700/800.
+// Rubik type (bundled locally) at weights 400/600/700/800.
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 class BrandColors {
   // Emerald / primary
@@ -56,15 +55,18 @@ const pageBackgroundGradient = LinearGradient(
 
 class MarsoudTheme {
   static ThemeData light() {
-    final baseText = GoogleFonts.cairoTextTheme(
-      ThemeData.light().textTheme.apply(
-            bodyColor: BrandColors.slate900,
-            displayColor: BrandColors.navy900,
-          ),
-    );
+    // MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 5) — Rubik
+    // everywhere, bundled locally (assets/fonts/Rubik.ttf, OFL) so
+    // the app never downloads a font at runtime.
+    final baseText = ThemeData.light().textTheme.apply(
+          fontFamily: 'Rubik',
+          bodyColor: BrandColors.slate900,
+          displayColor: BrandColors.navy900,
+        );
 
     return ThemeData(
       useMaterial3: true,
+      fontFamily: 'Rubik',
       colorScheme: ColorScheme.fromSeed(
         seedColor: BrandColors.emerald500,
         primary: BrandColors.emerald600,
@@ -83,7 +85,7 @@ class MarsoudTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        titleTextStyle: GoogleFonts.cairo(
+        titleTextStyle: TextStyle(
           color: BrandColors.navy900,
           fontSize: 18,
           fontWeight: FontWeight.w700,
@@ -133,12 +135,12 @@ class MarsoudTheme {
           borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: BrandColors.red500),
         ),
-        labelStyle: GoogleFonts.cairo(
+        labelStyle: TextStyle(
           color: BrandColors.slate700,
           fontWeight: FontWeight.w600,
           fontSize: 14,
         ),
-        floatingLabelStyle: GoogleFonts.cairo(
+        floatingLabelStyle: TextStyle(
           color: BrandColors.blue600,
           fontWeight: FontWeight.w600,
         ),
@@ -156,8 +158,93 @@ class MarsoudTheme {
             borderRadius: BorderRadius.circular(12),
           ),
           elevation: 0,
-          textStyle: GoogleFonts.cairo(
+          textStyle: TextStyle(
             fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+      ),
+      // MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, items 20+21) —
+      // dialogs and buttons redesigned once, app-wide: rounded
+      // sheet-like dialogs, clear primary/secondary actions with
+      // comfortable touch targets, no cramped default Material look.
+      dialogTheme: DialogThemeData(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        titleTextStyle: const TextStyle(
+          fontFamily: 'Rubik',
+          color: BrandColors.navy900,
+          fontSize: 17,
+          fontWeight: FontWeight.w800,
+        ),
+        contentTextStyle: const TextStyle(
+          fontFamily: 'Rubik',
+          color: BrandColors.slate700,
+          fontSize: 14,
+          height: 1.5,
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: BrandColors.emerald600,
+          foregroundColor: Colors.white,
+          minimumSize: const Size(0, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          textStyle: const TextStyle(
+              fontFamily: 'Rubik', fontSize: 15, fontWeight: FontWeight.w700),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: BrandColors.slate700,
+          side: const BorderSide(color: BrandColors.slate200),
+          minimumSize: const Size(0, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          textStyle: const TextStyle(
+              fontFamily: 'Rubik', fontSize: 15, fontWeight: FontWeight.w700),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: BrandColors.emerald700,
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          textStyle: const TextStyle(
+              fontFamily: 'Rubik', fontSize: 14.5, fontWeight: FontWeight.w700),
+        ),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected)
+                ? BrandColors.emerald600
+                : Colors.white),
+        checkColor: const WidgetStatePropertyAll(Colors.white),
+        side: const BorderSide(color: BrandColors.slate400, width: 1.5),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(5),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: BrandColors.slate50,
+        selectedColor: BrandColors.emerald50,
+        side: const BorderSide(color: BrandColors.slate200),
+        labelStyle: const TextStyle(
+            fontFamily: 'Rubik',
+            color: BrandColors.slate700,
+            fontWeight: FontWeight.w600,
+            fontSize: 13),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(999),
         ),
       ),
       dividerTheme: const DividerThemeData(
@@ -168,7 +255,7 @@ class MarsoudTheme {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: BrandColors.navy900,
-        contentTextStyle: GoogleFonts.cairo(
+        contentTextStyle: TextStyle(
           color: Colors.white, fontWeight: FontWeight.w600),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),

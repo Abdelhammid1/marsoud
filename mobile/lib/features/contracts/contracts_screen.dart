@@ -1,6 +1,6 @@
 // MARSOUD-MOBILE-CONTRACTS-01 — contracts (batch 3).
 //
-// Approved prototype identity: emerald/navy, Cairo, dashboard
+// Approved prototype identity: emerald/navy, Rubik, dashboard
 // indicators + search + filter chips (الكل / بانتظار مراجعة
 // العميل / قيد التنفيذ لدينا / بانتظار سداد / متأخرة), contract
 // cards, upcoming payments, sprint cards with task progress and
@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
+import '../../utils/format.dart';
 import '../../data/api_client.dart';
 import '../../data/contracts_repository.dart';
 import '../../widgets/gradient_button.dart';
@@ -28,12 +29,86 @@ Map<String, dynamic> _map(Object? v) =>
 List<Map<String, dynamic>> _maps(Object? v) =>
     ((v as List?) ?? const []).cast<Map<String, dynamic>>();
 
-String _money(Object? v, Object? currency) {
-  final n = (v as num?)?.toDouble() ?? 0;
-  final whole = n == n.roundToDouble();
-  final text = whole ? n.toInt().toString() : n.toStringAsFixed(2);
-  return '$text ${(currency ?? '').toString()}'.trim();
+String _money(Object? v, Object? currency) => moneyAr(v, currency);
+
+String _labelAr(Object? value, [String fallback = 'حالة أخرى']) =>
+    textOr(value, fallback);
+
+String _invoiceStatusAr(Object? raw) => switch ('$raw') {
+      'DRAFT' || 'draft' => 'مسودة',
+      'SENT' || 'sent' => 'مرسلة',
+      'PARTIALLY_PAID' || 'partially_paid' || 'partial' =>
+        'مدفوعة جزئيًا',
+      'PAID' || 'paid' => 'مدفوعة',
+      'OVERDUE' || 'overdue' => 'متأخرة',
+      'CANCELLED' || 'CANCELED' || 'cancelled' || 'canceled' =>
+        'ملغاة',
+      'VOIDED' || 'voided' => 'ملغاة',
+      'REFUNDED' || 'refunded' => 'مستردة',
+      _ => 'حالة أخرى',
+    };
+
+String _minuteKindAr(Object? raw) => switch ('$raw') {
+      'sprint' => 'محضر قبول سبرنت',
+      'final' => 'محضر قبول نهائي',
+      'partial' => 'محضر قبول جزئي',
+      'payment' => 'محضر مرتبط بدفعة',
+      _ => 'محضر قبول',
+    };
+
+String _dateTimeAr(Object? raw) {
+  final text = textOr(raw, '');
+  if (text.isEmpty) return 'بدون تاريخ مسجل';
+  final parsed = DateTime.tryParse(text);
+  if (parsed == null) return text.split('T').first;
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(parsed.day)}-${two(parsed.month)}-${parsed.year} · '
+      '${two(parsed.hour)}:${two(parsed.minute)}';
 }
+
+({IconData icon, Color color}) _eventStyle(String type) {
+  if (type.contains('accepted') || type.contains('minute')) {
+    return (icon: Icons.verified_outlined, color: BrandColors.emerald600);
+  }
+  if (type.contains('deliver')) {
+    return (icon: Icons.send_outlined, color: BrandColors.blue700);
+  }
+  if (type.contains('rework') ||
+      type.contains('feedback') ||
+      type.contains('overdue')) {
+    return (icon: Icons.bug_report_outlined, color: BrandColors.red700);
+  }
+  if (type.contains('payment') || type.contains('invoice')) {
+    return (
+      icon: Icons.payments_outlined,
+      color: BrandColors.amber700
+    );
+  }
+  if (type.contains('change')) {
+    return (
+      icon: Icons.change_circle_outlined,
+      color: BrandColors.navy700
+    );
+  }
+  if (type.contains('portal') || type.contains('weekly') ||
+      type.contains('reminder')) {
+    return (icon: Icons.mail_outline, color: BrandColors.slate500);
+  }
+  if (type.contains('acceptance')) {
+    return (
+      icon: Icons.fact_check_outlined,
+      color: BrandColors.emerald700
+    );
+  }
+  if (type.contains('sprint') || type.contains('task')) {
+    return (
+      icon: Icons.rocket_launch_outlined,
+      color: BrandColors.navy700
+    );
+  }
+  return (icon: Icons.history_outlined, color: BrandColors.slate500);
+}
+
 
 Widget _tag(String label, Color bg, Color fg) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
@@ -61,7 +136,7 @@ Widget _bucketTag(Map<String, dynamic> contract) {
       return _tag('بانتظار سداد', BrandColors.red50,
           BrandColors.red700);
     default:
-      return _tag((contract['status_label_ar'] ?? '').toString(),
+      return _tag(_labelAr(contract['status_label_ar']),
           BrandColors.emerald50, BrandColors.emerald700);
   }
 }
@@ -89,7 +164,7 @@ Widget _title(String text, String sub) => Padding(
     );
 
 String _errorText(Object? e, String fallback) {
-  if (e is ApiException && e.message.isNotEmpty) return e.message;
+  if (e is ApiException && e.message.isNotEmpty) return e.userMessage;
   return fallback;
 }
 
@@ -242,7 +317,7 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
               Text(
                 'تقدم المهام $pct% '
                 '(${contract['tasks_done']}/${contract['tasks_total']})'
-                ' · ${(resp['label_ar'] ?? '').toString()}',
+                ' · ${_labelAr(resp['label_ar'], 'المسؤولية غير محددة')}',
                 style: const TextStyle(
                   color: BrandColors.slate700,
                   fontSize: 12,
@@ -255,7 +330,7 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
                   'الدفعة التالية: '
                   '${(nextPayment['title'] ?? '').toString()} — '
                   '${_money(nextPayment['amount'], nextPayment['currency'])}'
-                  ' (${(nextPayment['status_label_ar'] ?? '').toString()})',
+                  ' (${_labelAr(nextPayment['status_label_ar'])})',
                   style: const TextStyle(
                     color: BrandColors.slate500,
                     fontSize: 12,
@@ -396,7 +471,7 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
                   subtitle:
                       '${_money(row['amount'], row['currency'])}'
                       '${(row['date'] ?? '').toString().isNotEmpty ? ' · متوقعة ${row['date']}' : ''}'
-                      ' · ${(_map(row['payment'])['status_label_ar'] ?? '').toString()}',
+                      ' · ${_labelAr(_map(row['payment'])['status_label_ar'])}',
                   onTap: () =>
                       context.push('/contracts/${row['contract_id']}'),
                 ),
@@ -404,8 +479,7 @@ class _ContractsState extends ConsumerState<ContractsScreen> {
               ],
             ],
           ],
-          const DeveloperFooter(),
-        ],
+                  ],
       ),
     );
   }
@@ -424,6 +498,7 @@ class _ContractDetailState
     extends ConsumerState<ContractDetailScreen> {
   bool _loading = true;
   bool _busy = false;
+  final Set<int> _togglingAcceptance = {};
   Object? _error;
   Map<String, dynamic> _data = const {};
 
@@ -468,6 +543,7 @@ class _ContractDetailState
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: Text(body),
         actions: [
@@ -491,6 +567,7 @@ class _ContractDetailState
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -535,6 +612,41 @@ class _ContractDetailState
       _snack(_errorText(e, fallback));
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _toggleAcceptance(
+      Map<String, dynamic> item, bool target) async {
+    final id = (item['id'] as num?)?.toInt();
+    if (id == null || _togglingAcceptance.contains(id)) return;
+    final previous = item['is_met'] == true;
+    final previousMetAt = item['met_at'];
+    setState(() {
+      item['is_met'] = target;
+      _togglingAcceptance.add(id);
+    });
+    try {
+      final result = await ref
+          .read(contractsRepoProvider)
+          .toggleAcceptance(widget.contractId, id, target);
+      final saved = _map(result['item']);
+      if (!mounted) return;
+      setState(() {
+        item['is_met'] = saved['is_met'] == true;
+        item['met_at'] = saved['met_at'];
+        _togglingAcceptance.remove(id);
+      });
+      _snack(target
+          ? 'تم تعليم بند القبول كمُتحقق وحفظه.'
+          : 'تم إلغاء تحقق بند القبول وحفظه.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        item['is_met'] = previous;
+        item['met_at'] = previousMetAt;
+        _togglingAcceptance.remove(id);
+      });
+      _snack(_errorText(e, 'تعذّر حفظ بند القبول. حاول مرة أخرى.'));
     }
   }
 
@@ -624,6 +736,7 @@ class _ContractDetailState
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(isChange
             ? 'طلب تغيير من العميل'
             : 'ملاحظات عيوب من العميل'),
@@ -693,7 +806,7 @@ class _ContractDetailState
       icon: Icons.rocket_launch_outlined,
       title: (sprint['name_ar'] ?? sprint['title']).toString(),
       subtitle: [
-        (sprint['status_label_ar'] ?? '').toString(),
+        _labelAr(sprint['status_label_ar']),
         if ((sprint['forecast_end'] ?? '').toString().isNotEmpty)
           'التسليم المتوقع ${sprint['forecast_end']}',
         if ((sprint['review_deadline'] ?? '').toString().isNotEmpty)
@@ -739,30 +852,56 @@ class _ContractDetailState
             )
           else
             for (final item in items)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      item['is_met'] == true
-                          ? Icons.check_circle
-                          : Icons.radio_button_unchecked,
-                      size: 17,
-                      color: item['is_met'] == true
-                          ? BrandColors.emerald600
-                          : BrandColors.slate400,
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: item['is_met'] == true
+                      ? BrandColors.emerald50
+                      : BrandColors.slate50,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: item['is_met'] == true
+                        ? BrandColors.emerald100
+                        : BrandColors.slate200,
+                  ),
+                ),
+                child: CheckboxListTile(
+                  dense: true,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 8),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: item['is_met'] == true,
+                  onChanged: (!canManage ||
+                          _togglingAcceptance
+                              .contains((item['id'] as num?)?.toInt()))
+                      ? null
+                      : (v) => _toggleAcceptance(item, v ?? false),
+                  title: Text(
+                    textOr(item['text'], 'بند قبول'),
+                    style: TextStyle(
+                      color: BrandColors.navy900,
+                      fontSize: 13,
+                      height: 1.55,
+                      fontWeight: item['is_met'] == true
+                          ? FontWeight.w700
+                          : FontWeight.w600,
+                      decoration: item['is_met'] == true
+                          ? TextDecoration.lineThrough
+                          : null,
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text((item['text'] ?? '').toString(),
-                          style: const TextStyle(
-                            color: BrandColors.slate700,
-                            fontSize: 12.5,
-                            height: 1.5,
-                          )),
-                    ),
-                  ],
+                  ),
+                  subtitle: Text(
+                    _togglingAcceptance
+                            .contains((item['id'] as num?)?.toInt())
+                        ? 'جارٍ الحفظ…'
+                        : item['is_met'] == true
+                            ? 'مُتحقق${hasText(item['met_at']) ? ' · ${_dateTimeAr(item['met_at'])}' : ''}'
+                            : canManage
+                                ? 'اضغط للتعليم كمُتحقق وحفظه'
+                                : 'غير مُتحقق بعد',
+                    style: const TextStyle(
+                        color: BrandColors.slate500, fontSize: 11.5),
+                  ),
                 ),
               ),
           if (deliveries.isNotEmpty) ...[
@@ -779,7 +918,7 @@ class _ContractDetailState
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Text(
                   'دورة ${d['cycle_no']}: '
-                  '${(d['status_label_ar'] ?? '').toString()}'
+                  '${_labelAr(d['status_label_ar'])}'
                   '${(d['review_deadline'] ?? '').toString().isNotEmpty ? ' · مراجعة حتى ${d['review_deadline']}' : ''}'
                   '${(d['issues_text'] ?? '').toString().isNotEmpty ? '\n${d['issues_text']}' : ''}',
                   style: const TextStyle(
@@ -864,12 +1003,12 @@ class _ContractDetailState
           '${(payment['title'] ?? '').toString()} — '
           '${_money(payment['amount'], payment['currency'])}',
       subtitle: [
-        (payment['status_label_ar'] ?? '').toString(),
-        (payment['trigger_label_ar'] ?? '').toString(),
+        _labelAr(payment['status_label_ar']),
+        _labelAr(payment['trigger_label_ar'], 'عند الاستحقاق'),
         if ((payment['expected_date'] ?? '').toString().isNotEmpty)
           'متوقعة ${payment['expected_date']}',
         if (invoice.isNotEmpty)
-          'فاتورة ${invoice['number']} (${invoice['status']})'
+          'فاتورة ${textOr(invoice['number'], 'بدون رقم')} · ${_invoiceStatusAr(invoice['status'])}'
               '${(invoice['due_date'] ?? '').toString().isNotEmpty ? ' سداد حتى ${invoice['due_date']}' : ''}',
       ].where((s) => s.isNotEmpty).join(' · '),
       onTap: invoice.isNotEmpty
@@ -916,9 +1055,9 @@ class _ContractDetailState
               (contract['title'] ?? '').toString(),
               [
                 (contract['customer_name'] ?? '').toString(),
-                (contract['status_label_ar'] ?? '').toString(),
+                _labelAr(contract['status_label_ar']),
                 _money(contract['value'], contract['currency']),
-                (resp['label_ar'] ?? '').toString(),
+                _labelAr(resp['label_ar'], 'المسؤولية غير محددة'),
               ].where((s) => s.isNotEmpty).join(' · '),
             ),
             if (!canManage)
@@ -1001,8 +1140,8 @@ class _ContractDetailState
                   icon: Icons.verified_outlined,
                   title: 'محضر قبول ${minute['number']}',
                   subtitle:
-                      '${(minute['kind'] ?? '').toString()}'
-                      '${(minute['accepted_at'] ?? '').toString().isNotEmpty ? ' · ${minute['accepted_at']}' : ''}',
+                      '${_minuteKindAr(minute['kind'])}'
+                      '${hasText(minute['accepted_at']) ? ' · ${_dateTimeAr(minute['accepted_at'])}' : ''}',
                   onTap: () => context.go('/contracts'),
                 ),
                 const SizedBox(height: 10),
@@ -1022,7 +1161,7 @@ class _ContractDetailState
                   icon: Icons.change_circle_outlined,
                   title: (change['title'] ?? '').toString(),
                   subtitle:
-                      '${(change['status_label_ar'] ?? '').toString()}'
+                      '${_labelAr(change['status_label_ar'])}'
                       ' · أثر ${change['days_impact']} يوم',
                   onTap: () => context.go('/contracts'),
                 ),
@@ -1038,22 +1177,135 @@ class _ContractDetailState
                     fontWeight: FontWeight.w800,
                   )),
               const SizedBox(height: 10),
-              for (final event in events)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    '${(event['label_ar'] ?? '').toString()} — '
-                    '${(event['summary'] ?? '').toString()}',
-                    style: const TextStyle(
-                      color: BrandColors.slate500,
-                      fontSize: 12,
-                      height: 1.6,
-                    ),
-                  ),
+              SectionCard(
+                icon: Icons.timeline_outlined,
+                title: 'سجل أحداث العقد',
+                subtitle: 'الأحدث أولًا، بترتيب واضح وتواريخ كاملة.',
+                child: Column(
+                  children: [
+                    for (var i = 0; i < events.length; i++)
+                      _ContractEventTile(
+                        event: events[i],
+                        isLast: i == events.length - 1,
+                      ),
+                  ],
                 ),
+              ),
             ],
           ],
-          const DeveloperFooter(),
+                  ],
+      ),
+    );
+  }
+}
+
+
+class _ContractEventTile extends StatelessWidget {
+  final Map<String, dynamic> event;
+  final bool isLast;
+  const _ContractEventTile({required this.event, required this.isLast});
+
+  @override
+  Widget build(BuildContext context) {
+    final style = _eventStyle(textOr(event['event_type'], ''));
+    final actor = switch (textOr(event['actor'], '')) {
+      'client' => 'العميل',
+      'us' || 'team' || 'company' => 'فريقنا',
+      'system' => 'النظام',
+      _ => '',
+    };
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 38,
+            child: Column(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: style.color.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                        color: style.color.withValues(alpha: 0.28)),
+                  ),
+                  child: Icon(style.icon, size: 17, color: style.color),
+                ),
+                if (!isLast)
+                  Expanded(
+                    child: Container(
+                      width: 2,
+                      margin: const EdgeInsets.symmetric(vertical: 4),
+                      color: BrandColors.slate200,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: isLast ? 2 : 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 7,
+                    runSpacing: 3,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        _labelAr(event['label_ar'], 'حدث في العقد'),
+                        style: const TextStyle(
+                            color: BrandColors.navy900,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800),
+                      ),
+                      if (actor.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: BrandColors.slate100,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(actor,
+                              style: const TextStyle(
+                                  color: BrandColors.slate700,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700)),
+                        ),
+                    ],
+                  ),
+                  if (hasText(event['summary'])) ...[
+                    const SizedBox(height: 3),
+                    Text(textOr(event['summary']),
+                        style: const TextStyle(
+                            color: BrandColors.slate700,
+                            fontSize: 12.5,
+                            height: 1.65)),
+                  ],
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      const Icon(Icons.schedule_outlined,
+                          size: 13, color: BrandColors.slate400),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(_dateTimeAr(event['occurred_at']),
+                            style: const TextStyle(
+                                color: BrandColors.slate500,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );

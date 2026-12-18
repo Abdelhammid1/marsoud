@@ -1,0 +1,1000 @@
+// MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 13) — full
+// invoice creation on mobile, mirroring the web form: customer
+// (with quick-add), dates, Arabic currency names, items/products,
+// line + invoice discounts, tax, notes, reminders, and the optional
+// down-payment / installment plan (equal or custom). Saving a draft
+// never sends anything; sending requires an explicit confirmation
+// summary first. The first-payment recognition rule is unchanged —
+// a sent invoice is not recognised in the ledger until first money.
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../app/theme.dart';
+import '../../data/api_client.dart';
+import '../../data/crm_repository.dart';
+import '../../data/invoices_repository.dart';
+import '../../utils/format.dart';
+import '../../widgets/section_card.dart';
+
+class _ItemDraft {
+  int? productId;
+  int? unitId;
+  int? costCenterId;
+  String discountType = 'NONE';
+  final description = TextEditingController();
+  final quantity = TextEditingController(text: '1');
+  final unitPrice = TextEditingController();
+  final discountValue = TextEditingController();
+  final serials = TextEditingController();
+
+  double get qty => double.tryParse(quantity.text.trim()) ?? 0;
+  double get price => double.tryParse(unitPrice.text.trim()) ?? 0;
+  double get lineSubtotal => qty * price;
+  double get lineDiscount {
+    final v = double.tryParse(discountValue.text.trim()) ?? 0;
+    final amt = switch (discountType) {
+      'PERCENT' => lineSubtotal * v / 100,
+      'FIXED' || 'AMOUNT' => v,
+      _ => 0.0,
+    };
+    return amt.clamp(0, lineSubtotal).toDouble();
+  }
+
+  double get lineTotal => lineSubtotal - lineDiscount;
+
+  void dispose() {
+    description.dispose();
+    quantity.dispose();
+    unitPrice.dispose();
+    discountValue.dispose();
+    serials.dispose();
+  }
+}
+
+class _InstallmentDraft {
+  DateTime date;
+  final amount = TextEditingController();
+  _InstallmentDraft(this.date);
+  void dispose() => amount.dispose();
+}
+
+class InvoiceNewScreen extends ConsumerStatefulWidget {
+  final int? initialCustomerId;
+  const InvoiceNewScreen({super.key, this.initialCustomerId});
+
+  @override
+  ConsumerState<InvoiceNewScreen> createState() =>
+      _InvoiceNewScreenState();
+}
+
+class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
+  bool _loading = true;
+  bool _saving = false;
+  Object? _error;
+  Map<String, dynamic> _options = const {};
+
+  int? _customerId;
+  String _currency = 'EGP';
+  DateTime _issueDate = DateTime.now();
+  DateTime _dueDate = DateTime.now().add(const Duration(days: 30));
+  final _taxRate = TextEditingController(text: '0');
+  final _notes = TextEditingController();
+  final _internalNotes = TextEditingController();
+  bool _sendReminders = true;
+  bool _emailCustomer = true;
+  String _invoiceDiscountType = 'NONE';
+  final _invoiceDiscountValue = TextEditingController();
+  final List<_ItemDraft> _items = [_ItemDraft()];
+
+  // Installments / down-payment (web parity).
+  bool _useInstallments = false;
+  String _installmentMode = 'equal';
+  final _downPayment = TextEditingController();
+  int? _downPaymentMethodId;
+  final _installmentCount = TextEditingController(text: '3');
+  DateTime _installmentStart =
+      DateTime.now().add(const Duration(days: 30));
+  final _exchangeRate = TextEditingController();
+  final List<_InstallmentDraft> _customRows = [
+    _InstallmentDraft(DateTime.now().add(const Duration(days: 30))),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _customerId = widget.initialCustomerId;
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _taxRate.dispose();
+    _notes.dispose();
+    _internalNotes.dispose();
+    _invoiceDiscountValue.dispose();
+    _downPayment.dispose();
+    _installmentCount.dispose();
+    _exchangeRate.dispose();
+    for (final i in _items) {
+      i.dispose();
+    }
+    for (final r in _customRows) {
+      r.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final data =
+          await ref.read(invoicesRepoProvider).createOptions();
+      if (!mounted) return;
+      setState(() {
+        _options = data;
+        _currency =
+            textOr(data['base_currency'], _currency).toUpperCase();
+        _taxRate.text =
+            ((data['vat_rate'] as num?)?.toDouble() ?? 0)
+                .toStringAsFixed(2)
+                .replaceFirst(RegExp(r'\.?0+$'), '');
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
+  List<Map<String, dynamic>> _list(String key) =>
+      ((_options[key] as List?) ?? const [])
+          .cast<Map<String, dynamic>>();
+
+  double get _itemsTotal =>
+      _items.fold(0, (sum, i) => sum + i.lineTotal);
+  double get _invoiceDiscount {
+    final v =
+        double.tryParse(_invoiceDiscountValue.text.trim()) ?? 0;
+    final amt = switch (_invoiceDiscountType) {
+      'PERCENT' => _itemsTotal * v / 100,
+      'FIXED' || 'AMOUNT' => v,
+      _ => 0.0,
+    };
+    return amt.clamp(0, _itemsTotal).toDouble();
+  }
+
+  double get _taxable => _itemsTotal - _invoiceDiscount;
+  double get _tax =>
+      _taxable * (double.tryParse(_taxRate.text.trim()) ?? 0) / 100;
+  double get _total => _taxable + _tax;
+  double get _down =>
+      double.tryParse(_downPayment.text.trim()) ?? 0;
+
+  String _date(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  void _snack(String msg, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: error ? Colors.red.shade600 : null,
+    ));
+  }
+
+  Future<void> _quickAddCustomer() async {
+    final name = TextEditingController();
+    final phone = TextEditingController();
+    final email = TextEditingController();
+    final wa = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('عميل جديد'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _field(name, 'اسم العميل *'),
+            _field(phone, 'الهاتف',
+                keyboard: TextInputType.phone),
+            _field(email, 'البريد الإلكتروني',
+                keyboard: TextInputType.emailAddress),
+            _field(wa, 'اسم مستخدم واتساب (بدون @)'),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('إضافة العميل')),
+        ],
+      ),
+    );
+    if (ok != true || name.text.trim().isEmpty) return;
+    try {
+      final r = await ref.read(crmRepoProvider).createCustomer({
+        'name': name.text.trim(),
+        if (phone.text.trim().isNotEmpty) 'phone': phone.text.trim(),
+        if (email.text.trim().isNotEmpty) 'email': email.text.trim(),
+        if (wa.text.trim().isNotEmpty)
+          'whatsapp_username': wa.text.trim(),
+      });
+      final id = ((r['customer'] as Map?)?['id'] as num?)?.toInt();
+      await _load();
+      if (id != null && mounted) {
+        setState(() => _customerId = id);
+      }
+      _snack('تمت إضافة العميل واختياره للفاتورة.');
+    } catch (e) {
+      _snack(arabicErrorMessage(e), error: true);
+    }
+  }
+
+  String? _validate() {
+    if (_customerId == null) return 'اختر العميل أولًا.';
+    final validItems = _items
+        .where((i) => i.description.text.trim().isNotEmpty)
+        .toList();
+    if (validItems.isEmpty) return 'أضف بندًا واحدًا على الأقل.';
+    for (final i in validItems) {
+      if (i.qty <= 0) return 'كمية كل بند يجب أن تكون أكبر من صفر.';
+      if (i.price < 0) return 'سعر البند لا يمكن أن يكون سالبًا.';
+    }
+    if (_total <= 0) return 'إجمالي الفاتورة يجب أن يكون أكبر من صفر.';
+    if (_dueDate.isBefore(_issueDate)) {
+      return 'تاريخ الاستحقاق قبل تاريخ الإصدار.';
+    }
+    if (_useInstallments) {
+      if (_down < 0 || _down > _total) {
+        return 'الدفعة المقدمة يجب أن تكون بين صفر وإجمالي الفاتورة.';
+      }
+      if (_down > 0 && _downPaymentMethodId == null) {
+        return 'اختر طريقة دفع الدفعة المقدمة.';
+      }
+      final base = textOr(_options['base_currency']).toUpperCase();
+      if (_down > 0 &&
+          _currency != base &&
+          (double.tryParse(_exchangeRate.text.trim()) ?? 0) <= 0) {
+        return 'سعر الصرف مطلوب لدفعة مقدمة بعملة أجنبية.';
+      }
+      if (_installmentMode == 'equal') {
+        final count = int.tryParse(_installmentCount.text.trim()) ?? 0;
+        if (count < 2) return 'عدد الأقساط يجب أن يكون قسطين على الأقل.';
+        if (_total - _down <= 0) {
+          return 'المتبقي بعد الدفعة المقدمة يجب أن يكون أكبر من صفر.';
+        }
+      } else {
+        final rows = _customRows
+            .where((r) => r.amount.text.trim().isNotEmpty)
+            .toList();
+        if (rows.isEmpty) return 'أدخل قسطًا واحدًا على الأقل.';
+        final sum = rows.fold<double>(
+            0,
+            (s, r) =>
+                s + (double.tryParse(r.amount.text.trim()) ?? 0));
+        if ((sum - (_total - _down)).abs() > 0.01) {
+          return 'مجموع الأقساط يجب أن يساوي المتبقي بعد الدفعة المقدمة: '
+              '${moneyAr(_total - _down, _currency)}.';
+        }
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic> _body({required bool send}) => {
+        'customer_id': _customerId,
+        'currency': _currency,
+        'issue_date': _date(_issueDate),
+        'due_date': _date(_dueDate),
+        'tax_rate': double.tryParse(_taxRate.text.trim()) ?? 0,
+        'notes': _notes.text.trim(),
+        'internal_notes': _internalNotes.text.trim(),
+        'send_reminders': _sendReminders,
+        'invoice_discount_type': _invoiceDiscountType,
+        'invoice_discount_value':
+            double.tryParse(_invoiceDiscountValue.text.trim()) ?? 0,
+        'items': [
+          for (final i in _items)
+            if (i.description.text.trim().isNotEmpty)
+              {
+                if (i.productId != null) 'product_id': i.productId,
+                if (i.unitId != null) 'unit_id': i.unitId,
+                'description': i.description.text.trim(),
+                'quantity': i.qty,
+                'unit_price': i.price,
+                'discount_type': i.discountType,
+                'discount_value':
+                    double.tryParse(i.discountValue.text.trim()) ?? 0,
+                if (i.costCenterId != null)
+                  'cost_center_id': i.costCenterId,
+                if (i.serials.text.trim().isNotEmpty)
+                  'serial_numbers': i.serials.text.trim(),
+              },
+        ],
+        if (_useInstallments) ...{
+          'installment_mode': _installmentMode,
+          'down_payment_amount': _down,
+          if (_downPaymentMethodId != null)
+            'down_payment_method_id': _downPaymentMethodId,
+          if (_exchangeRate.text.trim().isNotEmpty)
+            'exchange_rate':
+                double.tryParse(_exchangeRate.text.trim()),
+          if (_installmentMode == 'equal') ...{
+            'installment_count':
+                int.tryParse(_installmentCount.text.trim()) ?? 0,
+            'installment_start_date': _date(_installmentStart),
+          } else
+            'custom_installments': [
+              for (final r in _customRows)
+                if (r.amount.text.trim().isNotEmpty)
+                  {
+                    'due_date': _date(r.date),
+                    'amount':
+                        double.tryParse(r.amount.text.trim()) ?? 0,
+                  },
+            ],
+        },
+        'send': send,
+        if (send) 'confirm': true,
+        'email_customer': send && _emailCustomer,
+      };
+
+  Future<void> _submit({required bool send}) async {
+    final problem = _validate();
+    if (problem != null) {
+      _snack(problem, error: true);
+      return;
+    }
+    if (send) {
+      final customer = _list('customers').firstWhere(
+        (c) => (c['id'] as num?)?.toInt() == _customerId,
+        orElse: () => const {},
+      );
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: const Text('تأكيد إنشاء الفاتورة وإرسالها'),
+          content: Text(
+            'العميل: ${textOr(customer['name'], 'العميل')}\n'
+            'الإجمالي: ${moneyAr(_total, _currency)}\n'
+            'الاستحقاق: ${_date(_dueDate)}\n'
+            '${_useInstallments ? 'الدفعة المقدمة: ${moneyAr(_down, _currency)} مع خطة أقساط.\n' : ''}'
+            '${_emailCustomer ? 'سيُرسل إشعار بالبريد للعميل إن كان بريده مسجلًا.\n' : 'لن يُرسل بريد للعميل.\n'}'
+            'لن تُرحّل الفاتورة محاسبيًا إلا عند أول دفعة.',
+            style: const TextStyle(height: 1.7),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('رجوع')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('تأكيد الإرسال')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    setState(() => _saving = true);
+    try {
+      final r = await ref
+          .read(invoicesRepoProvider)
+          .createInvoice(_body(send: send));
+      final id = ((r['invoice'] as Map?)?['id'] as num?)?.toInt();
+      if (!mounted) return;
+      _snack(send
+          ? 'تم إنشاء الفاتورة وإرسالها.'
+          : 'تم حفظ الفاتورة كمسودة.');
+      if (id != null) {
+        context.go('/invoices/$id');
+      } else {
+        context.go('/invoices');
+      }
+    } catch (e) {
+      _snack(arabicErrorMessage(e), error: true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Widget _field(TextEditingController c, String label,
+          {int lines = 1,
+          TextInputType? keyboard,
+          ValueChanged<String>? onChanged}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: c,
+          minLines: lines,
+          maxLines: lines == 1 ? 1 : lines + 2,
+          keyboardType: keyboard,
+          onChanged: onChanged,
+          decoration: InputDecoration(labelText: label),
+        ),
+      );
+
+  Future<void> _pickDate(
+      DateTime initial, ValueChanged<DateTime> onPicked) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      firstDate: now.subtract(const Duration(days: 365 * 2)),
+      lastDate: now.add(const Duration(days: 365 * 5)),
+      initialDate: initial,
+    );
+    if (picked != null) onPicked(picked);
+  }
+
+  Widget _dateButton(String label, DateTime value,
+          ValueChanged<DateTime> onPicked) =>
+      OutlinedButton.icon(
+        onPressed: () => _pickDate(value, onPicked),
+        icon: const Icon(Icons.calendar_month_outlined),
+        label: Text('$label: ${_date(value)}'),
+      );
+
+  Widget _discountTypeDropdown(
+          String value, ValueChanged<String> onChanged) =>
+      DropdownButtonFormField<String>(
+        isExpanded: true,
+        initialValue: value,
+        decoration: const InputDecoration(labelText: 'نوع الخصم'),
+        items: const [
+          DropdownMenuItem(value: 'NONE', child: Text('بدون خصم')),
+          DropdownMenuItem(value: 'PERCENT', child: Text('نسبة %')),
+          DropdownMenuItem(value: 'FIXED', child: Text('مبلغ ثابت')),
+        ],
+        onChanged: (v) => onChanged(v ?? 'NONE'),
+      );
+
+  Widget _itemCard(int index) {
+    final item = _items[index];
+    final products = _list('products');
+    final centers = _list('cost_centers');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: BrandColors.slate50,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: BrandColors.slate200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text('بند ${index + 1}',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: BrandColors.navy900)),
+              ),
+              if (_items.length > 1)
+                IconButton(
+                  tooltip: 'حذف البند',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => setState(() {
+                    _items.removeAt(index).dispose();
+                  }),
+                ),
+            ],
+          ),
+          if (products.isNotEmpty) ...[
+            DropdownButtonFormField<int?>(
+              isExpanded: true,
+              initialValue: item.productId,
+              decoration: const InputDecoration(
+                  labelText: 'منتج جاهز (اختياري)'),
+              items: [
+                const DropdownMenuItem<int?>(
+                    value: null, child: Text('بند يدوي')),
+                for (final p in products)
+                  DropdownMenuItem<int?>(
+                    value: (p['id'] as num).toInt(),
+                    child: Text(textOr(p['name'], 'منتج')),
+                  ),
+              ],
+              onChanged: (v) => setState(() {
+                item.productId = v;
+                item.unitId = null;
+                if (v != null) {
+                  final p = products.firstWhere(
+                      (e) => (e['id'] as num).toInt() == v);
+                  item.description.text = textOr(p['name']);
+                  item.unitPrice.text =
+                      ((p['price'] as num?)?.toDouble() ?? 0)
+                          .toStringAsFixed(2);
+                  final units = ((p['units'] as List?) ?? const [])
+                      .cast<Map<String, dynamic>>();
+                  if (units.isNotEmpty) {
+                    final base = units.firstWhere(
+                      (u) => u['is_base'] == true,
+                      orElse: () => units.first,
+                    );
+                    item.unitId = (base['id'] as num).toInt();
+                    item.unitPrice.text =
+                        ((base['sale_price'] as num?)?.toDouble() ??
+                                (p['price'] as num?)?.toDouble() ??
+                                0)
+                            .toStringAsFixed(2);
+                  }
+                }
+              }),
+            ),
+            const SizedBox(height: 12),
+          ],
+          Builder(builder: (context) {
+            final product = products.where(
+                (e) => (e['id'] as num?)?.toInt() == item.productId);
+            final units = product.isEmpty
+                ? const <Map<String, dynamic>>[]
+                : ((product.first['units'] as List?) ?? const [])
+                    .cast<Map<String, dynamic>>();
+            if (units.length <= 1) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: DropdownButtonFormField<int?>(
+                isExpanded: true,
+                initialValue: item.unitId,
+                decoration: const InputDecoration(
+                    labelText: 'وحدة البيع'),
+                items: [
+                  for (final u in units)
+                    DropdownMenuItem<int?>(
+                      value: (u['id'] as num).toInt(),
+                      child: Text(textOr(u['label'], 'وحدة')),
+                    ),
+                ],
+                onChanged: (v) => setState(() {
+                  item.unitId = v;
+                  final unit = units.where(
+                      (u) => (u['id'] as num?)?.toInt() == v);
+                  if (unit.isNotEmpty) {
+                    item.unitPrice.text =
+                        ((unit.first['sale_price'] as num?)
+                                    ?.toDouble() ??
+                                0)
+                            .toStringAsFixed(2);
+                  }
+                }),
+              ),
+            );
+          }),
+          _field(item.description, 'وصف البند *'),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _field(item.quantity, 'الكمية',
+                    keyboard: const TextInputType.numberWithOptions(
+                        decimal: true),
+                    onChanged: (_) => setState(() {})),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _field(
+                    item.unitPrice,
+                    'سعر الوحدة (${currencyNameAr(_currency)})',
+                    keyboard: const TextInputType.numberWithOptions(
+                        decimal: true),
+                    onChanged: (_) => setState(() {})),
+              ),
+            ],
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _discountTypeDropdown(item.discountType,
+                    (v) => setState(() => item.discountType = v)),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _field(item.discountValue, 'قيمة خصم البند',
+                    keyboard: const TextInputType.numberWithOptions(
+                        decimal: true),
+                    onChanged: (_) => setState(() {})),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (centers.isNotEmpty) ...[
+            DropdownButtonFormField<int?>(
+              isExpanded: true,
+              initialValue: item.costCenterId,
+              decoration: const InputDecoration(
+                  labelText: 'مركز التكلفة (اختياري)'),
+              items: [
+                const DropdownMenuItem<int?>(
+                    value: null, child: Text('بدون مركز تكلفة')),
+                for (final c in centers)
+                  DropdownMenuItem<int?>(
+                    value: (c['id'] as num).toInt(),
+                    child: Text(textOr(c['name'], 'مركز تكلفة')),
+                  ),
+              ],
+              onChanged: (v) =>
+                  setState(() => item.costCenterId = v),
+            ),
+            const SizedBox(height: 12),
+          ],
+          _field(item.serials, 'الأرقام التسلسلية (اختياري)',
+              lines: 2),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: Text(
+              'إجمالي البند: ${moneyAr(item.lineTotal, _currency)}',
+              style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: BrandColors.emerald700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _totals() {
+    Widget row(String label, double value, {bool bold = false}) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              Expanded(child: Text(label)),
+              Flexible(
+                child: Text(moneyAr(value, _currency),
+                    textAlign: TextAlign.end,
+                    style: TextStyle(
+                        fontWeight:
+                            bold ? FontWeight.w800 : FontWeight.w600,
+                        color: BrandColors.navy900,
+                        fontSize: bold ? 16 : 13)),
+              ),
+            ],
+          ),
+        );
+    return Column(
+      children: [
+        row('مجموع البنود', _itemsTotal),
+        if (_invoiceDiscount > 0)
+          row('خصم الفاتورة', -_invoiceDiscount),
+        row('الخاضع للضريبة', _taxable),
+        row('الضريبة', _tax),
+        const Divider(),
+        row('الإجمالي', _total, bold: true),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          SectionCard(
+            icon: Icons.lock_outline,
+            title: 'تعذّر فتح إنشاء فاتورة',
+            subtitle: arabicErrorMessage(_error!),
+            child: OutlinedButton.icon(
+              onPressed: _load,
+              icon: const Icon(Icons.refresh),
+              label: const Text('حاول مرة أخرى'),
+            ),
+          ),
+        ],
+      );
+    }
+    final customers = _list('customers');
+    final currencies = _list('currencies');
+    final methods = _list('payment_methods');
+    final base = textOr(_options['base_currency']).toUpperCase();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 110),
+      children: [
+        const Text('فاتورة جديدة',
+            style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                color: BrandColors.navy900)),
+        const SizedBox(height: 4),
+        const Text(
+          'احفظها مسودة أو أرسلها بعد مراجعة الملخص. '
+          'الفاتورة المرسلة لا تُرحّل محاسبيًا إلا عند أول دفعة.',
+          style: TextStyle(
+              color: BrandColors.slate500, height: 1.6, fontSize: 12.5),
+        ),
+        const SizedBox(height: 16),
+        SectionCard(
+          icon: Icons.person_outline,
+          title: 'العميل والتواريخ',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButtonFormField<int>(
+                isExpanded: true,
+                initialValue: _customerId,
+                decoration:
+                    const InputDecoration(labelText: 'العميل *'),
+                items: [
+                  for (final c in customers)
+                    DropdownMenuItem<int>(
+                      value: (c['id'] as num).toInt(),
+                      child: Text(textOr(c['name'], 'عميل')),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _customerId = v),
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  onPressed: _quickAddCustomer,
+                  icon: const Icon(Icons.person_add_alt_1),
+                  label: const Text('إضافة عميل جديد'),
+                ),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _dateButton('تاريخ الإصدار', _issueDate,
+                      (d) => setState(() => _issueDate = d)),
+                  _dateButton('تاريخ الاستحقاق', _dueDate,
+                      (d) => setState(() => _dueDate = d)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                initialValue: _currency,
+                decoration:
+                    const InputDecoration(labelText: 'عملة الفاتورة'),
+                items: [
+                  for (final c in currencies)
+                    DropdownMenuItem<String>(
+                      value: textOr(c['code']).toUpperCase(),
+                      child: Text(textOr(c['name_ar'],
+                          currencyNameAr(c['code']))),
+                    ),
+                ],
+                onChanged: (v) =>
+                    setState(() => _currency = v ?? _currency),
+              ),
+              const SizedBox(height: 12),
+              _field(_taxRate, 'نسبة الضريبة %',
+                  keyboard: const TextInputType.numberWithOptions(
+                      decimal: true),
+                  onChanged: (_) => setState(() {})),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('تذكيرات الاستحقاق للعميل'),
+                value: _sendReminders,
+                onChanged: (v) =>
+                    setState(() => _sendReminders = v),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        SectionCard(
+          icon: Icons.list_alt_outlined,
+          title: 'بنود الفاتورة',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < _items.length; i++) _itemCard(i),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    setState(() => _items.add(_ItemDraft())),
+                icon: const Icon(Icons.add),
+                label: const Text('إضافة بند'),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _discountTypeDropdown(
+                        _invoiceDiscountType,
+                        (v) => setState(
+                            () => _invoiceDiscountType = v)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _field(
+                        _invoiceDiscountValue, 'خصم على الفاتورة',
+                        keyboard:
+                            const TextInputType.numberWithOptions(
+                                decimal: true),
+                        onChanged: (_) => setState(() {})),
+                  ),
+                ],
+              ),
+              _totals(),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        SectionCard(
+          icon: Icons.calendar_month_outlined,
+          title: 'الدفعة المقدمة والأقساط',
+          subtitle:
+              'اختياري. عند الحفظ كمسودة تُحفظ خطة الأقساط المخصصة وتُفعّل عند الإرسال.',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('تفعيل الدفعة المقدمة / الأقساط'),
+                value: _useInstallments,
+                onChanged: (v) =>
+                    setState(() => _useInstallments = v),
+              ),
+              if (_useInstallments) ...[
+                _field(_downPayment,
+                    'الدفعة المقدمة (${currencyNameAr(_currency)})',
+                    keyboard: const TextInputType.numberWithOptions(
+                        decimal: true),
+                    onChanged: (_) => setState(() {})),
+                DropdownButtonFormField<int>(
+                  isExpanded: true,
+                  initialValue: _downPaymentMethodId,
+                  decoration: const InputDecoration(
+                      labelText: 'طريقة دفع الدفعة المقدمة'),
+                  items: [
+                    for (final m in methods)
+                      DropdownMenuItem<int>(
+                        value: (m['id'] as num).toInt(),
+                        child: Text(textOr(m['name'], 'طريقة دفع')),
+                      ),
+                  ],
+                  onChanged: (v) =>
+                      setState(() => _downPaymentMethodId = v),
+                ),
+                if (_currency != base) ...[
+                  const SizedBox(height: 12),
+                  _field(_exchangeRate, 'سعر الصرف عند التحصيل',
+                      keyboard:
+                          const TextInputType.numberWithOptions(
+                              decimal: true)),
+                ],
+                const SizedBox(height: 12),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(
+                        value: 'equal',
+                        icon: Icon(Icons.balance_outlined),
+                        label: Text('أقساط متساوية')),
+                    ButtonSegment(
+                        value: 'custom',
+                        icon: Icon(Icons.tune_outlined),
+                        label: Text('جدول مخصص')),
+                  ],
+                  selected: {_installmentMode},
+                  onSelectionChanged: (v) => setState(
+                      () => _installmentMode = v.first),
+                ),
+                const SizedBox(height: 12),
+                if (_installmentMode == 'equal') ...[
+                  _field(_installmentCount, 'عدد الأقساط',
+                      keyboard: TextInputType.number),
+                  _dateButton('تاريخ أول قسط', _installmentStart,
+                      (d) => setState(() => _installmentStart = d)),
+                ] else ...[
+                  for (var i = 0; i < _customRows.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: _dateButton(
+                                'الاستحقاق',
+                                _customRows[i].date,
+                                (d) => setState(
+                                    () => _customRows[i].date = d)),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _field(
+                                _customRows[i].amount, 'المبلغ',
+                                keyboard: const TextInputType
+                                    .numberWithOptions(decimal: true),
+                                onChanged: (_) => setState(() {})),
+                          ),
+                          if (_customRows.length > 1)
+                            IconButton(
+                              tooltip: 'حذف القسط',
+                              icon: const Icon(Icons.delete_outline),
+                              onPressed: () => setState(() =>
+                                  _customRows.removeAt(i).dispose()),
+                            ),
+                        ],
+                      ),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: () => setState(() => _customRows.add(
+                        _InstallmentDraft(_customRows.last.date
+                            .add(const Duration(days: 30))))),
+                    icon: const Icon(Icons.add),
+                    label: const Text('إضافة قسط'),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'المطلوب توزيعه: '
+                    '${moneyAr(_total - _down, _currency)}',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: BrandColors.slate700),
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        SectionCard(
+          icon: Icons.notes_outlined,
+          title: 'ملاحظات وإرسال',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _field(_notes, 'ملاحظات تظهر للعميل', lines: 3),
+              _field(_internalNotes, 'ملاحظات داخلية', lines: 2),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                    'إرسال إشعار بالبريد عند إرسال الفاتورة'),
+                value: _emailCustomer,
+                onChanged: (v) =>
+                    setState(() => _emailCustomer = v),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed:
+                    _saving ? null : () => _submit(send: false),
+                icon: const Icon(Icons.drafts_outlined),
+                label: const Text('حفظ مسودة'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton.icon(
+                onPressed:
+                    _saving ? null : () => _submit(send: true),
+                icon: _saving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child:
+                            CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.send_outlined),
+                label: const Text('إنشاء وإرسال'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

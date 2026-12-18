@@ -57,6 +57,23 @@ class InvoicesRepository {
         });
     return v as Map<String, dynamic>;
   }
+
+  // MARSOUD-MOBILE-TRIAL-FIXES-01 (items 13+14) — create invoice
+  // (draft or sent) + send a draft, confirm-guarded in the UI.
+  Future<Map<String, dynamic>> createOptions() async =>
+      (await _api.get('/api/v1/invoices/create-options'))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> createInvoice(
+          Map<String, dynamic> body) async =>
+      (await _api.postOnlineOnly('/api/v1/invoices', body: body))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> sendDraft(int invoiceId,
+          {bool emailCustomer = true}) async =>
+      (await _api.postOnlineOnly('/api/v1/invoices/$invoiceId/send',
+          body: {'confirm': true, 'email_customer': emailCustomer}))
+          as Map<String, dynamic>;
 }
 
 final invoicesRepoProvider = Provider<InvoicesRepository>(

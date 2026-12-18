@@ -11,6 +11,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/mobile_extras_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
 
 final _stagesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>(
@@ -18,6 +19,10 @@ final _stagesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>(
   final r = await ref.watch(mobileExtrasRepoProvider).leadStages();
   return (r['stages'] as List).cast<Map<String, dynamic>>();
 });
+
+final _leadOptionsProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>>(
+        (ref) => ref.watch(mobileExtrasRepoProvider).leadOptions());
 
 final _leadsProvider = FutureProvider.autoDispose
     .family<Map<String, dynamic>, String?>((ref, status) {
@@ -44,7 +49,7 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
           error: (e, _) => Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
-              child: Text(e is ApiException ? e.message : e.toString()),
+              child: Text(arabicErrorMessage(e)),
             ),
           ),
           data: (data) {
@@ -137,43 +142,110 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
   final _formKey = GlobalKey<FormState>();
   final _clientNameCtl = TextEditingController();
   final _phoneCtl = TextEditingController();
+  final _emailCtl = TextEditingController();
+  final _waCtl = TextEditingController();
   final _serviceCtl = TextEditingController();
+  final _expectedCtl = TextEditingController();
+  final _requestCtl = TextEditingController();
   final _notesCtl = TextEditingController();
+  final _meetingNotesCtl = TextEditingController();
+  final _salesCtl = TextEditingController();
+  final Set<String> _systems = {};
+  String? _industry;
+  String? _ideaStage;
+  String? _leadType;
+  String? _source;
+  int? _campaignId;
+  int? _assignedToId;
+  DateTime? _nextMeeting;
   bool _saving = false;
 
   @override
   void dispose() {
-    _clientNameCtl.dispose();
-    _phoneCtl.dispose();
-    _serviceCtl.dispose();
-    _notesCtl.dispose();
+    for (final c in [
+      _clientNameCtl, _phoneCtl, _emailCtl, _waCtl, _serviceCtl,
+      _expectedCtl, _requestCtl, _notesCtl, _meetingNotesCtl, _salesCtl,
+    ]) {
+      c.dispose();
+    }
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({bool dupOk = false}) async {
     if (!_formKey.currentState!.validate()) return;
+    if (_serviceCtl.text.trim().isEmpty && _systems.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('اختر نظامًا مطلوبًا أو اكتب الخدمة المطلوبة.'),
+        backgroundColor: Colors.red,
+      ));
+      return;
+    }
     setState(() => _saving = true);
     try {
       await ref.read(mobileExtrasRepoProvider).createLead(
             clientName: _clientNameCtl.text.trim(),
             phone: _phoneCtl.text.trim(),
             serviceNeeded: _serviceCtl.text.trim(),
+            email: _emailCtl.text.trim(),
+            whatsappUsername: _waCtl.text.trim(),
+            systemsNeeded: _systems.toList(),
+            industry: _industry,
+            ideaStage: _ideaStage,
+            expectedValue: double.tryParse(_expectedCtl.text.trim()),
+            leadType: _leadType,
+            source: _source,
+            campaignId: _campaignId,
+            assignedToId: _assignedToId,
+            requestDescription: _requestCtl.text.trim(),
             notes: _notesCtl.text.trim(),
+            meetingNotes: _meetingNotesCtl.text.trim(),
+            salesActionRequired: _salesCtl.text.trim(),
+            nextMeeting: _nextMeeting?.toIso8601String(),
+            dupOk: dupOk,
           );
       if (!mounted) return;
       Navigator.of(context).pop(true);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('تم إضافة العميل المحتمل'),
+          content: Text('تمت إضافة العميل المحتمل'),
           backgroundColor: BrandColors.emerald600,
         ),
       );
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
+      final body = (e.body as Map?)?.cast<String, dynamic>() ?? const {};
+      if (e.status == 409 && body['code'] == 'duplicate_lead' && !dupOk) {
+        final dup =
+            (body['duplicate'] as Map?)?.cast<String, dynamic>() ?? const {};
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            scrollable: true,
+            title: const Text('يوجد عميل محتمل مشابه'),
+            content: Text(
+              'يوجد بالفعل «${textOr(dup['client_name'], 'عميل محتمل')}» '
+              'بنفس الهاتف أو البريد'
+              '${hasText(dup['status_label_ar']) ? ' وحالته: ${textOr(dup['status_label_ar'])}' : ''}.\n'
+              'هل تريد إنشاء عميل محتمل جديد رغم ذلك؟',
+              style: const TextStyle(height: 1.7),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('إلغاء')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('إنشاء رغم التكرار')),
+            ],
+          ),
+        );
+        if (ok == true && mounted) await _submit(dupOk: true);
+        return;
+      }
       final msg = e.status == 403
           ? 'ما عندكش صلاحية إضافة عميل محتمل — كلّم مدير المبيعات.'
-          : e.message;
+          : e.userMessage;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(msg),
             backgroundColor: Colors.red.shade600),
@@ -182,14 +254,101 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('حدث خطأ: $e'),
+        SnackBar(content: Text(arabicErrorMessage(e)),
             backgroundColor: Colors.red.shade600),
       );
     }
   }
 
+  Widget _field(TextEditingController c, String label,
+          {IconData? icon,
+          TextInputType? keyboard,
+          int lines = 1,
+          bool required = false}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextFormField(
+          controller: c,
+          keyboardType: keyboard,
+          minLines: lines,
+          maxLines: lines == 1 ? 1 : lines + 2,
+          decoration: InputDecoration(
+            labelText: label,
+            prefixIcon: icon == null ? null : Icon(icon),
+            alignLabelWithHint: lines > 1,
+          ),
+          validator: required
+              ? (v) => (v == null || v.trim().isEmpty)
+                  ? 'حقل مطلوب'
+                  : null
+              : null,
+        ),
+      );
+
+  Widget _label(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(text,
+            style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                color: BrandColors.navy900,
+                fontSize: 13.5)),
+      );
+
+  Widget _stringDropdown(String label, String? value,
+      List<String> items, ValueChanged<String?> onChanged) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: DropdownButtonFormField<String?>(
+        isExpanded: true,
+        initialValue: value,
+        decoration: InputDecoration(labelText: label),
+        items: [
+          const DropdownMenuItem<String?>(
+              value: null, child: Text('غير محدد')),
+          for (final item in items)
+            DropdownMenuItem<String?>(value: item, child: Text(item)),
+        ],
+        onChanged: onChanged,
+      ),
+    );
+  }
+
+  Widget _codeDropdown(String label, String? value,
+      List<Map<String, dynamic>> items, ValueChanged<String?> onChanged) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: DropdownButtonFormField<String?>(
+        isExpanded: true,
+        initialValue: value,
+        decoration: InputDecoration(labelText: label),
+        items: [
+          const DropdownMenuItem<String?>(
+              value: null, child: Text('غير محدد')),
+          for (final item in items)
+            DropdownMenuItem<String?>(
+              value: textOr(item['code'], ''),
+              child: Text(textOr(item['label_ar'], 'اختيار')),
+            ),
+        ],
+        onChanged: onChanged,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final optionsAsync = ref.watch(_leadOptionsProvider);
+    final options = optionsAsync.valueOrNull ?? const {};
+    List<String> labels(String key) =>
+        ((options[key] as List?) ?? const [])
+            .map((e) => e.toString())
+            .where((e) => e.isNotEmpty)
+            .toList();
+    List<Map<String, dynamic>> maps(String key) =>
+        ((options[key] as List?) ?? const [])
+            .cast<Map<String, dynamic>>();
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
       child: Form(
@@ -203,61 +362,153 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
                     color: BrandColors.navy900)),
+            const SizedBox(height: 6),
+            const Text(
+              'نفس اختيارات نموذج الويب. الاسم والهاتف والخدمة أو النظام المطلوب هي الأساس.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: BrandColors.slate500, fontSize: 12, height: 1.6),
+            ),
             const SizedBox(height: 16),
-            TextFormField(
-              controller: _clientNameCtl,
-              textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: 'اسم العميل *',
-                prefixIcon: Icon(Icons.person_outline),
-                border: OutlineInputBorder(),
+            if (optionsAsync.isLoading)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: LinearProgressIndicator(),
               ),
-              validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'حقل مطلوب' : null,
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _phoneCtl,
-              keyboardType: TextInputType.phone,
-              textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: 'رقم الجوال *',
-                prefixIcon: Icon(Icons.phone_outlined),
-                border: OutlineInputBorder(),
+            _field(_clientNameCtl, 'اسم العميل *',
+                icon: Icons.person_outline, required: true),
+            _field(_phoneCtl, 'رقم الجوال *',
+                icon: Icons.phone_outlined,
+                keyboard: TextInputType.phone,
+                required: true),
+            _field(_emailCtl, 'البريد الإلكتروني',
+                icon: Icons.email_outlined,
+                keyboard: TextInputType.emailAddress),
+            _field(_waCtl, 'اسم مستخدم واتساب (بدون @)',
+                icon: Icons.chat_bubble_outline),
+            if (labels('systems').isNotEmpty) ...[
+              _label('الأنظمة المطلوبة'),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final system in labels('systems'))
+                    FilterChip(
+                      label: Text(system),
+                      selected: _systems.contains(system),
+                      onSelected: (v) => setState(() =>
+                          v ? _systems.add(system) : _systems.remove(system)),
+                    ),
+                ],
               ),
-              validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'حقل مطلوب' : null,
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _serviceCtl,
-              textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: 'الخدمة المطلوبة *',
-                prefixIcon: Icon(Icons.work_outline),
-                border: OutlineInputBorder(),
-              ),
-              validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'حقل مطلوب' : null,
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _notesCtl,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'ملاحظات (اختياري)',
-                alignLabelWithHint: true,
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              height: 48,
-              child: FilledButton.icon(
-                onPressed: _saving ? null : _submit,
-                style: FilledButton.styleFrom(
-                  backgroundColor: BrandColors.emerald600,
+              const SizedBox(height: 12),
+            ],
+            _field(_serviceCtl, 'الخدمة المطلوبة (أو اختر نظامًا بالأعلى)',
+                icon: Icons.work_outline),
+            _stringDropdown('المجال', _industry, labels('industries'),
+                (v) => setState(() => _industry = v)),
+            _stringDropdown('مرحلة الفكرة', _ideaStage,
+                labels('idea_stages'),
+                (v) => setState(() => _ideaStage = v)),
+            _codeDropdown('نوع العميل المحتمل', _leadType,
+                maps('lead_types'), (v) => setState(() => _leadType = v)),
+            _codeDropdown('مصدر العميل', _source, maps('sources'),
+                (v) => setState(() => _source = v)),
+            if (maps('campaigns').isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: DropdownButtonFormField<int?>(
+                  isExpanded: true,
+                  initialValue: _campaignId,
+                  decoration:
+                      const InputDecoration(labelText: 'الحملة'),
+                  items: [
+                    const DropdownMenuItem<int?>(
+                        value: null, child: Text('بدون حملة')),
+                    for (final c in maps('campaigns'))
+                      DropdownMenuItem<int?>(
+                        value: (c['id'] as num).toInt(),
+                        child: Text(textOr(c['name'], 'حملة')),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _campaignId = v),
                 ),
+              ),
+            if (maps('reps').isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: DropdownButtonFormField<int?>(
+                  isExpanded: true,
+                  initialValue: _assignedToId,
+                  decoration: const InputDecoration(
+                      labelText: 'مسؤول المبيعات'),
+                  items: [
+                    const DropdownMenuItem<int?>(
+                        value: null, child: Text('أنا')),
+                    for (final r in maps('reps'))
+                      DropdownMenuItem<int?>(
+                        value: (r['id'] as num).toInt(),
+                        child: Text(textOr(r['name'], 'مسؤول')),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _assignedToId = v),
+                ),
+              ),
+            _field(_expectedCtl, 'القيمة المتوقعة',
+                icon: Icons.payments_outlined,
+                keyboard: const TextInputType.numberWithOptions(
+                    decimal: true)),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final now = DateTime.now();
+                final date = await showDatePicker(
+                  context: context,
+                  firstDate: now.subtract(const Duration(days: 365)),
+                  lastDate: now.add(const Duration(days: 365 * 3)),
+                  initialDate: _nextMeeting ?? now,
+                );
+                if (date == null || !mounted || !context.mounted) {
+                  return;
+                }
+                final time = await showTimePicker(
+                  context: context,
+                  initialTime: _nextMeeting == null
+                      ? const TimeOfDay(hour: 10, minute: 0)
+                      : TimeOfDay.fromDateTime(_nextMeeting!),
+                );
+                if (!mounted) return;
+                setState(() => _nextMeeting = DateTime(
+                      date.year,
+                      date.month,
+                      date.day,
+                      time?.hour ?? 10,
+                      time?.minute ?? 0,
+                    ));
+              },
+              icon: const Icon(Icons.event_outlined),
+              label: Text(_nextMeeting == null
+                  ? 'موعد الاجتماع التالي (اختياري)'
+                  : 'الاجتماع: ${_nextMeeting!.year}-${_nextMeeting!.month.toString().padLeft(2, '0')}-${_nextMeeting!.day.toString().padLeft(2, '0')} ${_nextMeeting!.hour.toString().padLeft(2, '0')}:${_nextMeeting!.minute.toString().padLeft(2, '0')}'),
+            ),
+            if (_nextMeeting != null)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  onPressed: () => setState(() => _nextMeeting = null),
+                  icon: const Icon(Icons.clear),
+                  label: const Text('مسح موعد الاجتماع'),
+                ),
+              ),
+            const SizedBox(height: 12),
+            _field(_requestCtl, 'وصف طلب العميل', lines: 3),
+            _field(_notesCtl, 'ملاحظات عامة', lines: 3),
+            _field(_meetingNotesCtl, 'ملاحظات الاجتماع', lines: 3),
+            _field(_salesCtl, 'إجراء مطلوب من المبيعات', lines: 2),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 50,
+              child: FilledButton.icon(
+                onPressed: _saving ? null : () => _submit(),
                 icon: _saving
                     ? const SizedBox(
                         height: 16,
@@ -266,7 +517,7 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
                             strokeWidth: 2, color: Colors.white))
                     : const Icon(Icons.check),
                 label: Text(
-                  _saving ? 'جاري الحفظ…' : 'حفظ العميل',
+                  _saving ? 'جاري الحفظ…' : 'حفظ العميل المحتمل',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
@@ -301,7 +552,7 @@ class _StageChips extends StatelessWidget {
           const SizedBox(width: 6),
           for (final s in stages) ...[
             ChoiceChip(
-              label: Text(s['label_ar']?.toString() ?? s['code']),
+              label: Text(textOr(s['label_ar'], 'مرحلة')),
               selected: selected == s['code'],
               onSelected: (_) => onChanged(s['code']?.toString()),
             ),
@@ -333,7 +584,7 @@ class _LeadCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      lead['client_name']?.toString() ?? '—',
+                      textOr(lead['client_name'], 'عميل محتمل'),
                       style: const TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 14,
@@ -341,14 +592,14 @@ class _LeadCard extends StatelessWidget {
                     ),
                   ),
                   _StatusBadge(
-                    label: lead['status_label_ar']?.toString() ?? '',
+                    label: textOr(lead['status_label_ar'], 'حالة أخرى'),
                   ),
                 ],
               ),
               const SizedBox(height: 6),
-              if ((lead['service_needed'] ?? '').toString().isNotEmpty)
+              if (hasText(lead['service_needed']))
                 Text(
-                  lead['service_needed'].toString(),
+                  textOr(lead['service_needed']),
                   style: const TextStyle(
                       color: BrandColors.slate500, fontSize: 12),
                 ),
@@ -358,11 +609,11 @@ class _LeadCard extends StatelessWidget {
                   const Icon(Icons.phone,
                       size: 14, color: BrandColors.slate400),
                   const SizedBox(width: 4),
-                  Text(lead['phone']?.toString() ?? '—',
+                  Text(textOr(lead['phone'], 'لا يوجد هاتف'),
                       style: const TextStyle(
                           color: BrandColors.slate500,
                           fontSize: 12,
-                          fontFamily: 'monospace')),
+                          fontFamily: 'Rubik')),
                   const Spacer(),
                   if (lead['next_meeting'] != null) ...[
                     const Icon(Icons.event,
@@ -373,7 +624,7 @@ class _LeadCard extends StatelessWidget {
                       style: const TextStyle(
                           color: BrandColors.slate500,
                           fontSize: 12,
-                          fontFamily: 'monospace'),
+                          fontFamily: 'Rubik'),
                     ),
                   ],
                 ],
