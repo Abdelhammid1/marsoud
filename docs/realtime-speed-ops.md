@@ -81,3 +81,25 @@ worker لا يصل للبقية، لكن TTL قصير (٣٠–٦٠ ثانية غ
   المعنى. على السيرفر نفسه (localhost، بلا حمل) كلها 1–2ms: الخادم
   سريع فارغًا، والثقل يظهر عند انشغال الـworkers الأربعة وغياب كاش
   طويل للأصول. «بعد» الحقيقي يُقاس بعد تطبيق snippet بموافقة عبدالحميد.
+
+## تطبيق nginx static (2026-12-19، بموافقة عبدالحميد بعد نشره 79f208c)
+
+- أُضيف mount قراءة فقط `/opt/accountant/app/static:/var/www/marsoud-static:ro`
+  لخدمة nginx في `/opt/manasety/docker-compose.yml` وأُعيد إنشاء
+  `manasety-nginx-1` (قامت معها تبعيات n8n/chatwoot).
+- لُصقت كتل `docs/nginx/marsoud-static.conf` في كتلتي 443
+  (marsoud.com و*.marsoud.com): css/js/fonts ‏30 يومًا immutable،
+  img ‏7 أيام stale-while-revalidate؛ uploads/logos/backups تبقى على Flask.
+  رُفع `gzip_comp_level` من 5 إلى 6 في الكتلتين.
+- نسخ احتياطية قبل التعديل: `docker-compose.yml.bak-20261219-023006`
+  و`nginx/marsoud-com.conf.bak-20261219-023006`.
+- `nginx -t` ناجح ثم reload. تحقق حي: JS يرجع
+  `Cache-Control: public, immutable` وExpires بعد 30 يومًا، اللوجو
+  كاش 7 أيام، gzip يعمل، `/` و`/login` ‏200، `/api/v1/me` ‏401 كما هو،
+  وثابت التنانت الفرعي 200.
+- قياس بعد من الخارج (3 مرات): `/` ‏1.00–1.13s، `/login` ‏0.79–1.19s،
+  `/api/v1/me` ‏0.95–1.20s، JS ثابت 0.88–1.05s، لوجو 0.98–1.55s —
+  أرضية الشبكة ~0.75s تهيمن فلا فرق خارجي حاسم في قياس مفرد؛ المكسب
+  الفعلي: الثابت لم يعد يحجز worker من الأربعة، وكاش المتصفح الطويل
+  يلغي إعادة جلب الأصول المؤرخة أصلًا. على السيرفر نفسه: الثابت
+  3.3–5.7ms والصفحات 4–11ms.
