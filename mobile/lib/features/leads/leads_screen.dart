@@ -283,7 +283,7 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
             systemsNeeded: _systems.toList(),
             industry: _industry,
             ideaStage: _ideaStage,
-            expectedValue: double.tryParse(_expectedCtl.text.trim()),
+            expectedValue: parseArabicNumber(_expectedCtl.text),
             leadType: _leadType,
             source: _source,
             campaignId: _campaignId,
@@ -435,13 +435,21 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
         .toList();
     List<Map<String, dynamic>> maps(String key) =>
         ((options[key] as List?) ?? const []).cast<Map<String, dynamic>>();
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+    // MARSOUD-MOBILE-UX18-01 (item 7) — essentials visible,
+    // the rest folded, save pinned to the sheet bottom.
+    return SizedBox(
+      height: MediaQuery.of(context).size.height * 0.88,
       child: Form(
         key: _formKey,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
             const Text('إضافة عميل محتمل جديد',
                 textAlign: TextAlign.center,
                 style: TextStyle(
@@ -467,11 +475,6 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
                 icon: Icons.phone_outlined,
                 keyboard: TextInputType.phone,
                 required: true),
-            _field(_emailCtl, 'البريد الإلكتروني',
-                icon: Icons.email_outlined,
-                keyboard: TextInputType.emailAddress),
-            _field(_waCtl, 'اسم مستخدم واتساب (بدون @)',
-                icon: Icons.chat_bubble_outline),
             if (labels('systems').isNotEmpty) ...[
               _label('الأنظمة المطلوبة'),
               Wrap(
@@ -491,6 +494,14 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
             ],
             _field(_serviceCtl, 'الخدمة المطلوبة (أو اختر نظامًا بالأعلى)',
                 icon: Icons.work_outline),
+            MoreOptionsTile(
+              subtitle: 'البريد والمجال والمصدر والمسؤول والملاحظات',
+              children: [
+            _field(_emailCtl, 'البريد الإلكتروني',
+                icon: Icons.email_outlined,
+                keyboard: TextInputType.emailAddress),
+            _field(_waCtl, 'اسم مستخدم واتساب (بدون @)',
+                icon: Icons.chat_bubble_outline),
             _stringDropdown('المجال', _industry, labels('industries'),
                 (v) => setState(() => _industry = v)),
             _stringDropdown('مرحلة الفكرة', _ideaStage, labels('idea_stages'),
@@ -571,7 +582,7 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
               icon: const Icon(Icons.event_outlined),
               label: Text(_nextMeeting == null
                   ? 'موعد الاجتماع التالي (اختياري)'
-                  : 'الاجتماع: ${_nextMeeting!.year}-${_nextMeeting!.month.toString().padLeft(2, '0')}-${_nextMeeting!.day.toString().padLeft(2, '0')} ${_nextMeeting!.hour.toString().padLeft(2, '0')}:${_nextMeeting!.minute.toString().padLeft(2, '0')}'),
+                  : 'الاجتماع: ${relativeDateTimeAr(_nextMeeting)}'),
             ),
             if (_nextMeeting != null)
               Align(
@@ -587,23 +598,16 @@ class _AddLeadSheetState extends ConsumerState<_AddLeadSheet> {
             _field(_notesCtl, 'ملاحظات عامة', lines: 3),
             _field(_meetingNotesCtl, 'ملاحظات الاجتماع', lines: 3),
             _field(_salesCtl, 'إجراء مطلوب من المبيعات', lines: 2),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 50,
-              child: FilledButton.icon(
-                onPressed: _saving ? null : () => _submit(),
-                icon: _saving
-                    ? const SizedBox(
-                        height: 16,
-                        width: 16,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.check),
-                label: Text(
-                  _saving ? 'جاري الحفظ…' : 'حفظ العميل المحتمل',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+              ],
+            ),
+                  ],
                 ),
               ),
+            ),
+            StickySaveBar(
+              label: 'حفظ العميل المحتمل',
+              saving: _saving,
+              onPressed: () => _submit(),
             ),
           ],
         ),

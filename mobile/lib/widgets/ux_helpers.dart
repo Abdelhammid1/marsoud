@@ -204,3 +204,134 @@ class LoadMoreFooter extends StatelessWidget {
     );
   }
 }
+
+/// MARSOUD-MOBILE-UX18-01 (item 7) — «خيارات إضافية» folded
+/// section: the essentials stay visible, everything else lives
+/// behind one clear tap. Children keep their state while folded
+/// (ExpansionTile keeps them mounted once opened; form
+/// controllers live in the parent either way).
+class MoreOptionsTile extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final IconData icon;
+  final bool initiallyExpanded;
+  final List<Widget> children;
+  const MoreOptionsTile({
+    super.key,
+    this.title = 'خيارات إضافية',
+    this.subtitle,
+    this.icon = Icons.tune_outlined,
+    this.initiallyExpanded = false,
+    required this.children,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: BrandColors.slate200),
+      ),
+      child: ExpansionTile(
+        initiallyExpanded: initiallyExpanded,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        leading: Icon(icon, color: BrandColors.emerald600, size: 20),
+        title: Text(title,
+            style: const TextStyle(
+                color: BrandColors.navy900,
+                fontWeight: FontWeight.w800,
+                fontSize: 13.5)),
+        subtitle: subtitle == null
+            ? null
+            : Text(subtitle!,
+                style: const TextStyle(
+                    color: BrandColors.slate500, fontSize: 11.5)),
+        childrenPadding:
+            const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+  }
+}
+
+/// MARSOUD-MOBILE-UX18-01 (item 7) — save bar pinned to the
+/// bottom of a create screen (Scaffold.bottomNavigationBar), so
+/// the primary action is always one tap away instead of at the
+/// end of a long scroll. [trailing] carries a live total for
+/// invoices. Sits above the keyboard / safe area.
+class StickySaveBar extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool saving;
+  final VoidCallback? onPressed;
+  final Widget? trailing;
+  final String? secondaryLabel;
+  final VoidCallback? onSecondary;
+  const StickySaveBar({
+    super.key,
+    required this.label,
+    this.icon = Icons.check,
+    this.saving = false,
+    required this.onPressed,
+    this.trailing,
+    this.secondaryLabel,
+    this.onSecondary,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(
+              top: BorderSide(color: BrandColors.slate200)),
+        ),
+        child: Row(
+          children: [
+            if (trailing != null) ...[
+              Expanded(child: trailing!),
+              const SizedBox(width: 10),
+            ],
+            if (secondaryLabel != null) ...[
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: saving ? null : onSecondary,
+                  child: Text(secondaryLabel!),
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              flex: trailing == null && secondaryLabel == null
+                  ? 1
+                  : 2,
+              child: FilledButton.icon(
+                onPressed: saving ? null : onPressed,
+                icon: saving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : Icon(icon, size: 18),
+                label: Text(saving ? 'جاري الحفظ…' : label,
+                    style:
+                        const TextStyle(fontWeight: FontWeight.w800)),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  backgroundColor: BrandColors.emerald600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

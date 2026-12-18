@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
+import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
 
 final _accountProvider =
@@ -16,10 +17,20 @@ final _accountProvider =
   return ref.watch(myAccountRepoProvider).account();
 });
 
-class RequestsScreen extends ConsumerWidget {
+class RequestsScreen extends ConsumerStatefulWidget {
   const RequestsScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<RequestsScreen> createState() =>
+      _RequestsScreenState();
+}
+
+class _RequestsScreenState extends ConsumerState<RequestsScreen> {
+  // MARSOUD-MOBILE-UX18-01 (item 7) — pick the request type
+  // first, then one form, instead of three stacked forms.
+  String _type = 'leave';
+
+  @override
+  Widget build(BuildContext context) {
     // We need leave types (from /my/account bundle) to populate
     // the leave-request dropdown. Everything else is form-only.
     final acct = ref.watch(_accountProvider);
@@ -51,11 +62,31 @@ class RequestsScreen extends ConsumerWidget {
                 child: SizedBox(),
               ),
               const SizedBox(height: 12),
-              _LeaveRequestCard(leaveTypes: leaveTypes),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (key, label, icon) in const [
+                    ('leave', 'إجازة', Icons.beach_access_outlined),
+                    ('permission', 'استئذان', Icons.timer_outlined),
+                    ('advance', 'سلفة', Icons.payments_outlined),
+                  ])
+                    ChoiceChip(
+                      avatar: Icon(icon, size: 16),
+                      label: Text(label),
+                      selected: _type == key,
+                      onSelected: (_) =>
+                          setState(() => _type = key),
+                    ),
+                ],
+              ),
               const SizedBox(height: 12),
-              const _PermissionRequestCard(),
-              const SizedBox(height: 12),
-              const _AdvanceRequestCard(),
+              if (_type == 'leave')
+                _LeaveRequestCard(leaveTypes: leaveTypes)
+              else if (_type == 'permission')
+                const _PermissionRequestCard()
+              else
+                const _AdvanceRequestCard(),
             ],
           ),
         );
@@ -238,7 +269,7 @@ class _PermissionRequestCardState
           const SnackBar(content: Text('اختر التاريخ')));
       return;
     }
-    final h = num.tryParse(_hours.text.trim());
+    final h = parseArabicNumber(_hours.text);
     if (h == null || h <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('عدد الساعات غير صحيح')));
@@ -321,7 +352,7 @@ class _AdvanceRequestCardState extends ConsumerState<_AdvanceRequestCard> {
   }
 
   Future<void> _submit() async {
-    final a = num.tryParse(_amount.text.trim());
+    final a = parseArabicNumber(_amount.text);
     if (a == null || a <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('المبلغ غير صحيح')));
@@ -382,7 +413,7 @@ class _DateRow extends StatelessWidget {
             icon: const Icon(Icons.event, size: 14),
             label: Text(value == null
                 ? 'اختر'
-                : value!.toIso8601String().split('T').first),
+                : relativeDateTimeAr(value)),
           ),
         ],
       ),

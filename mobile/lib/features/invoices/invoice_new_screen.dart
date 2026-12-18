@@ -16,6 +16,7 @@ import '../../data/crm_repository.dart';
 import '../../data/invoices_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 class _ItemDraft {
   int? productId;
@@ -28,11 +29,11 @@ class _ItemDraft {
   final discountValue = TextEditingController();
   final serials = TextEditingController();
 
-  double get qty => double.tryParse(quantity.text.trim()) ?? 0;
-  double get price => double.tryParse(unitPrice.text.trim()) ?? 0;
+  double get qty => parseArabicNumber(quantity.text) ?? 0;
+  double get price => parseArabicNumber(unitPrice.text.trim()) ?? 0;
   double get lineSubtotal => qty * price;
   double get lineDiscount {
-    final v = double.tryParse(discountValue.text.trim()) ?? 0;
+    final v = parseArabicNumber(discountValue.text.trim()) ?? 0;
     final amt = switch (discountType) {
       'PERCENT' => lineSubtotal * v / 100,
       'FIXED' || 'AMOUNT' => v,
@@ -125,7 +126,7 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool preserveForm = false}) async {
     setState(() {
       _loading = true;
       _error = null;
@@ -136,12 +137,17 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
       if (!mounted) return;
       setState(() {
         _options = data;
-        _currency =
-            textOr(data['base_currency'], _currency).toUpperCase();
-        _taxRate.text =
-            ((data['vat_rate'] as num?)?.toDouble() ?? 0)
-                .toStringAsFixed(2)
-                .replaceFirst(RegExp(r'\.?0+$'), '');
+        // MARSOUD-MOBILE-UX18-01 (item 10) — refreshing the
+        // customer list after a quick-add must not reset the
+        // currency/tax the user already chose.
+        if (!preserveForm) {
+          _currency =
+              textOr(data['base_currency'], _currency).toUpperCase();
+          _taxRate.text =
+              ((data['vat_rate'] as num?)?.toDouble() ?? 0)
+                  .toStringAsFixed(2)
+                  .replaceFirst(RegExp(r'\.?0+$'), '');
+        }
         _loading = false;
       });
     } catch (e) {
@@ -161,7 +167,7 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
       _items.fold(0, (sum, i) => sum + i.lineTotal);
   double get _invoiceDiscount {
     final v =
-        double.tryParse(_invoiceDiscountValue.text.trim()) ?? 0;
+        parseArabicNumber(_invoiceDiscountValue.text.trim()) ?? 0;
     final amt = switch (_invoiceDiscountType) {
       'PERCENT' => _itemsTotal * v / 100,
       'FIXED' || 'AMOUNT' => v,
@@ -172,10 +178,10 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
 
   double get _taxable => _itemsTotal - _invoiceDiscount;
   double get _tax =>
-      _taxable * (double.tryParse(_taxRate.text.trim()) ?? 0) / 100;
+      _taxable * (parseArabicNumber(_taxRate.text.trim()) ?? 0) / 100;
   double get _total => _taxable + _tax;
   double get _down =>
-      double.tryParse(_downPayment.text.trim()) ?? 0;
+      parseArabicNumber(_downPayment.text.trim()) ?? 0;
 
   String _date(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -193,33 +199,56 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
     final phone = TextEditingController();
     final email = TextEditingController();
     final wa = TextEditingController();
+    String? nameError;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        scrollable: true,
-        title: const Text('عميل جديد'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _field(name, 'اسم العميل *'),
-            _field(phone, 'الهاتف',
-                keyboard: TextInputType.phone),
-            _field(email, 'البريد الإلكتروني',
-                keyboard: TextInputType.emailAddress),
-            _field(wa, 'اسم مستخدم واتساب (بدون @)'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          scrollable: true,
+          title: const Text('عميل جديد'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // MARSOUD-MOBILE-UX18-01 (item 10) — validation
+              // inside the dialog; typed text is never lost.
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: TextField(
+                  controller: name,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                      labelText: 'اسم العميل *',
+                      errorText: nameError),
+                  onChanged: (_) =>
+                      setDialog(() => nameError = null),
+                ),
+              ),
+              _field(phone, 'الهاتف',
+                  keyboard: TextInputType.phone),
+              _field(email, 'البريد الإلكتروني',
+                  keyboard: TextInputType.emailAddress),
+              _field(wa, 'اسم مستخدم واتساب (بدون @)'),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                onPressed: () {
+                  if (name.text.trim().isEmpty) {
+                    setDialog(
+                        () => nameError = 'اسم العميل مطلوب.');
+                    return;
+                  }
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('إضافة العميل')),
           ],
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('إلغاء')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('إضافة العميل')),
-        ],
       ),
     );
-    if (ok != true || name.text.trim().isEmpty) return;
+    if (ok != true) return;
     try {
       final r = await ref.read(crmRepoProvider).createCustomer({
         'name': name.text.trim(),
@@ -229,7 +258,7 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
           'whatsapp_username': wa.text.trim(),
       });
       final id = ((r['customer'] as Map?)?['id'] as num?)?.toInt();
-      await _load();
+      await _load(preserveForm: true);
       if (id != null && mounted) {
         setState(() => _customerId = id);
       }
@@ -263,11 +292,11 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
       final base = textOr(_options['base_currency']).toUpperCase();
       if (_down > 0 &&
           _currency != base &&
-          (double.tryParse(_exchangeRate.text.trim()) ?? 0) <= 0) {
+          (parseArabicNumber(_exchangeRate.text.trim()) ?? 0) <= 0) {
         return 'سعر الصرف مطلوب لدفعة مقدمة بعملة أجنبية.';
       }
       if (_installmentMode == 'equal') {
-        final count = int.tryParse(_installmentCount.text.trim()) ?? 0;
+        final count = parseArabicInt(_installmentCount.text.trim()) ?? 0;
         if (count < 2) return 'عدد الأقساط يجب أن يكون قسطين على الأقل.';
         if (_total - _down <= 0) {
           return 'المتبقي بعد الدفعة المقدمة يجب أن يكون أكبر من صفر.';
@@ -280,7 +309,7 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
         final sum = rows.fold<double>(
             0,
             (s, r) =>
-                s + (double.tryParse(r.amount.text.trim()) ?? 0));
+                s + (parseArabicNumber(r.amount.text.trim()) ?? 0));
         if ((sum - (_total - _down)).abs() > 0.01) {
           return 'مجموع الأقساط يجب أن يساوي المتبقي بعد الدفعة المقدمة: '
               '${moneyAr(_total - _down, _currency)}.';
@@ -295,13 +324,13 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
         'currency': _currency,
         'issue_date': _date(_issueDate),
         'due_date': _date(_dueDate),
-        'tax_rate': double.tryParse(_taxRate.text.trim()) ?? 0,
+        'tax_rate': parseArabicNumber(_taxRate.text.trim()) ?? 0,
         'notes': _notes.text.trim(),
         'internal_notes': _internalNotes.text.trim(),
         'send_reminders': _sendReminders,
         'invoice_discount_type': _invoiceDiscountType,
         'invoice_discount_value':
-            double.tryParse(_invoiceDiscountValue.text.trim()) ?? 0,
+            parseArabicNumber(_invoiceDiscountValue.text.trim()) ?? 0,
         'items': [
           for (final i in _items)
             if (i.description.text.trim().isNotEmpty)
@@ -313,7 +342,7 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
                 'unit_price': i.price,
                 'discount_type': i.discountType,
                 'discount_value':
-                    double.tryParse(i.discountValue.text.trim()) ?? 0,
+                    parseArabicNumber(i.discountValue.text.trim()) ?? 0,
                 if (i.costCenterId != null)
                   'cost_center_id': i.costCenterId,
                 if (i.serials.text.trim().isNotEmpty)
@@ -327,10 +356,10 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
             'down_payment_method_id': _downPaymentMethodId,
           if (_exchangeRate.text.trim().isNotEmpty)
             'exchange_rate':
-                double.tryParse(_exchangeRate.text.trim()),
+                parseArabicNumber(_exchangeRate.text.trim()),
           if (_installmentMode == 'equal') ...{
             'installment_count':
-                int.tryParse(_installmentCount.text.trim()) ?? 0,
+                parseArabicInt(_installmentCount.text.trim()) ?? 0,
             'installment_start_date': _date(_installmentStart),
           } else
             'custom_installments': [
@@ -339,7 +368,7 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
                   {
                     'due_date': _date(r.date),
                     'amount':
-                        double.tryParse(r.amount.text.trim()) ?? 0,
+                        parseArabicNumber(r.amount.text.trim()) ?? 0,
                   },
             ],
         },
@@ -440,7 +469,7 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
       OutlinedButton.icon(
         onPressed: () => _pickDate(value, onPicked),
         icon: const Icon(Icons.calendar_month_outlined),
-        label: Text('$label: ${_date(value)}'),
+        label: Text('$label: ${dateAr(value)}'),
       );
 
   Widget _discountTypeDropdown(
@@ -592,6 +621,9 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
               ),
             ],
           ),
+          MoreOptionsTile(
+            title: 'خصم ومركز تكلفة وأرقام تسلسلية',
+            children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -631,6 +663,9 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
           ],
           _field(item.serials, 'الأرقام التسلسلية (اختياري)',
               lines: 2),
+            ],
+          ),
+          const SizedBox(height: 8),
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: Text(
@@ -703,8 +738,13 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
     final currencies = _list('currencies');
     final methods = _list('payment_methods');
     final base = textOr(_options['base_currency']).toUpperCase();
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 110),
+    // MARSOUD-MOBILE-UX18-01 (item 7) — live total + save
+    // actions pinned under the form.
+    return Column(
+      children: [
+        Expanded(
+          child: ListView(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
       children: [
         const Text('فاتورة جديدة',
             style: TextStyle(
@@ -747,6 +787,9 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
                   label: const Text('إضافة عميل جديد'),
                 ),
               ),
+              MoreOptionsTile(
+                title: 'التواريخ والعملة والضريبة',
+                children: [
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -785,6 +828,8 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
                 value: _sendReminders,
                 onChanged: (v) =>
                     setState(() => _sendReminders = v),
+              ),
+                ],
               ),
             ],
           ),
@@ -829,6 +874,11 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
           ),
         ),
         const SizedBox(height: 14),
+        MoreOptionsTile(
+          icon: Icons.calendar_month_outlined,
+          title: 'الدفعة المقدمة والأقساط (اختياري)',
+          subtitle: 'فعّلها لو العميل هيدفع على دفعات',
+          children: [
         SectionCard(
           icon: Icons.calendar_month_outlined,
           title: 'الدفعة المقدمة والأقساط',
@@ -946,7 +996,13 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
             ],
           ),
         ),
+          ],
+        ),
         const SizedBox(height: 14),
+        MoreOptionsTile(
+          icon: Icons.notes_outlined,
+          title: 'ملاحظات وإرسال',
+          children: [
         SectionCard(
           icon: Icons.notes_outlined,
           title: 'ملاحظات وإرسال',
@@ -966,33 +1022,32 @@ class _InvoiceNewScreenState extends ConsumerState<InvoiceNewScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 18),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed:
-                    _saving ? null : () => _submit(send: false),
-                icon: const Icon(Icons.drafts_outlined),
-                label: const Text('حفظ مسودة'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton.icon(
-                onPressed:
-                    _saving ? null : () => _submit(send: true),
-                icon: _saving
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child:
-                            CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.send_outlined),
-                label: const Text('إنشاء وإرسال'),
-              ),
-            ),
           ],
+        ),
+      ],
+          ),
+        ),
+        StickySaveBar(
+          label: 'إنشاء وإرسال',
+          icon: Icons.send_outlined,
+          saving: _saving,
+          onPressed: () => _submit(send: true),
+          secondaryLabel: 'حفظ مسودة',
+          onSecondary: () => _submit(send: false),
+          trailing: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('الإجمالي',
+                  style: TextStyle(
+                      color: BrandColors.slate500, fontSize: 11)),
+              Text(moneyAr(_total, _currency),
+                  style: const TextStyle(
+                      color: BrandColors.navy900,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 15)),
+            ],
+          ),
         ),
       ],
     );

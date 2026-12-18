@@ -120,6 +120,135 @@ String relativeDateAr(Object? value, {String overdueWord = 'متأخرة'}) {
   if (diff == -1) return '$overdueWord منذ يوم';
   if (diff < -1) return '$overdueWord منذ ${-diff} أيام';
   if (diff <= 30) return 'بعد $diff أيام';
-  return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-'
-      '${dt.day.toString().padLeft(2, '0')}';
+  return dateAr(dt);
+}
+
+/// MARSOUD-MOBILE-UX18-01 (item 10) — one Arabic-aware number
+/// parser for every amount/quantity field: «١٠٠٠», «۱۰۰۰»,
+/// «1,000», «١٬٠٠٠٫٥٠» and «50%» all read correctly instead of
+/// silently becoming zero. Returns null for blank/garbage so
+/// callers can validate inside the dialog and keep the text.
+double? parseArabicNumber(Object? value) {
+  if (value is num) return value.toDouble();
+  var s = '${value ?? ''}'.trim();
+  if (s.isEmpty) return null;
+  const digits = {
+    '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4',
+    '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+    '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4',
+    '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
+  };
+  final buf = StringBuffer();
+  for (final ch in s.split('')) {
+    buf.write(digits[ch] ?? ch);
+  }
+  s = buf
+      .toString()
+      .replaceAll('٬', '')
+      .replaceAll(',', '')
+      .replaceAll('٫', '.')
+      .replaceAll('٪', '')
+      .replaceAll('%', '')
+      .replaceAll('−', '-')
+      .replaceAll(RegExp(r'\s+'), '');
+  if (s.isEmpty || s == '-' || s == '.') return null;
+  return double.tryParse(s);
+}
+
+/// Integer flavour of [parseArabicNumber] (installment counts,
+/// fix days…): «٣» reads as 3.
+int? parseArabicInt(Object? value) =>
+    parseArabicNumber(value)?.round();
+
+const _monthsAr = [
+  'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
+  'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
+];
+
+DateTime? _asDate(Object? value) => value is DateTime
+    ? value
+    : DateTime.tryParse('${value ?? ''}'.trim());
+
+/// «18 ديسمبر 2026» — a plain Arabic date, never raw ISO
+/// (item 12). Blank/unparseable stays blank.
+String dateAr(Object? value) {
+  final dt = _asDate(value);
+  if (dt == null) return '';
+  return '${dt.day} ${_monthsAr[dt.month - 1]} ${dt.year}';
+}
+
+/// «2:30 م» clock part in Arabic.
+String timeAr(Object? value) {
+  final dt = _asDate(value);
+  if (dt == null) return '';
+  final h24 = dt.hour;
+  final suffix = h24 < 12 ? 'ص' : 'م';
+  var h = h24 % 12;
+  if (h == 0) h = 12;
+  return '$h:${dt.minute.toString().padLeft(2, '0')} $suffix';
+}
+
+/// MARSOUD-MOBILE-UX18-01 (item 12) — relative date+time:
+/// «اليوم 2:30 م», «بكرة 10:00 ص», «منذ 3 ساعات»,
+/// «متأخرة منذ يومين», else «18 ديسمبر 2026».
+String relativeDateTimeAr(Object? value,
+    {String overdueWord = 'متأخرة'}) {
+  final dt = _asDate(value);
+  if (dt == null) return '';
+  final now = DateTime.now();
+  final diffMin = dt.difference(now).inMinutes;
+  if (diffMin.abs() < 60 && diffMin != 0) {
+    final m = diffMin.abs();
+    return diffMin < 0
+        ? 'منذ $m ${m == 1 ? 'دقيقة' : 'دقائق'}'
+        : 'بعد $m ${m == 1 ? 'دقيقة' : 'دقائق'}';
+  }
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(dt.year, dt.month, dt.day);
+  final diff = day.difference(today).inDays;
+  final hasTime = dt.hour != 0 || dt.minute != 0;
+  final clock = hasTime ? ' ${timeAr(dt)}' : '';
+  if (diff == 0) {
+    final h = diffMin.abs() ~/ 60;
+    if (diffMin < 0 && h >= 1) {
+      return 'منذ $h ${h == 1 ? 'ساعة' : 'ساعات'}';
+    }
+    return 'اليوم$clock';
+  }
+  if (diff == 1) return 'بكرة$clock';
+  if (diff == -1) return 'أمس$clock';
+  if (diff < -1 && diff >= -30) {
+    return '$overdueWord منذ ${-diff} أيام';
+  }
+  if (diff > 1 && diff <= 30) return 'بعد $diff أيام$clock';
+  return '${dateAr(dt)}$clock';
+}
+
+/// MARSOUD-MOBILE-UX18-01 (item 12) — company role in Arabic,
+/// mirroring app/services/permissions.py ROLE_LABELS_AR. A
+/// backend label_ar passes through; unknown codes become a
+/// plain fallback instead of leaking «employee».
+String roleLabelAr(Object? value) {
+  final raw = value is Map
+      ? (value['role_label_ar'] ?? value['label_ar'] ?? value['role'])
+      : value;
+  final key = '${raw ?? ''}'.trim().toLowerCase();
+  if (key.isEmpty || key == 'none' || key == 'null') return 'عضو الشركة';
+  if (RegExp(r'[\u0600-\u06FF]').hasMatch(key)) return '$raw'.trim();
+  const labels = <String, String>{
+    'owner': 'مالك',
+    'admin': 'مدير',
+    'ceo': 'رئيس تنفيذي',
+    'accountant': 'محاسب',
+    'hr_manager': 'مدير الموارد البشرية',
+    'sales_manager': 'مدير مبيعات',
+    'sales_rep': 'مندوب مبيعات',
+    'project_manager': 'مدير مشروع',
+    'team_member': 'عضو فريق',
+    'employee': 'موظف',
+    'viewer': 'مشاهد',
+    'client': 'عميل',
+    'support_agent': 'موظف دعم فني',
+  };
+  return labels[key] ?? 'عضو الشركة';
 }

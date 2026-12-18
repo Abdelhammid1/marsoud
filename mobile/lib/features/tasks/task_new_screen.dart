@@ -30,8 +30,8 @@ import '../../data/api_client.dart';
 import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../utils/rich_text.dart';
-import '../../widgets/gradient_button.dart';
 import '../../widgets/section_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 final _projectsProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
@@ -78,7 +78,9 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
   String _priority = 'MEDIUM';
   DateTime? _deadline;
   bool _submitting = false;
+  bool _meDefaulted = false;
   String? _error;
+  String? _titleError;
 
   @override
   void initState() {
@@ -398,6 +400,20 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // MARSOUD-MOBILE-UX18-01 (item 7) — quick create: «أنا» is
+    // the default assignee so title+save is enough.
+    ref.listen(_usersProvider, (_, next) {
+      final users = next.valueOrNull;
+      if (users == null || _meDefaulted || widget.copyFromId != null) {
+        return;
+      }
+      _meDefaulted = true;
+      final me = users.where((u) => u['is_me'] == true);
+      if (me.isNotEmpty && _assigneeIds.isEmpty && mounted) {
+        setState(() =>
+            _assigneeIds.add((me.first['id'] as num).toInt()));
+      }
+    });
     final projectsAsync = ref.watch(_projectsProvider);
     final usersAsync = ref.watch(_usersProvider);
     final optionsAsync = ref.watch(_optionsProvider);
@@ -420,6 +436,21 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
             (t['id'] as num?)?.toInt() == _parentTaskId)
         .toList();
     return Scaffold(
+      // MARSOUD-MOBILE-UX18-01 (item 7) — sticky save bar.
+      bottomNavigationBar: StickySaveBar(
+        label: _scheduleMode == 'NONE' ? 'إنشاء المهمة' : 'جدولة المهمة',
+        saving: _submitting,
+        onPressed: _submit,
+        secondaryLabel: 'إلغاء',
+        onSecondary: () => Navigator.of(context).maybePop(),
+        trailing: _error == null
+            ? null
+            : Text(_error!,
+                style: const TextStyle(
+                    color: BrandColors.red700,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700)),
+      ),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
@@ -438,7 +469,7 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
               Text(
                 _copyLoaded
                     ? 'نسخة من مهمة سابقة — المرفقات والتعليقات والمهام الفرعية لا تُنسخ. راجع الموعد قبل الإنشاء.'
-                    : 'العنوان والمكلَّفون على الأقل، وكل اختيارات الويب متاحة هنا.',
+                    : 'اكتب العنوان واضغط إنشاء — أنت المكلَّف افتراضيًا، وباقي الاختيارات في «خيارات إضافية».',
                 style: const TextStyle(
                     color: BrandColors.slate500, fontSize: 12, height: 1.6),
               ),
@@ -496,14 +527,23 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                 controller: _title,
                 maxLength: 200,
                 textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   hintText: 'اكتب عنوان المهمة…',
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
+                  errorText: _titleError,
                 ),
+                onChanged: (_) {
+                  if (_titleError != null) {
+                    setState(() => _titleError = null);
+                  }
+                },
               ),
               const SizedBox(height: 16),
 
-              // ── الوصف ───────────────────────────────────
+              // ── خيارات إضافية (مطوية) ───────────────────
+              MoreOptionsTile(
+                subtitle: 'الوصف والمشروع والمرحلة والأولوية',
+                children: [
               const _FieldLabel(text: 'الوصف'),
               TextField(
                 controller: _description,
@@ -653,6 +693,8 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                     color: BrandColors.red700,
                     onTap: () => setState(() => _priority = 'URGENT'),
                   ),
+                ],
+              ),
                 ],
               ),
               const SizedBox(height: 16),
@@ -844,12 +886,10 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                   );
                 }              ),
               const SizedBox(height: 20),
-              SectionCard(
-                icon: Icons.tune_outlined,
-                title: 'إضافات',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+              MoreOptionsTile(
+                title: 'ملاحظات ومرفقات وجدولة',
+                subtitle: 'اختياري — افتحها لو تحتاجها',
+                children: [
                     TextField(
                       controller: _notes,
                       minLines: 2,
@@ -1019,8 +1059,7 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                         ],
                       ],
                     ],
-                  ],
-                ),
+                ],
               ),
               const SizedBox(height: 20),
 
@@ -1043,19 +1082,6 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
                 const SizedBox(height: 12),
               ],
 
-              // ── حفظ ─────────────────────────────────────
-              GradientButton(
-                onPressed: _submitting ? null : _submit,
-                loading: _submitting,
-                label: _scheduleMode == 'NONE' ? 'إنشاء المهمة' : 'جدولة المهمة',
-              ),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: _submitting
-                    ? null
-                    : () => Navigator.of(context).maybePop(),
-                child: const Text('إلغاء'),
-              ),
             ],
           ),
         ),
@@ -1066,7 +1092,10 @@ class _TaskNewScreenState extends ConsumerState<TaskNewScreen> {
   Future<void> _submit() async {
     // Client-side validation before the network round-trip.
     if (_title.text.trim().isEmpty) {
-      setState(() => _error = 'العنوان مطلوب.');
+      setState(() {
+        _titleError = 'العنوان مطلوب.';
+        _error = null;
+      });
       return;
     }
     if (_assigneeIds.isEmpty) {
