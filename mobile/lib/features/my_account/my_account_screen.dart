@@ -13,6 +13,7 @@
 // uses `href="#mydata"` etc. The الحضور tab navigates to /attendance
 // (a dedicated screen with GPS check-in — same as the web).
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -29,7 +30,11 @@ import '../../utils/format.dart';
 import '../../widgets/gradient_button.dart';
 
 final _accountProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
-    (ref) => ref.watch(myAccountRepoProvider).account());
+    (ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.myDay);
+  return ref.watch(myAccountRepoProvider).account();
+});
 
 class MyAccountScreen extends ConsumerStatefulWidget {
   const MyAccountScreen({super.key});

@@ -5,7 +5,7 @@
 // web: brand mark + active-company label + a bell icon (notifications)
 // + hamburger. No bottom nav — the web doesn't have one, so we don't
 // either; every deep screen is reached from the drawer.
-import 'dart:async';   // MARSOUD-MOBILE-LOGOUT-HANG-01 — unawaited + timeout
+import 'dart:async'; // MARSOUD-MOBILE-LOGOUT-HANG-01 — unawaited + timeout
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -16,7 +16,9 @@ import '../../app/theme.dart';
 import '../../data/auth_state.dart';
 import '../../data/my_account_repository.dart';
 import '../../data/capabilities.dart';
+import '../../data/offline.dart';
 import '../../data/push_service.dart';
+import '../../data/realtime.dart';
 import '../../utils/format.dart';
 import '../../widgets/module_card.dart';
 import '../../widgets/offline_banner.dart';
@@ -29,8 +31,7 @@ class _DrawerLink {
   // access-map key; null = always-safe personal destination.
   // Links without permission/plan are hidden, not error traps.
   final String? capKey;
-  const _DrawerLink(this.label, this.icon, this.route,
-      [this.capKey]);
+  const _DrawerLink(this.label, this.icon, this.route, [this.capKey]);
 }
 
 // Mirrors app/templates/base.html:566-575 — the employee sidebar.
@@ -71,14 +72,19 @@ const _drawerGroups = <_DrawerGroup>[
   ]),
   _DrawerGroup('عملائي', [
     _DrawerLink('علاقات العملاء CRM', Icons.people_outline, '/crm', 'crm'),
-    _DrawerLink('عملائي المحتملين', Icons.track_changes_outlined, '/leads', 'leads'),
+    _DrawerLink(
+        'عملائي المحتملين', Icons.track_changes_outlined, '/leads', 'leads'),
     _DrawerLink('العملاء', Icons.person_outline, '/customers', 'customers'),
-    _DrawerLink('واتساب الأعمال', Icons.chat_bubble_outline, '/whatsapp', 'whatsapp'),
+    _DrawerLink(
+        'واتساب الأعمال', Icons.chat_bubble_outline, '/whatsapp', 'whatsapp'),
   ]),
   _DrawerGroup('شركتي', [
-    _DrawerLink('العقود', Icons.description_outlined, '/contracts', 'contracts'),
-    _DrawerLink('الفواتير', Icons.receipt_long_outlined, '/invoices', 'invoices'),
-    _DrawerLink('الموافقات', Icons.fact_check_outlined, '/approvals', 'approvals'),
+    _DrawerLink(
+        'العقود', Icons.description_outlined, '/contracts', 'contracts'),
+    _DrawerLink(
+        'الفواتير', Icons.receipt_long_outlined, '/invoices', 'invoices'),
+    _DrawerLink(
+        'الموافقات', Icons.fact_check_outlined, '/approvals', 'approvals'),
     _DrawerLink('التقارير', Icons.bar_chart_outlined, '/reports', 'reports'),
     _DrawerLink('وكلاء مرصود', Icons.smart_toy_outlined, '/agents', 'agents'),
   ]),
@@ -100,13 +106,80 @@ const _drawerGroups = <_DrawerGroup>[
 
 class HomeShell extends ConsumerStatefulWidget {
   final Widget child;
-  const HomeShell({super.key, required this.child});
+  // ب1: set only for the StatefulShellRoute tab shell.
+  final StatefulNavigationShell? navigationShell;
+  const HomeShell({super.key, required this.child, this.navigationShell});
 
   @override
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends ConsumerState<HomeShell> {
+class _HomeShellState extends ConsumerState<HomeShell>
+    with WidgetsBindingObserver {
+  // MARSOUD-MOBILE-REALTIME-01 (ج1/ج2/ب2) — one foreground
+  // changes poller + resume refresh + offline-queue flush.
+  // Only the tab shell owns it (non-tab shells are transient).
+  ChangesPoller? _poller;
+  DateTime _lastInteraction = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.navigationShell != null) {
+      _poller = ChangesPoller(
+        ref.read(apiClientProvider),
+        onSurfaces: (surfaces) {
+          final idle = DateTime.now().difference(_lastInteraction) >
+              const Duration(seconds: 15);
+          final notifier = ref.read(surfaceProvider.notifier);
+          if (idle) {
+            // Silent invalidation for the idle user.
+            notifier.bump(surfaces);
+          } else {
+            // Busy scrolling/typing: «جديد» chip, never yank;
+            // badges/bell still move immediately.
+            notifier.markNew(surfaces);
+            notifier.bump([Surface.badges, Surface.notifications]);
+          }
+          ref.read(apiClientProvider).invalidateCache(surfaces);
+        },
+        onBadges: (badges) =>
+            ref.read(surfaceProvider.notifier).setBadges(badges),
+      )..start();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _poller?.stop();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (widget.navigationShell == null) return;
+    if (state == AppLifecycleState.resumed) {
+      // ج1/ب2: foreground return refreshes badges/يومي/bell,
+      // flushes the offline queue and pokes the poller.
+      ref
+          .read(surfaceProvider.notifier)
+          .bump([Surface.badges, Surface.notifications, Surface.myDay]);
+      final session = ref.read(authProvider).valueOrNull;
+      if (session?.activeCompanyId != null) {
+        unawaited(OfflineQueue.flush(ref.read(apiClientProvider),
+            session!.user.id, session.activeCompanyId!));
+      }
+      _poller?.start();
+      _poller?.poke();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _poller?.stop();
+    }
+  }
+
   // MARSOUD-MOBILE-SHIP-READY-01 (M7) — was a module-level `final`
   // GlobalKey shared across every HomeShell instance. If ShellRoute
   // ever kept two shells alive during a transition, both would
@@ -126,17 +199,16 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   String? _lastPath;
 
   bool _onScroll(ScrollNotification n) {
+    _lastInteraction = DateTime.now();
     if (n.metrics.axis != Axis.vertical) return false;
     if (n is UserScrollNotification) {
-      if (n.direction == ScrollDirection.reverse &&
-          n.metrics.pixels > 24) {
+      if (n.direction == ScrollDirection.reverse && n.metrics.pixels > 24) {
         // Scrolling down through content.
         if (_navVisible) setState(() => _navVisible = false);
       } else if (n.direction == ScrollDirection.forward) {
         if (!_navVisible) setState(() => _navVisible = true);
       }
-    } else if (n is ScrollUpdateNotification &&
-        n.dragDetails != null) {
+    } else if (n is ScrollUpdateNotification && n.dragDetails != null) {
       _scrollAccum += n.scrollDelta ?? 0;
       if (_scrollAccum > 48 && n.metrics.pixels > 24) {
         if (_navVisible) setState(() => _navVisible = false);
@@ -164,8 +236,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     // deep-link from a push tap. Notifier gets set by
     // PushService when the user opens the app from a push;
     // navigate then clear.
-    ref.listen<String?>(pendingDeepLinkProvider,
-        (previous, next) {
+    ref.listen<String?>(pendingDeepLinkProvider, (previous, next) {
       if (next != null && next.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (context.mounted) {
@@ -205,8 +276,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   _TopBar(
                     session: session,
                     currentPath: currentPath,
-                    onMenu: () =>
-                        _scaffoldKey.currentState?.openDrawer(),
+                    onMenu: () => _scaffoldKey.currentState?.openDrawer(),
                   ),
                   // MARSOUD-MOBILE-OFFLINE-01 — offline badge +
                   // «آخر تحديث» stamp + queued actions, on every
@@ -219,8 +289,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                         // Reserved space for the integrated bar so
                         // it never covers content and its hide/show
                         // animation causes no layout jump.
-                        padding: EdgeInsets.only(
-                            bottom: 70 + bottomInset),
+                        padding: EdgeInsets.only(bottom: 70 + bottomInset),
                         child: widget.child,
                       ),
                     ),
@@ -240,7 +309,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               offset: _navVisible ? Offset.zero : const Offset(0, 1),
               duration: const Duration(milliseconds: 280),
               curve: Curves.easeOutCubic,
-              child: _BottomNav(currentPath: currentPath),
+              child: _BottomNav(
+                currentPath: currentPath,
+                navigationShell: widget.navigationShell,
+              ),
             ),
           ),
         ],
@@ -256,7 +328,28 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 /// duplicating a dozen icons in the bar.
 class _BottomNav extends ConsumerWidget {
   final String currentPath;
-  const _BottomNav({required this.currentPath});
+  final StatefulNavigationShell? navigationShell;
+  const _BottomNav({required this.currentPath, this.navigationShell});
+
+  static const _branchRoutes = [
+    '/dashboard',
+    '/whatsapp',
+    '/contracts',
+    '/invoices',
+    '/more',
+  ];
+
+  void _go(BuildContext context, String route) {
+    final shell = navigationShell;
+    final idx = _branchRoutes.indexOf(route);
+    if (shell != null && idx >= 0) {
+      // ب1: switch branch, keeping its state; tapping the
+      // current tab returns to its root.
+      shell.goBranch(idx, initialLocation: shell.currentIndex == idx);
+    } else {
+      context.go(route);
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -272,14 +365,20 @@ class _BottomNav extends ConsumerWidget {
       if (caps?.can('contracts') ?? false)
         ('العقود', Icons.description_outlined, Icons.description, '/contracts'),
       if (caps?.can('invoices') ?? false)
-        ('الفواتير', Icons.receipt_long_outlined, Icons.receipt_long, '/invoices'),
+        (
+          'الفواتير',
+          Icons.receipt_long_outlined,
+          Icons.receipt_long,
+          '/invoices'
+        ),
       ('المزيد', Icons.grid_view_outlined, Icons.grid_view, '/more'),
     ];
-    var idx = items.indexWhere((e) =>
-        currentPath == e.$4 || currentPath.startsWith('${e.$4}/'));
-    if (idx < 0 && (currentPath.startsWith('/customers') ||
-        currentPath.startsWith('/leads') ||
-        currentPath == '/crm')) {
+    var idx = items.indexWhere(
+        (e) => currentPath == e.$4 || currentPath.startsWith('${e.$4}/'));
+    if (idx < 0 &&
+        (currentPath.startsWith('/customers') ||
+            currentPath.startsWith('/leads') ||
+            currentPath == '/crm')) {
       idx = items.length - 1; // CRM lives under المزيد
     }
     // MARSOUD-MOBILE-BOTTOM-BAR-01 (Abdelhamid 2026-12-18) —
@@ -293,8 +392,7 @@ class _BottomNav extends ConsumerWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(
-          top: BorderSide(
-              color: BrandColors.slate200.withValues(alpha: 0.8)),
+          top: BorderSide(color: BrandColors.slate200.withValues(alpha: 0.8)),
         ),
         boxShadow: [
           BoxShadow(
@@ -307,8 +405,7 @@ class _BottomNav extends ConsumerWidget {
       child: SafeArea(
         top: false,
         child: Padding(
-          padding:
-              const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           child: Row(
             children: [
               for (var i = 0; i < items.length; i++)
@@ -317,7 +414,7 @@ class _BottomNav extends ConsumerWidget {
                     label: items[i].$1,
                     icon: i == idx ? items[i].$3 : items[i].$2,
                     selected: i == idx,
-                    onTap: () => context.go(items[i].$4),
+                    onTap: () => _go(context, items[i].$4),
                   ),
                 ),
             ],
@@ -444,7 +541,8 @@ class _TopBar extends ConsumerWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(
-          bottom: BorderSide(color: BrandColors.slate200.withValues(alpha: 0.7)),
+          bottom:
+              BorderSide(color: BrandColors.slate200.withValues(alpha: 0.7)),
         ),
       ),
       child: Row(
@@ -521,8 +619,7 @@ class _TopBar extends ConsumerWidget {
                   : null,
               borderRadius: BorderRadius.circular(8),
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 4, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -531,8 +628,7 @@ class _TopBar extends ConsumerWidget {
                       children: [
                         Flexible(
                           child: Text(
-                            session.activeCompany?.name ??
-                                'مرصود',
+                            session.activeCompany?.name ?? 'مرصود',
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: BrandColors.navy900,
@@ -544,8 +640,7 @@ class _TopBar extends ConsumerWidget {
                         if (session.companies.length > 1) ...[
                           const SizedBox(width: 4),
                           const Icon(Icons.swap_horiz,
-                              size: 15,
-                              color: BrandColors.slate500),
+                              size: 15, color: BrandColors.slate500),
                         ],
                       ],
                     ),
@@ -565,8 +660,7 @@ class _TopBar extends ConsumerWidget {
           // MARSOUD-MOBILE-UX18-01 (item 2) — global search
           // from the top bar on every screen.
           IconButton(
-            icon: const Icon(Icons.search,
-                color: BrandColors.navy900),
+            icon: const Icon(Icons.search, color: BrandColors.navy900),
             tooltip: 'بحث',
             onPressed: () => context.push('/search'),
           ),
@@ -629,8 +723,8 @@ class _NotificationBell extends ConsumerWidget {
       children: [
         IconButton(
           onPressed: () => context.go('/notifications'),
-          icon: const Icon(Icons.notifications_none,
-              color: BrandColors.navy900),
+          icon:
+              const Icon(Icons.notifications_none, color: BrandColors.navy900),
           tooltip: 'الإشعارات',
         ),
         if (count > 0)
@@ -644,8 +738,7 @@ class _NotificationBell extends ConsumerWidget {
                 borderRadius: BorderRadius.circular(999),
                 border: Border.all(color: Colors.white, width: 1.5),
               ),
-              constraints: const BoxConstraints(
-                minWidth: 18, minHeight: 18),
+              constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
               alignment: Alignment.center,
               child: Text(
                 count > 9 ? '9+' : '$count',
@@ -720,13 +813,13 @@ Future<void> _pickCompany(
                     )),
                 subtitle: Text(c.roleLabelAr ?? roleLabelAr(c.role),
                     style: const TextStyle(
-                      color: BrandColors.slate500, fontSize: 11,
+                      color: BrandColors.slate500,
+                      fontSize: 11,
                     )),
                 onTap: () async {
                   Navigator.of(ctx).pop();
                   if (c.id == session.activeCompanyId) return;
-                  await ref.read(authProvider.notifier)
-                      .switchCompany(c.id);
+                  await ref.read(authProvider.notifier).switchCompany(c.id);
                   // Close the parent drawer + reset to home so any
                   // company-scoped list refetches cleanly.
                   if (context.mounted) {
@@ -742,11 +835,16 @@ Future<void> _pickCompany(
   );
 }
 
-
 final unreadCountProvider = StreamProvider.autoDispose<int>((ref) async* {
+  // أ1/ج2: bell moves on notifications-surface bumps (write /
+  // push / changes poll / resume); 60s loop is only a fallback
+  // while the changes endpoint rolls out.
+  watchSurface(ref, Surface.notifications);
   final repo = ref.watch(myAccountRepoProvider);
   var cancelled = false;
-  ref.onDispose(() { cancelled = true; });
+  ref.onDispose(() {
+    cancelled = true;
+  });
   while (!cancelled) {
     try {
       yield await repo.unreadCount();
@@ -755,7 +853,7 @@ final unreadCountProvider = StreamProvider.autoDispose<int>((ref) async* {
     }
     // Chunked sleep so cancellation is picked up within 5s instead
     // of the full 30s poll interval.
-    for (var i = 0; i < 6 && !cancelled; i++) {
+    for (var i = 0; i < 12 && !cancelled; i++) {
       await Future.delayed(const Duration(seconds: 5));
     }
   }
@@ -827,8 +925,7 @@ class _SideDrawer extends ConsumerWidget {
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                              color: BrandColors.emerald100),
+                          border: Border.all(color: BrandColors.emerald100),
                           boxShadow: [
                             BoxShadow(
                               color: BrandColors.emerald500
@@ -913,8 +1010,7 @@ class _SideDrawer extends ConsumerWidget {
                             ),
                             const SizedBox(width: 4),
                             const Icon(Icons.swap_horiz,
-                                size: 14,
-                                color: BrandColors.slate500),
+                                size: 14, color: BrandColors.slate500),
                           ],
                         ),
                       ),
@@ -930,62 +1026,71 @@ class _SideDrawer extends ConsumerWidget {
                 children: [
                   for (final group in _drawerGroups)
                     if (group.links.any(visible)) ...[
-                    if (group.label != null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 16, 8, 6),
-                        child: Text(
-                          group.label!,
-                          style: const TextStyle(
-                            color: BrandColors.slate400,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
+                      if (group.label != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 16, 8, 6),
+                          child: Text(
+                            group.label!,
+                            style: const TextStyle(
+                              color: BrandColors.slate400,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
-                      ),
-                    for (final link in group.links.where(visible))
-                      _DrawerItem(
-                        link: link,
-                        active: currentPath == link.route,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          context.go(link.route);
-                        },
-                      ),
-                  ],
+                      for (final link in group.links.where(visible))
+                        _DrawerItem(
+                          link: link,
+                          active: currentPath == link.route,
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            context.go(link.route);
+                          },
+                        ),
+                    ],
+                  // MARSOUD-MOBILE-REALTIME-01 (ب9, Abdelhamid
+                  // 2026-12-18) — logout is a normal scrollable
+                  // item at the end of the list (not pinned),
+                  // and the Manasety footer is the very last
+                  // item under it, reached by scrolling.
+                  const Divider(height: 1),
+                  ListTile(
+                    leading:
+                        const Icon(Icons.logout, color: BrandColors.slate500),
+                    title: const Text('تسجيل الخروج',
+                        style: TextStyle(
+                          color: BrandColors.slate700,
+                          fontWeight: FontWeight.w600,
+                        )),
+                    onTap: () async {
+                      Navigator.of(context).pop();
+                      // MARSOUD-MOBILE-LOGOUT-HANG-01 (2026-09-02) — was
+                      // `await pushService.onLogout()` before `authProvider
+                      // .clear()`. That call chains through
+                      // FirebaseMessaging.instance.getToken(), which on
+                      // some devices (no Google Play Services, offline,
+                      // FCM registration hiccup) hangs for 30-60s or
+                      // longer — from the user's POV "signout doesn't
+                      // work". Fix: give FCM cleanup 3 seconds max, then
+                      // clear the local session regardless. The server-
+                      // side FCM token stays orphaned for at most a day
+                      // (its next scheduled cleanup) — a tolerable trade
+                      // for a signout that always feels instant.
+                      unawaited(
+                        ref
+                            .read(pushServiceProvider)
+                            .onLogout()
+                            .timeout(const Duration(seconds: 3),
+                                onTimeout: () {})
+                            .catchError((_) {}),
+                      );
+                      await ref.read(authProvider.notifier).clear();
+                    },
+                  ),
+
+                  const DeveloperFooter(),
                 ],
               ),
-            ),
-            const DeveloperFooter(),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.logout, color: BrandColors.slate500),
-              title: const Text('تسجيل الخروج',
-                  style: TextStyle(
-                    color: BrandColors.slate700,
-                    fontWeight: FontWeight.w600,
-                  )),
-              onTap: () async {
-                Navigator.of(context).pop();
-                // MARSOUD-MOBILE-LOGOUT-HANG-01 (2026-09-02) — was
-                // `await pushService.onLogout()` before `authProvider
-                // .clear()`. That call chains through
-                // FirebaseMessaging.instance.getToken(), which on
-                // some devices (no Google Play Services, offline,
-                // FCM registration hiccup) hangs for 30-60s or
-                // longer — from the user's POV "signout doesn't
-                // work". Fix: give FCM cleanup 3 seconds max, then
-                // clear the local session regardless. The server-
-                // side FCM token stays orphaned for at most a day
-                // (its next scheduled cleanup) — a tolerable trade
-                // for a signout that always feels instant.
-                unawaited(
-                  ref.read(pushServiceProvider).onLogout()
-                      .timeout(const Duration(seconds: 3),
-                               onTimeout: () {})
-                      .catchError((_) {}),
-                );
-                await ref.read(authProvider.notifier).clear();
-              },
             ),
           ],
         ),
@@ -1014,15 +1119,13 @@ class _DrawerItem extends StatelessWidget {
     // Matches base.html `.nav-link.active` — mint tint + right emerald
     // border + emerald text.
     return Container(
-      margin: EdgeInsets.symmetric(
-          horizontal: 2, vertical: 2),
+      margin: EdgeInsets.symmetric(horizontal: 2, vertical: 2),
       decoration: BoxDecoration(
         color: active ? BrandColors.emerald50 : Colors.transparent,
         borderRadius: BorderRadius.circular(10),
         border: active
             ? const Border(
-                right: BorderSide(
-                    color: BrandColors.emerald500, width: 3),
+                right: BorderSide(color: BrandColors.emerald500, width: 3),
               )
             : null,
       ),
@@ -1033,21 +1136,19 @@ class _DrawerItem extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           onTap: onTap,
           child: Padding(
-            padding: EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 8),
+            padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             child: Row(
               children: [
                 Container(
                   width: 34,
                   height: 34,
                   decoration: BoxDecoration(
-                    color: active
-                        ? BrandColors.emerald100
-                        : BrandColors.slate50,
+                    color:
+                        active ? BrandColors.emerald100 : BrandColors.slate50,
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Icon(link.icon, size: 19,
+                  child: Icon(link.icon,
+                      size: 19,
                       color: active
                           ? BrandColors.emerald700
                           : BrandColors.slate500),
@@ -1060,9 +1161,7 @@ class _DrawerItem extends StatelessWidget {
                       color: active
                           ? BrandColors.emerald700
                           : BrandColors.slate700,
-                      fontWeight: active
-                          ? FontWeight.w800
-                          : FontWeight.w600,
+                      fontWeight: active ? FontWeight.w800 : FontWeight.w600,
                       fontSize: 14,
                     ),
                   ),

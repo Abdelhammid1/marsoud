@@ -1,5 +1,6 @@
 // MARSOUD-MOBILE-FLUTTER — عهدي العينية (mirrors portal_emp/items_list.html).
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
@@ -11,7 +12,11 @@ import '../../widgets/section_card.dart';
 import '../../widgets/error_card.dart';
 
 final _itemsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
-    (ref) => ref.watch(myAccountRepoProvider).items());
+    (ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.items);
+  return ref.watch(myAccountRepoProvider).items();
+});
 
 class ItemsScreen extends ConsumerWidget {
   const ItemsScreen({super.key});

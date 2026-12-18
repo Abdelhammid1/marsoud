@@ -2,6 +2,7 @@
 //
 // List my tickets + a floating action button to open a new one.
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
@@ -13,7 +14,11 @@ import '../../widgets/section_card.dart';
 import '../../widgets/error_card.dart';
 
 final _ticketsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
-    (ref) => ref.watch(myAccountRepoProvider).supportTickets());
+    (ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.support);
+  return ref.watch(myAccountRepoProvider).supportTickets();
+});
 
 class SupportScreen extends ConsumerWidget {
   const SupportScreen({super.key});

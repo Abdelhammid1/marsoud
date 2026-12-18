@@ -33,17 +33,15 @@ String moneyAr(Object? amount, Object? currencyCode,
   final n = amount is num
       ? amount.toDouble()
       : double.tryParse('${amount ?? ''}') ?? 0;
-  final text =
-      alwaysDecimals ? _moneyFmt2.format(n) : _moneyFmt.format(n);
+  final text = alwaysDecimals ? _moneyFmt2.format(n) : _moneyFmt.format(n);
   final cur = currencyNameAr(currencyCode);
   return cur.isEmpty ? text : '$text $cur';
 }
 
 /// Number with thousands separators, no currency.
 String numberAr(Object? value) {
-  final n = value is num
-      ? value.toDouble()
-      : double.tryParse('${value ?? ''}') ?? 0;
+  final n =
+      value is num ? value.toDouble() : double.tryParse('${value ?? ''}') ?? 0;
   return _moneyFmt.format(n);
 }
 
@@ -63,41 +61,82 @@ bool hasText(Object? value) => textOr(value, '').isNotEmpty;
 /// return without a label_ar. Unknown codes become a plain Arabic
 /// fallback instead of leaking English to the user (items 4/10).
 String enumLabelAr(Object? value, [String fallback = 'حالة أخرى']) {
-  final raw = value is Map
-      ? (value['label_ar'] ?? value['value'])
-      : value;
+  final raw = value is Map ? (value['label_ar'] ?? value['value']) : value;
   final key = '${raw ?? ''}'.trim().toUpperCase();
   if (key.isEmpty || key == 'NONE' || key == 'NULL') return fallback;
   // A backend-provided Arabic label passes through untouched.
   if (RegExp(r'[\u0600-\u06FF]').hasMatch(key)) return '$raw'.trim();
   const labels = <String, String>{
-    'TODO': 'لسه ما بدأتش', 'IN_PROGRESS': 'جارية', 'REVIEW': 'في المراجعة',
-    'DONE': 'منجزة', 'BLOCKED': 'متوقفة', 'CANCELLED': 'ملغاة',
-    'CANCELED': 'ملغاة', 'ACTIVE': 'نشط', 'INACTIVE': 'غير نشط',
-    'PLANNING': 'تخطيط', 'DELIVERED': 'تم التسليم',
-    'CLIENT_FEEDBACK': 'تعليق العميل', 'CLOSED': 'مغلق',
-    'OPEN': 'مفتوحة', 'ONGOING': 'جاري العمل', 'RESOLVED': 'تم الحل',
-    'PENDING': 'قيد المراجعة', 'APPROVED': 'معتمد', 'REJECTED': 'مرفوض',
-    'ISSUED': 'مصروفة', 'PARTIALLY_SETTLED': 'قيد التسوية',
-    'SETTLED': 'مقفلة', 'RETURNED_GOOD': 'سُلّمت سليمة',
-    'RETURNED_DAMAGED': 'تالفة', 'LOST': 'مفقودة',
-    'TRANSFERRED': 'محوّلة', 'LOW': 'أولوية عادية',
-    'MEDIUM': 'متوسطة', 'HIGH': 'عالية', 'URGENT': 'عاجلة',
-    'ONCE': 'مرة واحدة', 'DAILY': 'يوميًا', 'WEEKLY': 'أسبوعيًا',
-    'MONTHLY': 'شهريًا', 'CREATE': 'إنشاء', 'UPDATE': 'تعديل',
-    'EDIT': 'تعديل', 'DELETE': 'حذف', 'LOGIN': 'تسجيل دخول',
-    'LOGOUT': 'تسجيل خروج', 'APPROVE': 'اعتماد', 'REJECT': 'رفض',
-    'VIEW': 'عرض', 'USER': 'مستخدم', 'CUSTOMER': 'عميل',
-    'INVOICE': 'فاتورة', 'PRODUCT': 'منتج', 'TASK': 'مهمة',
-    'PROJECT': 'مشروع', 'LEAD': 'عميل محتمل',
-    'VENDORBILL': 'فاتورة مورد', 'VENDOR_BILL': 'فاتورة مورد',
-    'EMPLOYEE_ADVANCE': 'سلفة موظف', 'CASH_CUSTODY': 'عهدة نقدية',
-    'ITEM_CUSTODY': 'عهدة عينية', 'HR_DECISION': 'قرار موارد بشرية',
-    'PURCHASE_ORDER': 'أمر شراء', 'TEXT': 'نصية', 'IMAGE': 'صورة',
-    'AUDIO': 'رسالة صوتية', 'VIDEO': 'فيديو', 'DOCUMENT': 'مستند',
-    'TEMPLATE': 'قالب', 'INTERACTIVE': 'رسالة تفاعلية',
-    'STICKER': 'ملصق', 'LOCATION': 'موقع', 'CONTACTS': 'جهة اتصال',
-    'REACTION': 'تفاعل', 'BUTTON': 'زر', 'UNKNOWN': 'رسالة',
+    'TODO': 'لسه ما بدأتش',
+    'IN_PROGRESS': 'جارية',
+    'REVIEW': 'في المراجعة',
+    'DONE': 'منجزة',
+    'BLOCKED': 'متوقفة',
+    'CANCELLED': 'ملغاة',
+    'CANCELED': 'ملغاة',
+    'ACTIVE': 'نشط',
+    'INACTIVE': 'غير نشط',
+    'PLANNING': 'تخطيط',
+    'DELIVERED': 'تم التسليم',
+    'CLIENT_FEEDBACK': 'تعليق العميل',
+    'CLOSED': 'مغلق',
+    'OPEN': 'مفتوحة',
+    'ONGOING': 'جاري العمل',
+    'RESOLVED': 'تم الحل',
+    'PENDING': 'قيد المراجعة',
+    'APPROVED': 'معتمد',
+    'REJECTED': 'مرفوض',
+    'ISSUED': 'مصروفة',
+    'PARTIALLY_SETTLED': 'قيد التسوية',
+    'SETTLED': 'مقفلة',
+    'RETURNED_GOOD': 'سُلّمت سليمة',
+    'RETURNED_DAMAGED': 'تالفة',
+    'LOST': 'مفقودة',
+    'TRANSFERRED': 'محوّلة',
+    'LOW': 'أولوية عادية',
+    'MEDIUM': 'متوسطة',
+    'HIGH': 'عالية',
+    'URGENT': 'عاجلة',
+    'ONCE': 'مرة واحدة',
+    'DAILY': 'يوميًا',
+    'WEEKLY': 'أسبوعيًا',
+    'MONTHLY': 'شهريًا',
+    'CREATE': 'إنشاء',
+    'UPDATE': 'تعديل',
+    'EDIT': 'تعديل',
+    'DELETE': 'حذف',
+    'LOGIN': 'تسجيل دخول',
+    'LOGOUT': 'تسجيل خروج',
+    'APPROVE': 'اعتماد',
+    'REJECT': 'رفض',
+    'VIEW': 'عرض',
+    'USER': 'مستخدم',
+    'CUSTOMER': 'عميل',
+    'INVOICE': 'فاتورة',
+    'PRODUCT': 'منتج',
+    'TASK': 'مهمة',
+    'PROJECT': 'مشروع',
+    'LEAD': 'عميل محتمل',
+    'VENDORBILL': 'فاتورة مورد',
+    'VENDOR_BILL': 'فاتورة مورد',
+    'EMPLOYEE_ADVANCE': 'سلفة موظف',
+    'CASH_CUSTODY': 'عهدة نقدية',
+    'ITEM_CUSTODY': 'عهدة عينية',
+    'HR_DECISION': 'قرار موارد بشرية',
+    'PURCHASE_ORDER': 'أمر شراء',
+    'TEXT': 'نصية',
+    'IMAGE': 'صورة',
+    'AUDIO': 'رسالة صوتية',
+    'VIDEO': 'فيديو',
+    'DOCUMENT': 'مستند',
+    'TEMPLATE': 'قالب',
+    'INTERACTIVE': 'رسالة تفاعلية',
+    'STICKER': 'ملصق',
+    'LOCATION': 'موقع',
+    'CONTACTS': 'جهة اتصال',
+    'REACTION': 'تفاعل',
+    'BUTTON': 'زر',
+    'UNKNOWN': 'رسالة',
   };
   return labels[key] ?? fallback;
 }
@@ -106,12 +145,11 @@ String enumLabelAr(Object? value, [String fallback = 'حالة أخرى']) {
 /// date: «اليوم» / «بكرة» / «متأخرة 3 أيام» / «بعد 5 أيام»,
 /// never a raw ISO date in a card. [overdueWord] lets a lead
 /// follow-up say «متابعة فاتت منذ يومين» instead.
-String relativeDateAr(Object? value, {String overdueWord = 'متأخرة'}) {
-  final dt = value is DateTime
-      ? value
-      : DateTime.tryParse('${value ?? ''}');
+String relativeDateAr(Object? value,
+    {String overdueWord = 'متأخرة', DateTime? nowOverride}) {
+  final dt = parseServerDateTime(value);
   if (dt == null) return '';
-  final now = DateTime.now();
+  final now = nowOverride ?? DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   final day = DateTime(dt.year, dt.month, dt.day);
   final diff = day.difference(today).inDays;
@@ -133,10 +171,26 @@ double? parseArabicNumber(Object? value) {
   var s = '${value ?? ''}'.trim();
   if (s.isEmpty) return null;
   const digits = {
-    '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4',
-    '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
-    '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4',
-    '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
+    '٠': '0',
+    '١': '1',
+    '٢': '2',
+    '٣': '3',
+    '٤': '4',
+    '٥': '5',
+    '٦': '6',
+    '٧': '7',
+    '٨': '8',
+    '٩': '9',
+    '۰': '0',
+    '۱': '1',
+    '۲': '2',
+    '۳': '3',
+    '۴': '4',
+    '۵': '5',
+    '۶': '6',
+    '۷': '7',
+    '۸': '8',
+    '۹': '9',
   };
   final buf = StringBuffer();
   for (final ch in s.split('')) {
@@ -157,17 +211,48 @@ double? parseArabicNumber(Object? value) {
 
 /// Integer flavour of [parseArabicNumber] (installment counts,
 /// fix days…): «٣» reads as 3.
-int? parseArabicInt(Object? value) =>
-    parseArabicNumber(value)?.round();
+int? parseArabicInt(Object? value) => parseArabicNumber(value)?.round();
 
 const _monthsAr = [
-  'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
-  'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
+  'يناير',
+  'فبراير',
+  'مارس',
+  'أبريل',
+  'مايو',
+  'يونيو',
+  'يوليو',
+  'أغسطس',
+  'سبتمبر',
+  'أكتوبر',
+  'نوفمبر',
+  'ديسمبر',
 ];
 
-DateTime? _asDate(Object? value) => value is DateTime
-    ? value
-    : DateTime.tryParse('${value ?? ''}'.trim());
+/// MARSOUD-MOBILE-REALTIME-01 (Abdelhamid 2026-12-18) — server
+/// timestamps are stored UTC and usually arrive naive (no Z /
+/// offset). Dart parses a naive string as DEVICE-local, so a
+/// just-created item in Asia/Riyadh (UTC+3) read «منذ 3 ساعات».
+/// Rule for the whole app: a date-only string stays a plain
+/// calendar date; a datetime WITH an offset/Z keeps it; a naive
+/// datetime is UTC and converts to device-local for display.
+/// DateTime objects pass through (local picks stay local).
+DateTime? parseServerDateTime(Object? value) {
+  if (value is DateTime) return value;
+  var s = '${value ?? ''}'.trim();
+  if (s.isEmpty || s.toLowerCase() == 'none' || s.toLowerCase() == 'null') {
+    return null;
+  }
+  s = s.replaceFirst(' ', 'T');
+  final dateOnly = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(s);
+  if (dateOnly) return DateTime.tryParse(s);
+  final hasZone = s.endsWith('Z') ||
+      s.endsWith('z') ||
+      RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(s);
+  final parsed = DateTime.tryParse(hasZone ? s : '${s}Z');
+  return parsed?.toLocal();
+}
+
+DateTime? _asDate(Object? value) => parseServerDateTime(value);
 
 /// «18 ديسمبر 2026» — a plain Arabic date, never raw ISO
 /// (item 12). Blank/unparseable stays blank.
@@ -192,10 +277,10 @@ String timeAr(Object? value) {
 /// «اليوم 2:30 م», «بكرة 10:00 ص», «منذ 3 ساعات»,
 /// «متأخرة منذ يومين», else «18 ديسمبر 2026».
 String relativeDateTimeAr(Object? value,
-    {String overdueWord = 'متأخرة'}) {
+    {String overdueWord = 'متأخرة', DateTime? nowOverride}) {
   final dt = _asDate(value);
   if (dt == null) return '';
-  final now = DateTime.now();
+  final now = nowOverride ?? DateTime.now();
   final diffMin = dt.difference(now).inMinutes;
   if (diffMin.abs() < 60 && diffMin != 0) {
     final m = diffMin.abs();
@@ -257,14 +342,10 @@ String roleLabelAr(Object? value) {
 /// badge: «منذ ساعة» / «منذ 3 أيام» / «منذ أسبوعين», plain
 /// Arabic, never a raw timestamp. Server timestamps are UTC
 /// naive; parse as UTC then compare in local time.
-String ageAr(Object? value) {
-  if (value == null) return '';
-  var s = '$value'.trim();
-  if (s.isEmpty) return '';
-  if (!s.endsWith('Z') && !s.contains('+')) s = '${s}Z';
-  final dt = DateTime.tryParse(s)?.toLocal();
+String ageAr(Object? value, {DateTime? nowOverride}) {
+  final dt = parseServerDateTime(value);
   if (dt == null) return '';
-  final diff = DateTime.now().difference(dt);
+  final diff = (nowOverride ?? DateTime.now()).difference(dt);
   if (diff.isNegative || diff.inMinutes < 2) return 'الآن';
   if (diff.inMinutes < 60) {
     final m = diff.inMinutes;

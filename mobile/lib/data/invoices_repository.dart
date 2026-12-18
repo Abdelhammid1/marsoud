@@ -61,8 +61,7 @@ class InvoicesRepository {
   // MARSOUD-MOBILE-TRIAL-FIXES-01 (items 13+14) — create invoice
   // (draft or sent) + send a draft, confirm-guarded in the UI.
   Future<Map<String, dynamic>> createOptions() async =>
-      (await _api.get('/api/v1/invoices/create-options'))
-          as Map<String, dynamic>;
+      _api.getCached('invoice_options', '/api/v1/invoices/create-options');
 
   Future<Map<String, dynamic>> createInvoice(
           Map<String, dynamic> body) async =>

@@ -4,6 +4,7 @@
 // require the /docs bearer surface which isn't wired yet; when it's
 // built, an FAB + tap-to-download go here.
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
@@ -13,7 +14,11 @@ import '../../widgets/section_card.dart';
 import '../../widgets/error_card.dart';
 
 final _filesProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
-    (ref) => ref.watch(myAccountRepoProvider).files());
+    (ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.files);
+  return ref.watch(myAccountRepoProvider).files();
+});
 
 class FilesScreen extends ConsumerWidget {
   const FilesScreen({super.key});

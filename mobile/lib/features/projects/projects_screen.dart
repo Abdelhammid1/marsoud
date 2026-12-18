@@ -1,5 +1,6 @@
 // MARSOUD-MOBILE-FLUTTER — المشاريع (mirrors projects/index.html).
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -15,7 +16,11 @@ import '../../widgets/ux_helpers.dart';
 // previous data stays during refresh, load-more paging.
 final _projectsProvider = FutureProvider.autoDispose
     .family<Map<String, dynamic>, String>(
-        (ref, q) => ref.watch(myAccountRepoProvider).projects(q: q));
+        (ref, q) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.projects);
+  return ref.watch(myAccountRepoProvider).projects(q: q);
+});
 
 class ProjectsScreen extends ConsumerStatefulWidget {
   const ProjectsScreen({super.key});

@@ -31,6 +31,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
 import 'auth_state.dart';
+import 'realtime.dart';
 
 /// MARSOUD-MOBILE-SHIP-READY-01 (audit finding C2) — top-level
 /// background handler. Fires when the app is killed / backgrounded
@@ -254,6 +255,17 @@ class PushService {
   }
 
   Future<void> _onMessage(RemoteMessage msg) async {
+    // MARSOUD-MOBILE-REALTIME-01 (ج1) — a foreground push now
+    // actually refreshes data: bump the surfaces its kind/link
+    // names (badge, يومي, the entity list) before the banner.
+    // Data-only pushes refresh too, even with no banner.
+    final surfaces = surfacesForPush(
+      msg.data['kind']?.toString(),
+      msg.data['mobile_link_url']?.toString() ??
+          msg.data['link_url']?.toString(),
+    );
+    _ref.read(surfaceProvider.notifier).bump(surfaces);
+    _ref.read(apiClientProvider).invalidateCache(surfaces);
     final n = msg.notification;
     if (n == null) return;
     // MARSOUD-MOBILE-SHIP-READY-01 (L11) — was

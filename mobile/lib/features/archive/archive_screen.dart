@@ -1,5 +1,8 @@
 // MARSOUD-MOBILE-FLUTTER — أرشيف مهامي (mirrors portal_emp/archive.html).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
@@ -8,14 +11,65 @@ import '../../data/my_account_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/section_card.dart';
 import '../../widgets/error_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 final _archiveProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
-    (ref) => ref.watch(myAccountRepoProvider).archive());
+    (ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.archive);
+  return ref.watch(myAccountRepoProvider).archive();
+});
 
-class ArchiveScreen extends ConsumerWidget {
+class ArchiveScreen extends ConsumerStatefulWidget {
   const ArchiveScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ArchiveScreen> createState() => _ArchiveState();
+}
+
+class _ArchiveState extends ConsumerState<ArchiveScreen> {
+  final Set<int> _restoring = {};
+  final Map<int, Timer> _timers = {};
+
+  @override
+  void dispose() {
+    for (final t in _timers.values) {
+      t.cancel();
+    }
+    super.dispose();
+  }
+
+  /// أ7: restore is optimistic with 5s undo (delayed commit —
+  /// no re-archive endpoint to revert with).
+  void _restore(Map<String, dynamic> t) {
+    final id = t['id'] as int;
+    hapticLight();
+    setState(() => _restoring.add(id));
+    var undone = false;
+    showUndoSnackBar(
+      context,
+      message: 'تم استعادة: ${t['title'] ?? ''}',
+      onUndo: () {
+        undone = true;
+        _timers[id]?.cancel();
+        if (mounted) setState(() => _restoring.remove(id));
+      },
+    );
+    _timers[id] = Timer(const Duration(seconds: 5), () async {
+      if (undone || !mounted) return;
+      try {
+        await ref.read(myAccountRepoProvider).restoreArchived(id);
+      } on ApiException catch (e) {
+        if (mounted) {
+          setState(() => _restoring.remove(id));
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(e.userMessage)));
+        }
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final async = ref.watch(_archiveProvider);
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -28,9 +82,12 @@ class ArchiveScreen extends ConsumerWidget {
         ),
       ),
       data: (data) {
-        final tasks = (data['tasks'] as List?)
-                ?.cast<Map<String, dynamic>>() ??
-            const [];
+        final tasks = [
+          for (final t in (data['tasks'] as List?)
+                  ?.cast<Map<String, dynamic>>() ??
+              const <Map<String, dynamic>>[])
+            if (!_restoring.contains(t['id'])) t,
+        ];
         return RefreshIndicator(
           color: BrandColors.emerald600,
           onRefresh: () async => ref.invalidate(_archiveProvider),
@@ -54,24 +111,7 @@ class ArchiveScreen extends ConsumerWidget {
                           for (final t in tasks)
                             _ArchivedTaskRow(
                               t: t,
-                              onRestore: () async {
-                                final messenger =
-                                    ScaffoldMessenger.of(context);
-                                try {
-                                  await ref
-                                      .read(myAccountRepoProvider)
-                                      .restoreArchived(t['id'] as int);
-                                  ref.invalidate(_archiveProvider);
-                                  messenger.showSnackBar(SnackBar(
-                                    content: Text(
-                                        '↩ تم استعادة: ${t['title'] ?? ''}'),
-                                  ));
-                                } on ApiException catch (e) {
-                                  messenger.showSnackBar(
-                                    SnackBar(content: Text(e.userMessage)),
-                                  );
-                                }
-                              },
+                              onRestore: () async => _restore(t),
                             ),
                         ],
                       ),

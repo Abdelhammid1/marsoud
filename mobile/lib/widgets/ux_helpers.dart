@@ -10,6 +10,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import '../app/theme.dart';
 
@@ -119,6 +120,9 @@ class SkeletonList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView(
+      // shrinkWrap: skeleton often sits inside another list
+      // (notifications) — unbounded height otherwise.
+      shrinkWrap: true,
       padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
       physics: const NeverScrollableScrollPhysics(),
       children: [
@@ -248,8 +252,7 @@ class MoreOptionsTile extends StatelessWidget {
             : Text(subtitle!,
                 style: const TextStyle(
                     color: BrandColors.slate500, fontSize: 11.5)),
-        childrenPadding:
-            const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: children,
       ),
@@ -289,8 +292,7 @@ class StickySaveBar extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
         decoration: const BoxDecoration(
           color: Colors.white,
-          border: Border(
-              top: BorderSide(color: BrandColors.slate200)),
+          border: Border(top: BorderSide(color: BrandColors.slate200)),
         ),
         child: Row(
           children: [
@@ -308,9 +310,7 @@ class StickySaveBar extends StatelessWidget {
               const SizedBox(width: 10),
             ],
             Expanded(
-              flex: trailing == null && secondaryLabel == null
-                  ? 1
-                  : 2,
+              flex: trailing == null && secondaryLabel == null ? 1 : 2,
               child: FilledButton.icon(
                 onPressed: saving ? null : onPressed,
                 icon: saving
@@ -321,8 +321,7 @@ class StickySaveBar extends StatelessWidget {
                             strokeWidth: 2, color: Colors.white))
                     : Icon(icon, size: 18),
                 label: Text(saving ? 'جاري الحفظ…' : label,
-                    style:
-                        const TextStyle(fontWeight: FontWeight.w800)),
+                    style: const TextStyle(fontWeight: FontWeight.w800)),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(48),
                   backgroundColor: BrandColors.emerald600,
@@ -351,9 +350,112 @@ class RetryButton extends StatelessWidget {
         icon: const Icon(Icons.refresh, size: 18),
         label: const Text('حاول مرة أخرى',
             style: TextStyle(fontWeight: FontWeight.w800)),
-        style: OutlinedButton.styleFrom(
-            minimumSize: const Size.fromHeight(44)),
+        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
       ),
     );
   }
+}
+
+// ─── MARSOUD-MOBILE-REALTIME-01 (أ7/أ8/ب2/ج2) ──────────────────
+
+/// Light tap for complete/approve/attend; medium before a
+/// destructive swipe. Never a substitute for the confirm guard
+/// on external/financial actions.
+void hapticLight() => HapticFeedback.lightImpact();
+void hapticMedium() => HapticFeedback.mediumImpact();
+
+/// Undo snackbar (أ7): 5 seconds, one clear «تراجع» action.
+/// Used only for reversible optimistic actions (complete,
+/// archive, mark-all-read) — never approvals or money.
+void showUndoSnackBar(
+  BuildContext context, {
+  required String message,
+  required VoidCallback onUndo,
+}) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: Text(message),
+      backgroundColor: BrandColors.emerald600,
+      duration: const Duration(seconds: 5),
+      action: SnackBarAction(
+        label: 'تراجع',
+        textColor: Colors.white,
+        onPressed: onUndo,
+      ),
+    ));
+}
+
+/// «جديد» chip (ج2): remote changes arrived while the user is
+/// scrolling/typing — offer the refresh, never yank the list.
+class NewDataChip extends StatelessWidget {
+  final VoidCallback onTap;
+  const NewDataChip({super.key, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Center(
+        child: FilledButton.icon(
+          onPressed: onTap,
+          icon: const Icon(Icons.arrow_upward, size: 16),
+          label: const Text('فيه جديد — حدّث',
+              style: TextStyle(fontWeight: FontWeight.w800)),
+          style: FilledButton.styleFrom(
+            backgroundColor: BrandColors.emerald600,
+            foregroundColor: Colors.white,
+            visualDensity: VisualDensity.compact,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// «آخر تحديث» stamp for SWR/cached paints (ب2). [savedAt] is
+/// the cache fetch time; renders nothing without one.
+class LastUpdatedStamp extends StatelessWidget {
+  final DateTime? savedAt;
+  final bool cached;
+  const LastUpdatedStamp(
+      {super.key, required this.savedAt, this.cached = false});
+  @override
+  Widget build(BuildContext context) {
+    final at = savedAt;
+    if (at == null) return const SizedBox.shrink();
+    final hh = at.hour % 12 == 0 ? 12 : at.hour % 12;
+    final mm = at.minute.toString().padLeft(2, '0');
+    final suffix = at.hour < 12 ? 'ص' : 'م';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(cached ? Icons.cloud_off_outlined : Icons.schedule,
+              size: 13, color: BrandColors.slate400),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              cached
+                  ? 'بيانات محفوظة — آخر تحديث $hh:$mm $suffix'
+                  : 'آخر تحديث $hh:$mm $suffix',
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  color: BrandColors.slate400,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Extract the SWR stamp from a getCached/peekCache payload.
+(DateTime?, bool) cacheStampOf(Map<String, dynamic>? data) {
+  final meta = data?['_offline'];
+  if (meta is! Map) return (null, false);
+  final saved = DateTime.tryParse('${meta['saved_at'] ?? ''}');
+  return (saved?.toLocal(), meta['cached'] == true);
 }

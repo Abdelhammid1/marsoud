@@ -13,7 +13,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
+import '../../data/auth_state.dart';
 import '../../data/my_account_repository.dart';
+import '../../data/realtime.dart';
 import '../../utils/format.dart';
 import '../../widgets/error_card.dart';
 import '../../widgets/section_card.dart';
@@ -35,11 +37,37 @@ class _NotificationsState
   Object? _error;
   List<Map<String, dynamic>> _items = const [];
   int _unreadCount = 0;
+  DateTime? _savedAt;
+  bool _cached = false;
+  Timer? _markAllTimer;
 
   @override
   void initState() {
     super.initState();
+    // ب2 SWR: paint the cached inbox instantly, refresh behind.
+    ref
+        .read(apiClientProvider)
+        .peekCache('notifications', query: {'limit': 50})
+        .then((cached) {
+      if (!mounted || cached == null || _hasData) return;
+      final stamp = cacheStampOf(cached);
+      setState(() {
+        _items = ((cached['items'] as List?) ?? const [])
+            .cast<Map<String, dynamic>>();
+        _unreadCount =
+            (cached['unread_count'] as num?)?.toInt() ?? 0;
+        _savedAt = stamp.$1;
+        _cached = stamp.$2;
+        _hasData = true;
+      });
+    });
     _load();
+  }
+
+  @override
+  void dispose() {
+    _markAllTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -52,11 +80,14 @@ class _NotificationsState
           .read(myAccountRepoProvider)
           .notifications(unreadOnly: _unreadOnly);
       if (!mounted) return;
+      final stamp = cacheStampOf(data);
       setState(() {
         _items = ((data['items'] as List?) ?? const [])
             .cast<Map<String, dynamic>>();
         _unreadCount =
             (data['unread_count'] as num?)?.toInt() ?? 0;
+        _savedAt = stamp.$1;
+        _cached = stamp.$2;
         _hasData = true;
         _loading = false;
       });
@@ -69,27 +100,76 @@ class _NotificationsState
     }
   }
 
+  /// أ7: mark-all is optimistic with a real 5s undo — the
+  /// server call is delayed until the undo window closes
+  /// (there is no un-mark endpoint to revert with).
   Future<void> _markAll() async {
     if (_markingAll || _unreadCount == 0) return;
+    final previousItems = _items;
+    final previousCount = _unreadCount;
+    hapticLight();
     setState(() {
       _markingAll = true;
-      // Optimistic: the list empties of unread immediately.
       _items = [
         for (final n in _items) {...n, 'is_read': true},
       ];
       _unreadCount = 0;
       if (_unreadOnly) _items = const [];
     });
-    try {
-      await ref.read(myAccountRepoProvider).markAllRead();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(arabicErrorMessage(e))));
-        _load();
+    var undone = false;
+    showUndoSnackBar(
+      context,
+      message: 'تم تحديد الكل كمقروء',
+      onUndo: () {
+        undone = true;
+        _markAllTimer?.cancel();
+        if (mounted) {
+          setState(() {
+            _items = previousItems;
+            _unreadCount = previousCount;
+            _markingAll = false;
+          });
+        }
+      },
+    );
+    _markAllTimer?.cancel();
+    _markAllTimer = Timer(const Duration(seconds: 5), () async {
+      if (undone || !mounted) return;
+      try {
+        await ref.read(myAccountRepoProvider).markAllRead();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(arabicErrorMessage(e))));
+          _load();
+        }
+      } finally {
+        if (mounted) setState(() => _markingAll = false);
       }
-    } finally {
-      if (mounted) setState(() => _markingAll = false);
+    });
+  }
+
+  /// أ8: swipe a notification to mark it read (RTL-aware).
+  void _swipeRead(Map<String, dynamic> n) {
+    if (n['is_read'] == true) return;
+    hapticLight();
+    setState(() {
+      _items = [
+        for (final x in _items)
+          if (x['id'] == n['id']) {...x, 'is_read': true} else x,
+      ];
+      if (_unreadCount > 0) _unreadCount--;
+      if (_unreadOnly) {
+        _items =
+            _items.where((x) => x['is_read'] != true).toList();
+      }
+    });
+    final nid = n['id'];
+    if (nid is num) {
+      unawaited(ref
+          .read(myAccountRepoProvider)
+          .markRead(nid.toInt())
+          .catchError((_) {}));
     }
   }
 
@@ -135,7 +215,7 @@ class _NotificationsState
   }
 
   String _groupOf(Map<String, dynamic> n) {
-    final dt = DateTime.tryParse('${n['created_at'] ?? ''}');
+    final dt = parseServerDateTime(n['created_at']);
     if (dt == null) return 'أقدم';
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -148,6 +228,11 @@ class _NotificationsState
 
   @override
   Widget build(BuildContext context) {
+    // أ1: remote/push/write bumps refresh in background.
+    ref.listen(surfaceProvider.select(
+        (s) => s.versionOf(Surface.notifications)), (_, __) {
+      if (!_markingAll) _load();
+    });
     return RefreshIndicator(
       color: BrandColors.emerald600,
       onRefresh: _load,
@@ -156,7 +241,20 @@ class _NotificationsState
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         children: [
           RefreshingBar(visible: _loading && _hasData),
-          Row(
+          LastUpdatedStamp(savedAt: _savedAt, cached: _cached),
+          if (ref.watch(surfaceProvider
+              .select((s) => s.hasNew(Surface.notifications))))
+            NewDataChip(
+                onTap: () => ref
+                    .read(surfaceProvider.notifier)
+                    .bump([Surface.notifications])),
+          // ب8: Wrap instead of Row — «غير مقروء (1)» +
+          // «تحديد الكل كمقروء» overflowed small screens by
+          // 37px; now they flow to a second line safely.
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               ChoiceChip(
                 label: const Text('الكل'),
@@ -166,7 +264,6 @@ class _NotificationsState
                   _load();
                 },
               ),
-              const SizedBox(width: 8),
               ChoiceChip(
                 label: Text(_unreadCount > 0
                     ? 'غير مقروء ($_unreadCount)'
@@ -177,7 +274,6 @@ class _NotificationsState
                   _load();
                 },
               ),
-              const Spacer(),
               if (_unreadCount > 0)
                 TextButton.icon(
                   onPressed: _markingAll ? null : _markAll,
@@ -224,14 +320,49 @@ class _NotificationsState
                 ),
                 for (final n in _items)
                   if (_groupOf(n) == group)
-                    _NotificationTile(
-                        n: n, onTap: () => _open(n)),
+                    Dismissible(
+                      key: ValueKey('notif-${n['id']}'),
+                      direction: n['is_read'] == true
+                          ? DismissDirection.none
+                          : DismissDirection.horizontal,
+                      background: _swipeBg(
+                          AlignmentDirectional.centerStart),
+                      secondaryBackground: _swipeBg(
+                          AlignmentDirectional.centerEnd),
+                      confirmDismiss: (_) async {
+                        _swipeRead(n);
+                        return false;
+                      },
+                      child: _NotificationTile(
+                          n: n, onTap: () => _open(n)),
+                    ),
               ],
         ],
       ),
     );
   }
 }
+
+Widget _swipeBg(AlignmentDirectional align) => Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      alignment: align,
+      decoration: BoxDecoration(
+        color: BrandColors.emerald600,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.done_all, color: Colors.white),
+          SizedBox(width: 6),
+          Text('مقروء',
+              style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800)),
+        ],
+      ),
+    );
 
 IconData _kindIcon(Map<String, dynamic> n) {
   final kind = n['kind'];

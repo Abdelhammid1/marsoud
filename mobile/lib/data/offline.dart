@@ -70,6 +70,38 @@ String offlineSurfaceLabelAr(String surface) {
       return 'العقود';
     case 'whatsapp':
       return 'محادثات واتساب';
+    case 'my_day':
+      return 'يومي';
+    case 'notifications':
+      return 'الإشعارات';
+    case 'approvals':
+      return 'الموافقات';
+    case 'projects':
+      return 'المشاريع';
+    case 'support':
+      return 'الدعم الفني';
+    case 'archive':
+      return 'الأرشيف';
+    case 'daily_reports':
+      return 'التقارير اليومية';
+    case 'requests':
+      return 'طلباتي';
+    case 'custody':
+      return 'العهد النقدية';
+    case 'items':
+      return 'العهد العينية';
+    case 'files':
+      return 'ملفاتي';
+    case 'activity':
+      return 'سجل النشاط';
+    case 'attendance':
+      return 'الحضور';
+    case 'schedule':
+      return 'جدولي';
+    case 'agents':
+      return 'وكلاء مرصود';
+    case 'capabilities':
+      return 'صلاحياتي';
     default:
       return 'البيانات';
   }
@@ -152,17 +184,65 @@ class OfflineCache {
   /// Isolation is in the key itself: user + company + surface +
   /// query signature. A different company/user simply has no
   /// entry to read, even before the wipe on switch/logout.
-  static String _key(int userId, int companyId, String surface,
-          String signature) =>
+  static String _key(
+          int userId, int companyId, String surface, String signature) =>
       '$_prefix'
       'u$userId.c$companyId.$surface.$signature';
 
+  /// MARSOUD-MOBILE-REALTIME-01 (ب2) — hash signature: the old
+  /// sanitize-to-underscore made distinct Arabic searches collide
+  /// («أحمد» and «محمد» both became underscores). FNV-1a 64 over
+  /// the raw query keeps every distinct query distinct and the
+  /// key short/preference-safe.
   static String signatureFor(Map<String, dynamic>? query) {
     if (query == null || query.isEmpty) return 'base';
     final keys = query.keys.toList()..sort();
     final raw = keys.map((k) => '$k=${query[k]}').join('&');
-    // Keep the key short and preference-safe.
-    return raw.replaceAll(RegExp(r'[^A-Za-z0-9=&._-]'), '_');
+    var hash = 0xcbf29ce484222325;
+    for (final byte in raw.codeUnits) {
+      hash ^= byte & 0xff;
+      hash = (hash * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+      hash ^= (byte >> 8) & 0xff;
+      hash = (hash * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+    }
+    return 'h${hash.toRadixString(16)}_${raw.length}';
+  }
+
+  /// MARSOUD-MOBILE-REALTIME-01 (ب2) — drop cached reads for
+  /// [surfaces] (list + `<surface>_<id>` details) of one
+  /// user+company after a successful write, so an offline
+  /// return never resurrects pre-write data for up to 24h.
+  static Future<void> invalidateSurfaces({
+    required int userId,
+    required int companyId,
+    required Iterable<String> surfaces,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final base = '${_prefix}u$userId.c$companyId.';
+      for (final key in prefs.getKeys().toList()) {
+        if (!key.startsWith(base)) continue;
+        final rest = key.substring(base.length);
+        const singular = {
+          'tasks': 'task',
+          'leads': 'lead',
+          'customers': 'customer',
+          'invoices': 'invoice',
+          'contracts': 'contract',
+        };
+        for (final surface in surfaces) {
+          if (rest.startsWith('$surface.') ||
+              rest.startsWith('${surface}_') ||
+              (singular[surface] != null &&
+                  rest.startsWith('${singular[surface]}_'))) {
+            await prefs.remove(key);
+            break;
+          }
+        }
+      }
+    } catch (_) {
+      // Best-effort; surface bump still refetches online.
+    }
   }
 
   static Future<void> save({
@@ -200,8 +280,7 @@ class OfflineCache {
       final raw = prefs.getString(key);
       if (raw == null) return null;
       final decoded = json.decode(raw) as Map<String, dynamic>;
-      final savedAt =
-          DateTime.parse(decoded['saved_at'] as String).toLocal();
+      final savedAt = DateTime.parse(decoded['saved_at'] as String).toLocal();
       if (DateTime.now().difference(savedAt) > ttl) {
         await prefs.remove(key);
         return null;
@@ -220,8 +299,7 @@ class OfflineCache {
     try {
       final prefs = await SharedPreferences.getInstance();
       for (final key in prefs.getKeys().toList()) {
-        if (key.startsWith(_prefix) ||
-            key.startsWith(OfflineQueue._prefix)) {
+        if (key.startsWith(_prefix) || key.startsWith(OfflineQueue._prefix)) {
           await prefs.remove(key);
         }
       }
@@ -247,8 +325,7 @@ class OfflineQueue {
 
   static bool _flushing = false;
 
-  static String _key(int userId, int companyId) =>
-      '$_prefix'
+  static String _key(int userId, int companyId) => '$_prefix'
       'u$userId.c$companyId';
 
   static Future<List<Map<String, dynamic>>> _load(
@@ -257,21 +334,19 @@ class OfflineQueue {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_key(userId, companyId));
       if (raw == null) return [];
-      return (json.decode(raw) as List)
-          .cast<Map<String, dynamic>>();
+      return (json.decode(raw) as List).cast<Map<String, dynamic>>();
     } catch (_) {
       return [];
     }
   }
 
-  static Future<void> _store(int userId, int companyId,
-      List<Map<String, dynamic>> actions) async {
+  static Future<void> _store(
+      int userId, int companyId, List<Map<String, dynamic>> actions) async {
     final prefs = await SharedPreferences.getInstance();
     if (actions.isEmpty) {
       await prefs.remove(_key(userId, companyId));
     } else {
-      await prefs.setString(
-          _key(userId, companyId), json.encode(actions));
+      await prefs.setString(_key(userId, companyId), json.encode(actions));
     }
   }
 
@@ -280,8 +355,8 @@ class OfflineQueue {
 
   static String _newKey() {
     final rand = Random.secure();
-    final suffix = List.generate(
-        12, (_) => rand.nextInt(36).toRadixString(36)).join();
+    final suffix =
+        List.generate(12, (_) => rand.nextInt(36).toRadixString(36)).join();
     return 'mob-${DateTime.now().microsecondsSinceEpoch}-$suffix';
   }
 

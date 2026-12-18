@@ -7,6 +7,7 @@
 // items are kept on-device only.
 import 'dart:convert';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -41,6 +42,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   List<Map<String, dynamic>> _groups = const [];
   List<Map<String, dynamic>> _recent = const [];
   int _seq = 0;
+  CancelToken? _cancel;
 
   @override
   void initState() {
@@ -92,6 +94,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       });
       return;
     }
+    // ب3: cancel the previous in-flight search outright.
+    _cancel?.cancel('superseded');
+    _cancel = CancelToken();
     final seq = ++_seq;
     setState(() {
       _loading = true;
@@ -99,7 +104,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     });
     try {
       final r =
-          await ref.read(myAccountRepoProvider).globalSearch(q.trim());
+          await ref.read(myAccountRepoProvider).globalSearch(q.trim(),
+              cancelToken: _cancel);
       if (!mounted || seq != _seq) return;
       setState(() {
         _groups = (r['groups'] as List?)
@@ -145,7 +151,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final searching = _q.trim().length >= 2;
-    return ListView(
+    // أ8: pull-to-refresh re-runs the current search.
+    return RefreshIndicator(
+      color: BrandColors.emerald600,
+      onRefresh: () async {
+        if (searching) await _search(_q);
+      },
+      child: ListView(
       key: const PageStorageKey('global-search'),
       padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
       children: [
@@ -228,6 +240,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               _row(item),
           ],
       ],
+      ),
     );
   }
 }

@@ -17,7 +17,7 @@ class AgentsRepository {
   AgentsRepository(this._api);
 
   Future<Map<String, dynamic>> agents() async =>
-      (await _api.get('/api/v1/agents')) as Map<String, dynamic>;
+      _api.getCached('agents', '/api/v1/agents');
 
   Future<Map<String, dynamic>> conversations(String key) async =>
       (await _api.get('/api/v1/agents/$key/conversations'))

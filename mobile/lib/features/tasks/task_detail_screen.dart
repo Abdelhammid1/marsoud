@@ -12,6 +12,7 @@ import '../../widgets/gradient_button.dart';
 import '../../widgets/mention_field.dart';
 import '../../widgets/section_card.dart';
 import '../../widgets/error_card.dart';
+import '../../widgets/ux_helpers.dart';
 
 class TaskDetailScreen extends ConsumerStatefulWidget {
   final int taskId;
@@ -29,6 +30,10 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
   late Future<Map<String, dynamic>> _future;
   final _commentCtrl = TextEditingController();
   bool _busy = false;
+  // أ2: optimistic status + comments (pending offline visible).
+  String? _statusOverride;
+  bool _statusPending = false;
+  final List<Map<String, dynamic>> _localComments = [];
 
   @override
   void initState() {
@@ -50,7 +55,13 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
   }
 
   Future<void> _changeStatus(String status) async {
-    setState(() => _busy = true);
+    final previous = _statusOverride;
+    if (status == 'DONE') hapticLight();
+    setState(() {
+      _busy = true;
+      _statusOverride = status;
+      _statusPending = false;
+    });
     try {
       final result = await ref
           .read(myAccountRepoProvider)
@@ -60,16 +71,17 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
             companyId: widget.companyId,
           );
       if (!mounted) return;
-      setState(_reload);
-      // MARSOUD-MOBILE-OFFLINE-01 — queued offline is not
-      // «done»; say exactly what happened.
+      // Merge locally — no full reload (أ2). Queued offline
+      // stays marked «في الانتظار» instead of vanishing.
+      setState(() => _statusPending = result['queued'] == true);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(result['queued'] == true
-            ? (result['message'] ?? '').toString()
+            ? 'تم تحديث الحالة — في الانتظار حتى عودة الاتصال'
             : 'تم تحديث الحالة.'),
       ));
     } on ApiException catch (e) {
       if (!mounted) return;
+      setState(() => _statusOverride = previous);
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
@@ -80,7 +92,19 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
   Future<void> _postComment() async {
     final text = _commentCtrl.text.trim();
     if (text.isEmpty) return;
-    setState(() => _busy = true);
+    final local = <String, dynamic>{
+      'id': -DateTime.now().microsecondsSinceEpoch,
+      'body': text,
+      'content': text,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+      'author': {'name': 'أنت'},
+      '_pending': true,
+    };
+    setState(() {
+      _busy = true;
+      _localComments.add(local);
+    });
+    _commentCtrl.clear();
     try {
       final result = await ref
           .read(myAccountRepoProvider)
@@ -90,15 +114,20 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
             companyId: widget.companyId,
           );
       if (!mounted) return;
-      _commentCtrl.clear();
-      setState(_reload);
+      setState(() {
+        local['_pending'] = result['queued'] == true;
+        local['_queued'] = result['queued'] == true;
+      });
       if (result['queued'] == true) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text((result['message'] ?? '').toString()),
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'التعليق في الانتظار حتى عودة الاتصال.'),
         ));
       }
     } on ApiException catch (e) {
       if (!mounted) return;
+      setState(() => _localComments.remove(local));
+      _commentCtrl.text = text;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(e.userMessage)));
     } finally {
@@ -180,7 +209,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
           );
         }
         final t = snap.data!['task'] as Map<String, dynamic>;
-        final status = t['status']?.toString() ?? 'TODO';
+        final status = _statusOverride ?? t['status']?.toString() ?? 'TODO';
         // MARSOUD-MOBILE-STRIP-HTML-01 (2026-09-20) — the web's
         // rich-text editor writes descriptions as HTML (`<p>`,
         // `<strong>`, `<code>`, `<span class="ql-ui">`...).  A plain
@@ -193,13 +222,29 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
         final assignees = (t['assignees'] as List?)
                 ?.cast<Map<String, dynamic>>() ??
             const [];
-        final comments = (t['comments'] as List?)
+        final serverComments = (t['comments'] as List?)
                 ?.cast<Map<String, dynamic>>() ??
-            const [];
+            const <Map<String, dynamic>>[];
+        final comments = [
+          ...serverComments,
+          for (final c in _localComments)
+            if (!serverComments.any((x) =>
+                '${x['body'] ?? x['content']}' ==
+                '${c['body']}'))
+              c,
+        ];
         final project = t['project'];
         final _dl = t['deadline']?.toString();
     final deadline = _dl == null ? null : relativeDateAr(_dl);
-        return ListView(
+        // أ8: pull-to-refresh on task detail.
+        return RefreshIndicator(
+          color: BrandColors.emerald600,
+          onRefresh: () async {
+            setState(_reload);
+            await _future;
+          },
+          child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
           children: [
             SectionCard(
@@ -278,6 +323,16 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
               title: 'الحالة',
               child: Column(
                 children: [
+                  if (_statusPending)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Text(
+                          'الحالة الجديدة في الانتظار حتى عودة الاتصال',
+                          style: TextStyle(
+                              color: BrandColors.slate500,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700)),
+                    ),
                   for (final s in const [
                     'TODO',
                     'IN_PROGRESS',
@@ -335,6 +390,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
               ),
             ),
           ],
+          ),
         );
       },
     );
@@ -453,7 +509,9 @@ class _CommentRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final userName = (c['user'] is Map)
         ? (c['user']['name'] ?? '—').toString()
-        : '—';
+        : (c['author'] is Map)
+            ? (c['author']['name'] ?? '—').toString()
+            : '—';
     final content = stripMentionTokens(c['content']?.toString() ?? '');
     final at = relativeDateTimeAr(c['created_at']);
     return Container(
@@ -475,7 +533,12 @@ class _CommentRow extends StatelessWidget {
                     fontSize: 12,
                   )),
               const Spacer(),
-              Text(at,
+              Text(
+                  c['_queued'] == true
+                      ? 'في الانتظار'
+                      : c['_pending'] == true
+                          ? 'جارٍ الإرسال…'
+                          : at,
                   style: const TextStyle(
                     color: BrandColors.slate400,
                     fontSize: 10,

@@ -3,6 +3,7 @@
 // Read-only, own actions + sessions, last 90 days — API enforces the
 // user_id override so the query string can't widen the scope.
 import 'package:flutter/material.dart';
+import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
@@ -12,7 +13,11 @@ import '../../widgets/section_card.dart';
 import '../../widgets/error_card.dart';
 
 final _activityProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
-    (ref) => ref.watch(myAccountRepoProvider).activity());
+    (ref) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.activity);
+  return ref.watch(myAccountRepoProvider).activity();
+});
 
 class ActivityScreen extends ConsumerWidget {
   const ActivityScreen({super.key});

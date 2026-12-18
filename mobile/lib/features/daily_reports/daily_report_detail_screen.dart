@@ -158,7 +158,20 @@ class _DailyReportDetailScreenState
         });
         final date =
             relativeDateAr(r['report_date']);
-        return ListView(
+        // أ8: pull-to-refresh on daily report detail.
+        return RefreshIndicator(
+          color: BrandColors.emerald600,
+          onRefresh: () async {
+            setState(() {
+              _notesLoaded = false;
+              _future = ref
+                  .read(myAccountRepoProvider)
+                  .dailyReport(widget.reportId);
+            });
+            await _future;
+          },
+          child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
           children: [
             SectionCard(
@@ -252,6 +265,7 @@ class _DailyReportDetailScreenState
               ),
             ),
           ],
+          ),
         );
       },
     );

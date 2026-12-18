@@ -7,6 +7,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'auth_state.dart';
+import 'realtime.dart';
 
 class MobileCapabilities {
   final String role;
@@ -30,6 +31,11 @@ class MobileCapabilities {
 
 final capabilitiesProvider =
     FutureProvider.autoDispose<MobileCapabilities>((ref) async {
+  // أ1: live with short grace; badges surface bump (resume /
+  // push / changes poll) refetches counts instead of freezing
+  // them at login for the whole session.
+  ref.keepAliveFor(const Duration(minutes: 5));
+  watchSurface(ref, Surface.badges);
   final session = ref.watch(authProvider).valueOrNull;
   final api = ref.watch(apiClientProvider);
   // MARSOUD-MOBILE-OFFLINE-01 — cached (user+company isolated,

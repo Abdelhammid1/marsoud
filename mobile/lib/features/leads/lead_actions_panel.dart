@@ -16,15 +16,21 @@ import '../../data/crm_repository.dart';
 import '../../data/mobile_extras_repository.dart';
 import '../../utils/format.dart';
 import '../../widgets/mention_field.dart';
+import '../../data/realtime.dart';
 import '../../widgets/section_card.dart';
 
 final _leadActionsProvider = FutureProvider.autoDispose
-    .family<Map<String, dynamic>, int>(
-        (ref, id) => ref.watch(mobileExtrasRepoProvider).leadActions(id));
+    .family<Map<String, dynamic>, int>((ref, id) {
+  ref.keepAliveFor();
+  watchSurface(ref, Surface.leads);
+  return ref.watch(mobileExtrasRepoProvider).leadActions(id);
+});
 
 final _leadOptionsProvider =
-    FutureProvider.autoDispose<Map<String, dynamic>>(
-        (ref) => ref.watch(mobileExtrasRepoProvider).leadOptions());
+    FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
+  ref.keepAliveFor(const Duration(minutes: 5));
+  return ref.watch(mobileExtrasRepoProvider).leadOptions();
+});
 
 class LeadActionsPanel extends ConsumerStatefulWidget {
   final Map<String, dynamic> lead;
@@ -40,6 +46,11 @@ class LeadActionsPanel extends ConsumerStatefulWidget {
 class _LeadActionsPanelState extends ConsumerState<LeadActionsPanel> {
   final _comment = TextEditingController();
   bool _busy = false;
+  // أ3 optimistic local state + file-center fold.
+  final List<Map<String, dynamic>> _localComments = [];
+  String? _followupLocal;
+  bool _contactedLocal = false;
+  bool _filesExpanded = false;
 
   int get _id => (widget.lead['id'] as num).toInt();
 
@@ -50,7 +61,9 @@ class _LeadActionsPanelState extends ConsumerState<LeadActionsPanel> {
   }
 
   void _refresh() {
-    ref.invalidate(_leadActionsProvider(_id));
+    // أ3: the write already bumped the leads surface centrally
+    // (list/CRM/يومي/detail refresh behind stale data); a
+    // second explicit invalidate would double-fetch.
     widget.onChanged();
   }
 
@@ -151,6 +164,7 @@ class _LeadActionsPanelState extends ConsumerState<LeadActionsPanel> {
       ),
     );
     if (ok != true) return;
+    setState(() => _contactedLocal = true);
     final target = _waTarget;
     if (target.isEmpty) {
       _snack('لا يوجد رقم هاتف أو اسم مستخدم واتساب لهذا العميل.',
@@ -174,14 +188,19 @@ class _LeadActionsPanelState extends ConsumerState<LeadActionsPanel> {
     }, success: 'تم تسجيل التواصل وفتح واتساب.');
   }
 
-  Future<void> _followup({int? days, DateTime? date}) => _run(
-        () async => ref.read(mobileExtrasRepoProvider).leadFollowup(
-              _id,
-              days: days,
-              date: date?.toIso8601String(),
-            ),
-        success: 'تمت جدولة المتابعة.',
-      );
+  Future<void> _followup({int? days, DateTime? date}) {
+    setState(() => _followupLocal = date != null
+        ? 'المتابعة: ${relativeDateTimeAr(date)}'
+        : 'المتابعة بعد $days ${days == 1 ? 'يوم' : 'أيام'}');
+    return _run(
+      () async => ref.read(mobileExtrasRepoProvider).leadFollowup(
+            _id,
+            days: days,
+            date: date?.toIso8601String(),
+          ),
+      success: 'تمت جدولة المتابعة.',
+    );
+  }
 
   Future<void> _pickFollowupDate() async {
     final now = DateTime.now();
@@ -916,8 +935,16 @@ class _LeadActionsPanelState extends ConsumerState<LeadActionsPanel> {
             ?.cast<String, dynamic>();
         final contacts = ((actions['contacts'] as List?) ?? const [])
             .cast<Map<String, dynamic>>();
-        final comments = ((actions['comments'] as List?) ?? const [])
-            .cast<Map<String, dynamic>>();
+        final serverComments =
+            ((actions['comments'] as List?) ?? const [])
+                .cast<Map<String, dynamic>>();
+        final comments = [
+          ...serverComments,
+          for (final c in _localComments)
+            if (!serverComments
+                .any((x) => '${x['content']}' == '${c['content']}'))
+              c,
+        ];
         final invoices = ((actions['invoices'] as List?) ?? const [])
             .cast<Map<String, dynamic>>();
         final systems = ((actions['systems'] as List?) ?? const [])
@@ -958,6 +985,24 @@ class _LeadActionsPanelState extends ConsumerState<LeadActionsPanel> {
                         ? 'مراسلة واتساب'
                         : 'إرسال رسالة واتساب المقترحة'),
                   ),
+                  if (_contactedLocal || _followupLocal != null) ...[
+                    const SizedBox(height: 10),
+                    Wrap(spacing: 6, runSpacing: 6, children: [
+                      if (_contactedLocal)
+                        const Chip(
+                          avatar: Icon(Icons.check_circle,
+                              size: 16,
+                              color: BrandColors.emerald700),
+                          label: Text('تم التواصل'),
+                        ),
+                      if (_followupLocal != null)
+                        Chip(
+                          avatar: const Icon(Icons.event_note,
+                              size: 16),
+                          label: Text(_followupLocal!),
+                        ),
+                    ]),
+                  ],
                   const SizedBox(height: 10),
                   const _Label('جدولة متابعة سريعة'),
                   Wrap(
@@ -1061,7 +1106,16 @@ class _LeadActionsPanelState extends ConsumerState<LeadActionsPanel> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final kind in fileKinds) ...[
+                  // طلب عبدالحميد: أول قسمين ظاهرين والباقي
+                  // مطوي خلف زر واحد.
+                  for (var ki = 0; ki < fileKinds.length; ki++)
+                    if (_filesExpanded || ki < 2) ...[
+                      Builder(builder: (context) {
+                        final kind = fileKinds[ki];
+                        return Column(
+                          crossAxisAlignment:
+                              CrossAxisAlignment.stretch,
+                          children: [
                     Row(
                       children: [
                         Expanded(
@@ -1145,7 +1199,24 @@ class _LeadActionsPanelState extends ConsumerState<LeadActionsPanel> {
                         ),
                       ),
                     const Divider(height: 18),
-                  ],
+                          ],
+                        );
+                      }),
+                    ],
+                  if (fileKinds.length > 2)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () => setState(
+                            () => _filesExpanded = !_filesExpanded),
+                        icon: Icon(_filesExpanded
+                            ? Icons.expand_less
+                            : Icons.expand_more),
+                        label: Text(_filesExpanded
+                            ? 'طيّ باقي أقسام الملفات'
+                            : 'عرض باقي أقسام الملفات (${fileKinds.length - 2})'),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -1341,13 +1412,19 @@ class _LeadActionsPanelState extends ConsumerState<LeadActionsPanel> {
                         : () async {
                             final text = _comment.text.trim();
                             if (text.isEmpty) return;
+                            final local = <String, dynamic>{
+                              'content': text,
+                              'user': {'name': 'أنت'},
+                            };
+                            setState(
+                                () => _localComments.add(local));
+                            _comment.clear();
                             await _run(
                               () async => ref
                                   .read(mobileExtrasRepoProvider)
                                   .addLeadComment(_id, text),
                               success: 'تم نشر التعليق.',
                             );
-                            _comment.clear();
                           },
                     icon: const Icon(Icons.send_outlined),
                     label: const Text('نشر التعليق'),

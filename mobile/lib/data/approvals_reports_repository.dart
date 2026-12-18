@@ -23,7 +23,7 @@ class ApprovalsReportsRepository {
     int limit = 50,
     int offset = 0,
   }) async {
-    final v = await _api.get('/api/v1/approvals', query: {
+    final v = await _api.getCached('approvals', '/api/v1/approvals', query: {
       'type': type,
       'state': state,
       'limit': limit,
