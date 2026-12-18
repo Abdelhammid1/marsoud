@@ -258,7 +258,7 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
           ),
           if (period['from'] != null) ...[
             const SizedBox(height: 8),
-            Text('الفترة: ${period['from']} إلى ${period['to']}',
+            Text('الفترة: ${dateAr(period['from'])} إلى ${dateAr(period['to'])}',
                 style: const TextStyle(
                   color: BrandColors.slate500,
                   fontSize: 12,
@@ -308,6 +308,26 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
                     () => _openItems('invoices', 'فواتير متأخرة',
                         kind: 'overdue')),
               ]),
+              // MARSOUD-MOBILE-UX18-01 (item 11) — one line
+              // per currency when more than the base exists.
+              if (_maps(sc['by_currency']).length > 1) ...[
+                const SizedBox(height: 10),
+                for (final row in _maps(sc['by_currency']))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: ModuleCard(
+                      icon: Icons.currency_exchange_outlined,
+                      title:
+                          '${currencyNameAr(row['currency'])}: فواتير ${_money(row['invoices_total'], row['currency'])}',
+                      subtitle:
+                          'المحصّل ${_money(row['collected_total'], row['currency'])}'
+                          ' (${row['collected_count'] ?? 0} دفعة) · '
+                          '${row['invoices_count'] ?? 0} فاتورة في الفترة',
+                      onTap: () =>
+                          _openItems('invoices', 'فواتير الفترة'),
+                    ),
+                  ),
+              ],
               _sectionHead('نتيجة الفترة'),
               _kpiRow([
                 _kpi('الإيرادات', _money(inc['revenue'], currency),
@@ -589,7 +609,7 @@ class _ReportItemsState extends ConsumerState<ReportItemsScreen> {
                 title: (item['title'] ?? '').toString(),
                 subtitle: [
                   (item['subtitle'] ?? '').toString(),
-                  if (item['date'] != null) item['date'].toString(),
+                  if (item['date'] != null) relativeDateAr(item['date']),
                 ].where((s) => s.isNotEmpty).join(' · '),
                 badge: item['amount'] == null
                     ? null
@@ -607,7 +627,7 @@ class _ReportItemsState extends ConsumerState<ReportItemsScreen> {
                         content: Text(
                           '${item['subtitle'] ?? ''}\n'
                           '${_money(item['amount'], _data['currency'])}'
-                          '${item['date'] != null ? '\n${item['date']}' : ''}',
+                          '${item['date'] != null ? '\n${relativeDateAr(item['date'])}' : ''}',
                         ),
                         actions: [
                           FilledButton(

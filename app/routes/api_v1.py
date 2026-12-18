@@ -1302,6 +1302,8 @@ def invoice_detail(invoice_id):
                       PaymentMethod.id.asc()).all()],
         "is_foreign_currency": (inv.currency or "").upper() != (
             g.active_company.base_currency or "").upper(),
+        # MARSOUD-MOBILE-UX18-01 (item 11) — confirm summary FX.
+        "base_currency": g.active_company.base_currency,
     })
     return jsonify({"invoice": data})
 

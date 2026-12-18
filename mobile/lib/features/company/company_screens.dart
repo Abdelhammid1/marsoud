@@ -760,7 +760,7 @@ class _CustomerFormSheetState
       return;
     }
     final opening =
-        double.tryParse(_openingBalance.text.trim()) ?? 0;
+        parseArabicNumber(_openingBalance.text.trim()) ?? 0;
     if (!_editing && opening.abs() > 0.001) {
       final ok = await showDialog<bool>(
         context: context,
@@ -796,7 +796,7 @@ class _CustomerFormSheetState
       'tax_number': _tax.text.trim(),
       'sales_rep_id': _salesRepId,
       'commission_rate':
-          double.tryParse(_commission.text.trim()),
+          parseArabicNumber(_commission.text.trim()),
       if (_editing) 'is_active': _active,
       if (!_editing && opening.abs() > 0.001)
         'opening_balance': opening,

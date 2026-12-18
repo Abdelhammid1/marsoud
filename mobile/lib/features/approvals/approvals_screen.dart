@@ -451,7 +451,7 @@ class _ApprovalDetailState
                 : null,
             amount: widget.type == 'cash_custody' &&
                     decision == 'approve'
-                ? double.tryParse(_amountCtrl.text.trim())
+                ? parseArabicNumber(_amountCtrl.text.trim())
                 : null,
             conditionAtHandover:
                 widget.type == 'item_custody' &&

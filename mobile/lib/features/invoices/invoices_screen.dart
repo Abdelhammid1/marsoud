@@ -253,7 +253,7 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
                         const SizedBox(height: 2),
                         Text(
                             '${inv['number']} · الاستحقاق: '
-                            '${inv['due_date'] ?? '—'}',
+                            '${relativeDateAr(inv['due_date'])}',
                             style: const TextStyle(
                               color: BrandColors.slate400,
                               fontSize: 11.5,
@@ -433,6 +433,9 @@ class InvoiceDetailScreen extends ConsumerStatefulWidget {
 class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
   bool _loading = true;
   bool _hasData = false;
+  // MARSOUD-MOBILE-UX18-01 (item 11) — double-tap lock while a
+  // payment/draft-send is in flight.
+  bool _paying = false;
   Object? _error;
   Map<String, dynamic> _inv = const {};
 
@@ -542,7 +545,8 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
         ),
       ),
     );
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted || _paying) return;
+    setState(() => _paying = true);
     try {
       final r = await ref.read(invoicesRepoProvider).sendDraft(
             widget.invoiceId,
@@ -560,10 +564,13 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(arabicErrorMessage(e))),
       );
+    } finally {
+      if (mounted) setState(() => _paying = false);
     }
   }
 
   Future<void> _recordPayment() async {
+    if (_paying) return;
     final currency = (_inv['currency'] ?? '').toString();
     final remaining = (_inv['remaining'] as num?)?.toDouble() ?? 0;
     final methods = ((_inv['payment_methods'] as List?) ?? const [])
@@ -572,8 +579,13 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
         TextEditingController(text: remaining.toStringAsFixed(2));
     final fxCtrl = TextEditingController();
     var method = 'cash';
-    int? paymentMethodId;
+    // Item 11: clear default — first configured method.
+    int? paymentMethodId = methods.isEmpty
+        ? null
+        : (methods.first['id'] as num).toInt();
     var notify = false;
+    String? amountError;
+    String? fxError;
     final foreign = _inv['is_foreign_currency'] == true;
     final pending = _inv['recognition_pending'] == true;
 
@@ -613,13 +625,38 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
                     const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
                   labelText: 'المبلغ المستلم (${currencyNameAr(currency)})',
+                  hintText: 'يقبل أرقامًا عربية مثل ١٠٠٠',
                   prefixIcon: const Icon(Icons.payments_outlined),
+                  errorText: amountError,
                 ),
+                onChanged: (_) =>
+                    setSheet(() => amountError = null),
+              ),
+              const SizedBox(height: 8),
+              // Item 11: quick amount chips.
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final (label, frac) in const [
+                    ('المبلغ الكامل', 1.0),
+                    ('النصف', 0.5),
+                    ('الربع', 0.25),
+                  ])
+                    ActionChip(
+                      label: Text(label),
+                      onPressed: () => setSheet(() {
+                        amountCtrl.text =
+                            (remaining * frac).toStringAsFixed(2);
+                        amountError = null;
+                      }),
+                    ),
+                ],
               ),
               const SizedBox(height: 12),
               if (methods.isNotEmpty)
                 DropdownButtonFormField<int>(
                   isExpanded: true,
+                  initialValue: paymentMethodId,
                   decoration: const InputDecoration(
                     labelText: 'طريقة الدفع',
                     prefixIcon: Icon(Icons.account_balance_wallet_outlined),
@@ -669,10 +706,13 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
                   controller: fxCtrl,
                   keyboardType: const TextInputType.numberWithOptions(
                       decimal: true),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'سعر الصرف عند التحصيل',
-                    prefixIcon: Icon(Icons.currency_exchange_outlined),
+                    prefixIcon:
+                        const Icon(Icons.currency_exchange_outlined),
+                    errorText: fxError,
                   ),
+                  onChanged: (_) => setSheet(() => fxError = null),
                 ),
               ],
               SwitchListTile(
@@ -687,7 +727,28 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
               GradientButton(
                 label: 'مراجعة وتأكيد الدفعة',
                 icon: Icons.check_circle_outline,
-                onPressed: () => Navigator.of(sheetContext).pop(true),
+                onPressed: () {
+                  final amount = parseArabicNumber(amountCtrl.text);
+                  if (amount == null || amount <= 0) {
+                    setSheet(() => amountError =
+                        'المبلغ يجب أن يكون أكبر من صفر.');
+                    return;
+                  }
+                  if (amount > remaining + 0.01) {
+                    setSheet(() => amountError =
+                        'المبلغ أكبر من المتبقي (${_money(remaining, currency)}).');
+                    return;
+                  }
+                  if (foreign) {
+                    final fx = parseArabicNumber(fxCtrl.text);
+                    if (fx == null || fx <= 0) {
+                      setSheet(() => fxError =
+                          'سعر الصرف مطلوب لتحصيل فاتورة بعملة أجنبية.');
+                      return;
+                    }
+                  }
+                  Navigator.of(sheetContext).pop(true);
+                },
               ),
             ],
             ),
@@ -697,29 +758,19 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
     );
     if (confirmed != true || !mounted) return;
 
-    final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
-    if (amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('المبلغ يجب أن يكون أكبر من صفر.')),
-      );
-      return;
-    }
-    if (amount > remaining + 0.01) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(
-                'المبلغ أكبر من المتبقي (${_money(remaining, currency)}) ولا يسمح النظام بتجاوزه.')),
-      );
-      return;
-    }
-    final fx = foreign ? double.tryParse(fxCtrl.text.trim()) : null;
-    if (foreign && (fx == null || fx <= 0)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('سعر الصرف مطلوب لتحصيل فاتورة بعملة أجنبية.')),
-      );
-      return;
-    }
+    final amount = parseArabicNumber(amountCtrl.text) ?? 0;
+    final fx = foreign ? parseArabicNumber(fxCtrl.text) : null;
+    final methodName = methods.isNotEmpty
+        ? textOr(
+            methods
+                .where((m) =>
+                    (m['id'] as num?)?.toInt() == paymentMethodId)
+                .map((m) => m['name'])
+                .firstOrNull,
+            'طريقة دفع')
+        : _paymentMethodAr(method);
+    final baseCurrency =
+        textOr(_inv['base_currency'], currency).toUpperCase();
 
     // Explicit confirmation guard — nothing is sent before this.
     final go = await showDialog<bool>(
@@ -728,9 +779,15 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
         scrollable: true,
         title: const Text('تأكيد تسجيل الدفعة'),
         content: Text(
-          'تسجيل ${_money(amount, currency)} على فاتورة '
-          '${_inv['number']} لعميل ${_inv['customer_name'] ?? ''}؟\n'
-          'المتبقي بعدها: ${_money(remaining - amount, currency)}.'
+          // Item 11: full summary — amount, method, remaining,
+          // exchange, email notice, first-payment rule.
+          'العميل: ${textOr(_inv['customer_name'], 'العميل')}\n'
+          'الفاتورة: ${_inv['number']}\n'
+          'المبلغ: ${_money(amount, currency)}\n'
+          'طريقة الدفع: $methodName\n'
+          'المتبقي بعدها: ${_money(remaining - amount, currency)}'
+          '${foreign && fx != null ? '\nسعر الصرف: $fx — يعادل ${_money(amount * fx, baseCurrency)}' : ''}'
+          '\nإشعار البريد للعميل: ${notify ? 'سيُرسل' : 'لن يُرسل'}'
           '${pending ? '\nهذه أول دفعة، وستُرحّل الفاتورة كاملة محاسبيًا عند التسجيل.' : ''}',
           style: const TextStyle(height: 1.7),
         ),
@@ -746,8 +803,8 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
         ],
       ),
     );
-    if (go != true || !mounted) return;
-
+    if (go != true || !mounted || _paying) return;
+    setState(() => _paying = true);
     try {
       final result = await ref.read(invoicesRepoProvider).recordPayment(
             widget.invoiceId,
@@ -775,6 +832,8 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
               : 'تعذّر تسجيل الدفعة. حاول مرة أخرى.'),
         ),
       );
+    } finally {
+      if (mounted) setState(() => _paying = false);
     }
   }
 
@@ -814,7 +873,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
               Expanded(
                 child: _title(
                   (inv['customer_name'] ?? 'زبون نقدي').toString(),
-                  'فاتورة ${inv['number']} · إصدار ${inv['issue_date'] ?? '—'} · استحقاق ${inv['due_date'] ?? '—'}',
+                  'فاتورة ${inv['number']} · إصدار ${dateAr(inv['issue_date'])} · استحقاق ${relativeDateAr(inv['due_date'])}',
                 ),
               ),
               _statusChip(inv),
@@ -867,7 +926,7 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
               children: [
                 for (final p in payments)
                   _row(
-                    '${textOr(p['payment_date'], '—')} · ${_paymentMethodAr(p['method'])}',
+                    '${relativeDateAr(p['payment_date'])} · ${_paymentMethodAr(p['method'])}',
                     _money(p['amount'], currency),
                   ),
               ],
@@ -876,19 +935,23 @@ class _InvoiceDetailState extends ConsumerState<InvoiceDetailScreen> {
           const SizedBox(height: 16),
           if (inv['status'] == 'DRAFT') ...[
             GradientButton(
-              label: 'إرسال هذه المسودة',
+              label: _paying ? 'جاري الإرسال…' : 'إرسال هذه المسودة',
               icon: Icons.send_outlined,
-              onPressed: _sendDraft,
+              loading: _paying,
+              onPressed: _paying ? null : _sendDraft,
             ),
             const SizedBox(height: 12),
           ],
           if (inv['can_record_payment'] == true)
             GradientButton(
-              label: inv['recognition_pending'] == true
-                  ? 'تسجيل أول دفعة وترحيل الفاتورة'
-                  : 'تسجيل دفعة',
+              label: _paying
+                  ? 'جاري تسجيل الدفعة…'
+                  : inv['recognition_pending'] == true
+                      ? 'تسجيل أول دفعة وترحيل الفاتورة'
+                      : 'تسجيل دفعة',
               icon: Icons.payments_outlined,
-              onPressed: _recordPayment,
+              loading: _paying,
+              onPressed: _paying ? null : _recordPayment,
             )
           else
             const SectionCard(

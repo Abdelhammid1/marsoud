@@ -873,12 +873,29 @@ class _WhatsAppConversationState
   Future<void> _fillTemplate(Map<String, dynamic> template) async {
     final variables = _maps(template['variables']);
     final buttons = _maps(template['buttons']);
+    // MARSOUD-MOBILE-UX18-01 (item 10) — prefill the customer
+    // name variable from the conversation; validation stays
+    // inside the dialog so typed values are never lost.
+    final conv = _map(_data['conversation']);
+    final customerName = textOr(
+        _map(conv['customer'])['name'] ??
+            _map(conv['lead'])['client_name'] ??
+            conv['display_name'],
+        '');
     final ctrls = [
-      for (final _ in variables) TextEditingController(),
+      for (final v in variables)
+        TextEditingController(
+          text: (textOr(v['label_ar'], '').contains('اسم') &&
+                  customerName.isNotEmpty)
+              ? customerName
+              : '',
+        ),
     ];
+    final errors = List<String?>.filled(variables.length, null);
     final params = await showDialog<List<String>>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialog) => AlertDialog(
         scrollable: true,
         title: Text(
             (template['title_ar'] ?? template['name'] ?? '').toString()),
@@ -908,7 +925,10 @@ class _WhatsAppConversationState
                     labelText: (variables[i]['label_ar'] ??
                             'قيمة ${i + 1}')
                         .toString(),
+                    errorText: errors[i],
                   ),
+                  onChanged: (_) =>
+                      setDialog(() => errors[i] = null),
                 ),
               ],
             ],
@@ -920,19 +940,28 @@ class _WhatsAppConversationState
             child: const Text('إلغاء'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(
-                dialogContext,
-                ctrls.map((c) => c.text.trim()).toList()),
+            onPressed: () {
+              var valid = true;
+              for (var i = 0; i < ctrls.length; i++) {
+                if (ctrls[i].text.trim().isEmpty) {
+                  errors[i] = 'القيمة مطلوبة.';
+                  valid = false;
+                }
+              }
+              if (!valid) {
+                setDialog(() {});
+                return;
+              }
+              Navigator.pop(dialogContext,
+                  ctrls.map((c) => c.text.trim()).toList());
+            },
             child: const Text('مراجعة وتأكيد'),
           ),
         ],
+        ),
       ),
     );
     if (params == null || !mounted) return;
-    if (params.any((p) => p.isEmpty)) {
-      _snack('املأ كل قيم القالب قبل الإرسال.');
-      return;
-    }
     var rendered = (template['body_text'] ?? '').toString();
     for (var i = 0; i < params.length; i++) {
       rendered = rendered.replaceAll('{{${i + 1}}}', params[i]);
