@@ -8,6 +8,7 @@
 import 'dart:async';   // MARSOUD-MOBILE-LOGOUT-HANG-01 — unawaited + timeout
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -107,6 +108,44 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   // scope kills that class of bug at the root.
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
+  // MARSOUD-MOBILE-BOTTOM-BAR-01 (Abdelhamid 2026-12-18) — the
+  // bottom bar is integrated full-width (Facebook-style), not a
+  // floating capsule, and it follows the scroll: slides away
+  // while scrolling down through content, slides back when
+  // scrolling up. It overlays the body with reserved bottom
+  // padding, so hiding/showing never resizes content (no jumps)
+  // and nothing is ever covered by it.
+  bool _navVisible = true;
+  double _scrollAccum = 0;
+  String? _lastPath;
+
+  bool _onScroll(ScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical) return false;
+    if (n is UserScrollNotification) {
+      if (n.direction == ScrollDirection.reverse &&
+          n.metrics.pixels > 24) {
+        // Scrolling down through content.
+        if (_navVisible) setState(() => _navVisible = false);
+      } else if (n.direction == ScrollDirection.forward) {
+        if (!_navVisible) setState(() => _navVisible = true);
+      }
+    } else if (n is ScrollUpdateNotification &&
+        n.dragDetails != null) {
+      _scrollAccum += n.scrollDelta ?? 0;
+      if (_scrollAccum > 48 && n.metrics.pixels > 24) {
+        if (_navVisible) setState(() => _navVisible = false);
+        _scrollAccum = 0;
+      } else if (_scrollAccum < -24) {
+        if (!_navVisible) setState(() => _navVisible = true);
+        _scrollAccum = 0;
+      }
+    }
+    if (n.metrics.pixels <= 0 && !_navVisible) {
+      setState(() => _navVisible = true);
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(authProvider).valueOrNull;
@@ -131,6 +170,18 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       }
     });
     final currentPath = GoRouterState.of(context).matchedLocation;
+    if (_lastPath != currentPath) {
+      _lastPath = currentPath;
+      _scrollAccum = 0;
+      if (!_navVisible) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_navVisible) {
+            setState(() => _navVisible = true);
+          }
+        });
+      }
+    }
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: Colors.transparent,
@@ -138,33 +189,56 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         session: session,
         currentPath: currentPath,
       ),
-      body: ScaffoldGradient(
-        child: SafeArea(
-          bottom: false,
-          child: Column(
-            children: [
-              _TopBar(
-                session: session,
-                currentPath: currentPath,
-                onMenu: () => _scaffoldKey.currentState?.openDrawer(),
+      body: Stack(
+        children: [
+          ScaffoldGradient(
+            child: SafeArea(
+              bottom: false,
+              child: Column(
+                children: [
+                  _TopBar(
+                    session: session,
+                    currentPath: currentPath,
+                    onMenu: () =>
+                        _scaffoldKey.currentState?.openDrawer(),
+                  ),
+                  // MARSOUD-MOBILE-OFFLINE-01 — offline badge +
+                  // «آخر تحديث» stamp + queued actions, on every
+                  // screen, so cached data is never shown as live.
+                  const OfflineBanner(),
+                  Expanded(
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: _onScroll,
+                      child: Padding(
+                        // Reserved space for the integrated bar so
+                        // it never covers content and its hide/show
+                        // animation causes no layout jump.
+                        padding: EdgeInsets.only(
+                            bottom: 70 + bottomInset),
+                        child: widget.child,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              // MARSOUD-MOBILE-OFFLINE-01 — offline badge +
-              // «آخر تحديث» stamp + queued actions, on every
-              // screen, so cached data is never shown as live.
-              const OfflineBanner(),
-              Expanded(child: widget.child),
-            ],
+            ),
           ),
-        ),
+          // MARSOUD-MOBILE-BOTTOM-BAR-01 — integrated full-width
+          // bar pinned to the bottom edge; slides down out of
+          // view while scrolling down, back up on scroll up.
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: AnimatedSlide(
+              offset: _navVisible ? Offset.zero : const Offset(0, 1),
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutCubic,
+              child: _BottomNav(currentPath: currentPath),
+            ),
+          ),
+        ],
       ),
-      // MARSOUD-MOBILE-DASHBOARD-01 (2026-09-17) — bottom nav gives
-      // users a one-tap path to the four screens they open every
-      // day: Dashboard, Tasks, Leads, and the full menu.  Drawer
-      // is still the source of truth for the long-tail (projects,
-      // meetings, files, requests, notifications, support) — the
-      // bottom nav is deliberately narrow, not a duplicate of the
-      // drawer.
-      bottomNavigationBar: _BottomNav(currentPath: currentPath),
     );
   }
 }
@@ -202,38 +276,46 @@ class _BottomNav extends ConsumerWidget {
         currentPath == '/crm')) {
       idx = items.length - 1; // CRM lives under المزيد
     }
-    // MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 25) — premium
-    // floating bottom bar: rounded white capsule, soft shadow, the
-    // active destination as an emerald gradient pill with its label.
-    return SafeArea(
-      top: false,
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(14, 6, 14, 12),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(26),
-          border: Border.all(color: BrandColors.slate200),
-          boxShadow: [
-            BoxShadow(
-              color: BrandColors.navy900.withValues(alpha: 0.10),
-              blurRadius: 24,
-              offset: const Offset(0, 8),
-            ),
-          ],
+    // MARSOUD-MOBILE-BOTTOM-BAR-01 (Abdelhamid 2026-12-18) —
+    // integrated full-width bar flush with the bottom edge, one
+    // screen with the content (Facebook-style): no floating
+    // capsule, no margins or dark frame around it. Premium
+    // identity kept: white surface, hairline top border, soft
+    // upward shadow, emerald gradient pill on the active item.
+    // The white surface paints through the bottom safe area.
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border(
+          top: BorderSide(
+              color: BrandColors.slate200.withValues(alpha: 0.8)),
         ),
-        child: Row(
-          children: [
-            for (var i = 0; i < items.length; i++)
-              Expanded(
-                child: _BottomNavItem(
-                  label: items[i].$1,
-                  icon: i == idx ? items[i].$3 : items[i].$2,
-                  selected: i == idx,
-                  onTap: () => context.go(items[i].$4),
+        boxShadow: [
+          BoxShadow(
+            color: BrandColors.navy900.withValues(alpha: 0.06),
+            blurRadius: 16,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding:
+              const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            children: [
+              for (var i = 0; i < items.length; i++)
+                Expanded(
+                  child: _BottomNavItem(
+                    label: items[i].$1,
+                    icon: i == idx ? items[i].$3 : items[i].$2,
+                    selected: i == idx,
+                    onTap: () => context.go(items[i].$4),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
