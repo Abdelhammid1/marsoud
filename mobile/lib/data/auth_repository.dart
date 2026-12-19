@@ -74,7 +74,14 @@ class AuthRepository {
       user: MarsoudUser.fromJson(
           ((map['user'] as Map?) ?? const {}).cast<String, dynamic>()),
       companies: companies,
-      activeCompanyId: (map['default_company_id'] as num?)?.toInt(),
+      // MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) — open on
+      // the entry company (last → default → first, resolved by
+      // the server); default_company_id is its legacy mirror.
+      activeCompanyId: (map['entry_company_id'] as num?)?.toInt() ??
+          (map['default_company_id'] as num?)?.toInt(),
+      defaultCompanyId:
+          (map['preferred_default_company_id'] as num?)?.toInt(),
+      lastCompanyId: (map['last_company_id'] as num?)?.toInt(),
     );
   }
 

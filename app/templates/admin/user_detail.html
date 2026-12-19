@@ -107,6 +107,17 @@
 <div class="card p-0 mb-6 overflow-hidden">
   <div class="p-4 pb-2">
     <h3 class="font-bold text-slate-900">🏢 الشركات المرتبطة ({{ snap.company_count }})</h3>
+    {# MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) #}
+    <div class="flex items-center gap-3 flex-wrap mt-2 text-sm text-slate-600">
+      <span>★ الشركة الافتراضية: <strong>{{ company_preference.default_name or 'غير محددة' }}</strong></span>
+      <span>آخر شركة فتحها: <strong>{{ company_preference.last_name or '—' }}</strong></span>
+      {% if company_preference.default_name or company_preference.last_name %}
+      <form method="POST" action="{{ url_for('superadmin.user_company_preference_reset', user_id=snap.user.id) }}"
+            onsubmit="return confirm('تصفير الشركة الافتراضية وآخر شركة لهذا المستخدم؟')">
+        <button type="submit" class="btn btn-secondary">تصفير الافتراضية وآخر شركة</button>
+      </form>
+      {% endif %}
+    </div>
   </div>
   {% if snap.companies %}
     <table class="data-table">

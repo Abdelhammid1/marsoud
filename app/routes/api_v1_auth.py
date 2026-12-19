@@ -114,7 +114,25 @@ def _user_public(u):
     return {"id": u.id, "name": u.full_name, "email": u.email}
 
 
-def _company_public(c, role=None):
+def _entry_preference(user, active_companies):
+    """MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) — resolve the
+    entry company (last → default → first), remember it as the
+    new «last», and return (entry_company, payload_fields).
+
+    ``default_company_id`` keeps its historical meaning («the
+    company to open on») so shipped mobile builds keep working;
+    the user-chosen default travels as
+    ``preferred_default_company_id``."""
+    from app.services.company_preference import (
+        preference_payload, record_last_company,
+        resolve_entry_company)
+    entry = resolve_entry_company(user, companies=active_companies)
+    if entry:
+        record_last_company(user, entry.id, companies=active_companies)
+    return entry, preference_payload(user, companies=active_companies)
+
+
+def _company_public(c, role=None, user=None):
     # MARSOUD-MOBILE-COMPANY-LOGO-01 (2026-09-17) — added logo_url
     # so the mobile top-bar can render the tenant's own mark instead
     # of a plain "م" placeholder.  Resolution order matches how the
@@ -145,6 +163,11 @@ def _company_public(c, role=None):
         # MARSOUD-MOBILE-UX18-01 (item 12) — Arabic role label.
         "role_label_ar": ROLE_LABELS_AR.get(role, "عضو الشركة"),
         "logo_url": logo_url,
+        # MARSOUD-DEFAULT-LAST-COMPANY-01 — switcher star state.
+        "is_default": bool(user is not None and getattr(
+            user, "default_company_id", None) == c.id),
+        "is_last": bool(user is not None and getattr(
+            user, "last_company_id", None) == c.id),
     }
 
 
@@ -157,8 +180,13 @@ def login():
     - `token` — raw bearer, shown once. Store in flutter_secure_storage.
     - `companies[i].role` — the caller's role in that company (owner /
       admin / hr_manager / employee / …). Mobile uses this to pick nav.
-    - `default_company_id` — first company; mobile can override per
-      request via `?company_id=N` (same as any api_v1 endpoint).
+    - `default_company_id` — the company to open on (entry:
+      last → user-chosen default → first;
+      MARSOUD-DEFAULT-LAST-COMPANY-01). The chosen default itself
+      is `preferred_default_company_id`, the last opened is
+      `last_company_id`, and `entry_company_id` mirrors
+      `default_company_id`. Mobile can override per request via
+      `?company_id=N` (same as any api_v1 endpoint).
 
     Failure:
     - 400 `missing_credentials` — email/password blank
@@ -264,8 +292,12 @@ def login():
     # Plan selection is an OWNER-only gate. Applied to the DEFAULT
     # (first) company — if that owner picks a token whose default
     # company still hasn't chosen, they'd 403 on the very first call.
-    default_co = active_companies[0]
-    if (not default_co.plan_id and not default_co.intended_plan_id
+    # MARSOUD-DEFAULT-LAST-COMPANY-01 — entry company is
+    # last → default → first; the plan gate follows the company
+    # the user will actually open on.
+    default_co, _pref = _entry_preference(user, active_companies)
+    if (default_co is not None and not default_co.plan_id
+            and not default_co.intended_plan_id
             and role_by_cid.get(default_co.id) == "owner"):
         return _err("plan_selection_required", 403,
                     web_action_url="/auth/choose-plan")
@@ -283,10 +315,13 @@ def login():
         "token_id": tok.id,
         "user": _user_public(user),
         "companies": [
-            _company_public(c, role=role_by_cid.get(c.id))
+            _company_public(c, role=role_by_cid.get(c.id), user=user)
             for c in active_companies
         ],
-        "default_company_id": active_companies[0].id if active_companies else None,
+        # MARSOUD-DEFAULT-LAST-COMPANY-01 — default_company_id
+        # stays «company to open on» (entry); chosen default and
+        # last travel alongside it.
+        **_pref,
     })
 
 
@@ -390,8 +425,12 @@ def accept_terms():
     # Still enforce plan-selection AFTER accepting terms, matching what
     # /login does — otherwise an owner without a plan would land on
     # the home screen and start hitting 403s.
-    default_co = active_companies[0]
-    if (not default_co.plan_id and not default_co.intended_plan_id
+    # MARSOUD-DEFAULT-LAST-COMPANY-01 — entry company is
+    # last → default → first; the plan gate follows the company
+    # the user will actually open on.
+    default_co, _pref = _entry_preference(user, active_companies)
+    if (default_co is not None and not default_co.plan_id
+            and not default_co.intended_plan_id
             and role_by_cid.get(default_co.id) == "owner"):
         return _err("plan_selection_required", 403,
                     web_action_url="/auth/choose-plan")
@@ -407,10 +446,13 @@ def accept_terms():
         "token_id": tok.id,
         "user": _user_public(user),
         "companies": [
-            _company_public(c, role=role_by_cid.get(c.id))
+            _company_public(c, role=role_by_cid.get(c.id), user=user)
             for c in active_companies
         ],
-        "default_company_id": active_companies[0].id if active_companies else None,
+        # MARSOUD-DEFAULT-LAST-COMPANY-01 — default_company_id
+        # stays «company to open on» (entry); chosen default and
+        # last travel alongside it.
+        **_pref,
     })
 
 

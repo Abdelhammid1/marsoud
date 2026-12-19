@@ -119,15 +119,39 @@ def _require_api_token():
     companies = list(tok.user.companies)
     if not companies:
         return _err("user has no company", 403)
+    # MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) — a suspended /
+    # deleted company is never opened through the API, and a
+    # request without ?company_id= lands on the entry company
+    # (last → default → first) instead of blindly the first one.
+    # The preference + companies endpoints stay reachable with a
+    # stale company so the app can re-sync itself.
+    from app.services.company_preference import (
+        is_eligible, resolve_entry_company)
+    _pref_endpoints = {
+        "api_v1.my_companies",
+        "api_v1.set_last_company_preference",
+        "api_v1.set_default_company_preference",
+    }
     cid_arg = request.args.get("company_id", type=int)
     if cid_arg:
         match = next((c for c in companies if c.id == cid_arg), None)
         if not match:
             return _err(
                 f"you are not a member of company {cid_arg}", 403)
-        g.active_company = match
+        if not is_eligible(match):
+            if request.endpoint not in _pref_endpoints:
+                return _err("company_suspended", 403)
+            g.active_company = resolve_entry_company(
+                tok.user, companies=companies) or match
+        else:
+            g.active_company = match
     else:
-        g.active_company = companies[0]
+        entry = resolve_entry_company(tok.user, companies=companies)
+        if entry is None:
+            if request.endpoint not in _pref_endpoints:
+                return _err("all_companies_suspended", 403)
+            entry = companies[0]
+        g.active_company = entry
 
     # ── Rate limit — reuse the token we already verified. ─────────
     token_id = tok.id
@@ -323,30 +347,86 @@ def ping():
 def my_companies():
     """List every company the token holder is a member of, with the
     role in each. Use this to discover which company_id to pass on
-    subsequent calls (e.g. /api/v1/projects?company_id=N)."""
+    subsequent calls (e.g. /api/v1/projects?company_id=N).
+
+    MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) — suspended /
+    deleted companies are no longer listed (they cannot be
+    opened), each row carries logo_url + is_default/is_last, and
+    the payload carries the preference block so session restore
+    can open on the entry company (last → default → first)."""
     from app.models.user import user_companies
     from app.models import Company
+    from app.services.company_preference import (
+        is_eligible, preference_payload)
     rows = db.session.execute(
         user_companies.select().where(
             user_companies.c.user_id == current_user.id,
         )
     ).fetchall()
     out = []
+    eligible = []
     for r in rows:
         c = db.session.get(Company, r.company_id)
-        if not c:
+        if not c or not is_eligible(c):
             continue
+        eligible.append(c)
         from app.services.permissions import ROLE_LABELS_AR
-        out.append({
-            "id": c.id,
-            "name": c.name,
-            "role": r.role,
-            "role_label_ar": ROLE_LABELS_AR.get(
-                r.role, "عضو الشركة"),
-            "is_active_company_for_request": (g.active_company
-                                                and g.active_company.id == c.id),
-        })
-    return jsonify({"count": len(out), "companies": out})
+        from app.routes.api_v1_auth import _company_public
+        row = _company_public(c, role=r.role, user=current_user)
+        row["is_active_company_for_request"] = bool(
+            g.active_company and g.active_company.id == c.id)
+        out.append(row)
+    payload = {"count": len(out), "companies": out}
+    payload.update(preference_payload(current_user, companies=eligible))
+    return jsonify(payload)
+
+
+# ─── MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) ────────────────────
+# Per-user company preference, synced web + mobile. The mobile
+# switcher reports every switch to /last immediately and stars a
+# default through /default; both validate active membership, so a
+# user can only ever point at their own openable companies.
+def _company_preference_write(kind):
+    from app.services.company_preference import (
+        is_eligible, preference_payload, record_last_company,
+        set_default_company)
+    body = request.get_json(silent=True) or {}
+    company_id = body.get("company_id")
+    if company_id is not None:
+        try:
+            company_id = int(company_id)
+        except (TypeError, ValueError):
+            return _err("invalid_company_id", 400)
+    member_ids = {c.id for c in current_user.companies}
+    if company_id is not None and company_id not in member_ids:
+        return _err("not_a_member", 403)
+    if company_id is not None:
+        company = next(c for c in current_user.companies
+                       if c.id == company_id)
+        if not is_eligible(company):
+            return _err("company_suspended", 403)
+    if kind == "last":
+        if company_id is None:
+            return _err("missing_company_id", 400)
+        record_last_company(current_user, company_id)
+    else:
+        set_default_company(current_user, company_id)
+    payload = {"ok": True}
+    payload.update(preference_payload(current_user))
+    return jsonify(payload)
+
+
+@bp.route("/me/company-preference/last", methods=["POST"])
+def set_last_company_preference():
+    """Body: {company_id} — remember the last opened company."""
+    return _company_preference_write("last")
+
+
+@bp.route("/me/company-preference/default", methods=["POST"])
+def set_default_company_preference():
+    """Body: {company_id} sets the default; {company_id: null}
+    clears it."""
+    return _company_preference_write("default")
 
 
 @bp.route("/me/tasks", methods=["GET"])
@@ -543,11 +623,21 @@ def _me_payload():
                 WhatsAppConversation.unread_count > 0).count()
         except Exception:
             badges["whatsapp"] = 0
+    # MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) — preference
+    # block so a refreshed session knows the chosen default, the
+    # last opened company, and the entry company to open on.
+    from app.services.company_preference import preference_payload
+    _pref = preference_payload(current_user)
     return {
         "user": _user_brief(current_user),
         "company": {"id": g.active_company.id,
                     "name": g.active_company.name,
                     "base_currency": g.active_company.base_currency},
+        "company_preference": _pref,
+        "entry_company_id": _pref["entry_company_id"],
+        "preferred_default_company_id":
+            _pref["preferred_default_company_id"],
+        "last_company_id": _pref["last_company_id"],
         "role": role,
         "permissions": perms,
         "access": access,

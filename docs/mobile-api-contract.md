@@ -15,7 +15,7 @@ response includes `Retry-After` header + `retry_after_seconds` in the body.
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| POST | `/api/v1/auth/login` | `{email, password, device_name?}` | `{token, token_id, user, companies:[{id,name,role}], default_company_id}` |
+| POST | `/api/v1/auth/login` | `{email, password, device_name?}` | `{token, token_id, user, companies:[{id,name,role,is_default,is_last}], default_company_id, entry_company_id, preferred_default_company_id, last_company_id}` |
 | POST | `/api/v1/auth/logout` | — | `{ok:true}` (bearer required) |
 | POST | `/api/v1/auth/change-password` | `{old, new}` | `{ok:true}` (bearer required) |
 
@@ -23,13 +23,25 @@ Error codes on login: `missing_credentials` (400), `invalid_credentials` (401),
 `account_locked` (403 + `retry_after_minutes`), `account_inactive` (403),
 `no_companies` (403), `all_companies_suspended` (403).
 
+Company preference (MARSOUD-DEFAULT-LAST-COMPANY-01, 2026-12-19): entry
+company order is last opened → user-chosen default → first company, stored
+server-side per user and synced with web. `default_company_id` keeps its
+historical meaning («company to open on» = `entry_company_id`) so shipped
+builds keep working; the chosen default is `preferred_default_company_id`.
+Requests without `?company_id=` resolve to the entry company; an explicit
+suspended/deleted company returns 403 `company_suspended` (preference and
+`/me/companies` endpoints stay reachable for re-sync). Preference writes
+validate active membership: 403 `not_a_member` / `company_suspended`.
+
 ## Me (`/api/v1/me/*`) — same-blueprint as api_v1.py
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/v1/ping` | Sanity check |
 | GET | `/api/v1/me` | `{user, company, role, permissions[]}` |
-| GET | `/api/v1/me/companies` | `{count, companies}` |
+| GET | `/api/v1/me/companies` | `{count, companies, entry_company_id, preferred_default_company_id, last_company_id}` (suspended/deleted companies omitted) |
+| POST | `/api/v1/me/company-preference/last` | `{company_id}` — report last opened company on every switch (MARSOUD-DEFAULT-LAST-COMPANY-01) |
+| POST | `/api/v1/me/company-preference/default` | `{company_id}` sets the user's default company; `{company_id:null}` clears it |
 | GET | `/api/v1/me/tasks` | Cross-company assigned tasks |
 | GET | `/api/v1/home` | Aggregated home: me + my_day + meetings_week + badges + change_cursor (MARSOUD-REALTIME-SPEED-01) |
 | GET | `/api/v1/changes?since=<cursor>` | Company change feed: surfaces/entities changed since cursor + badges; `since=0` = cursor only; ETag/304 |

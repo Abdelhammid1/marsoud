@@ -439,7 +439,19 @@ def create_app(config_class=Config):
                     if comp and comp in non_suspended:
                         g.active_company = comp
                 if not g.active_company and non_suspended:
-                    g.active_company = non_suspended[0]
+                    # MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19)
+                    # — remember-me return / stale session company:
+                    # open on last → default → first, never on a
+                    # company the user left or that was suspended.
+                    try:
+                        from app.services.company_preference import (
+                            resolve_entry_company)
+                        g.active_company = resolve_entry_company(
+                            current_user, companies=non_suspended)
+                    except Exception:
+                        g.active_company = None
+                    if not g.active_company:
+                        g.active_company = non_suspended[0]
                     session["active_company_id"] = g.active_company.id
 
     # ─── HR-04 + Cycle 7 ── non-financial roles get 403 on financial routes
@@ -1024,9 +1036,25 @@ def create_app(config_class=Config):
         # Never render Company.plan (the legacy String column,
         # defaulted to "FREE") directly.
         from app.services.plan_snapshot import plan_snapshot
+        # MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) — the
+        # sidebar switcher stars the user's default company.
+        # Read-only validation here (no write in a context
+        # processor): a stale id simply renders as «no default».
+        _default_cid = None
+        try:
+            from flask_login import current_user as _cu3
+            if _cu3 is not None and getattr(
+                    _cu3, "is_authenticated", False):
+                _candidate = getattr(_cu3, "default_company_id", None)
+                if _candidate in {c.id for c in
+                                   g.get("user_companies", [])}:
+                    _default_cid = _candidate
+        except Exception:
+            _default_cid = None
         return {
             "active_company": active_company,
             "user_companies": g.get("user_companies", []),
+            "default_company_id": _default_cid,
             "now": datetime.utcnow(),
             "app_name": "مرصود",
             # MARSOUD-MANASETY-CREDIT (2026-10-30) — shared footer credit

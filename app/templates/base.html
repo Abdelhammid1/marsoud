@@ -559,12 +559,35 @@ tailwind.config = {
       <div class="text-xs text-slate-500 mb-1">الشركة النشطة</div>
       <div class="relative">
         <select onchange="if(this.value) window.location.href='/switch-company/'+this.value"
+                aria-label="التبديل بين شركاتك"
                 class="w-full bg-white text-slate-700 border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500 appearance-none cursor-pointer">
           {% for c in user_companies %}
-          <option value="{{ c.id | hid }}" {% if c.id == active_company.id %}selected{% endif %} style="color:#0A2540">{{ c.name }}</option>
+          <option value="{{ c.id | hid }}" {% if c.id == active_company.id %}selected{% endif %} style="color:#0A2540">{{ c.name }}{% if c.id == default_company_id %} ★ الافتراضية{% endif %}</option>
           {% endfor %}
         </select>
       </div>
+      {# MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) — star the
+         active company as «الافتراضية». Only meaningful with
+         more than one company. #}
+      {% if user_companies | length > 1 %}
+      <form method="POST" action="{{ url_for('auth.set_default_company', company_id=active_company.id) }}" class="mt-2">
+        {% if active_company.id == default_company_id %}
+        <input type="hidden" name="clear" value="1">
+        <button type="submit"
+                class="w-full flex items-center justify-center gap-1.5 text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 hover:bg-amber-100 transition-colors"
+                title="اضغط لإلغاء الشركة الافتراضية">
+          <span aria-hidden="true">★</span> هذه شركتك الافتراضية — إلغاء
+        </button>
+        {% else %}
+        <button type="submit"
+                class="w-full flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-1.5 hover:border-amber-300 hover:text-amber-700 transition-colors"
+                title="تفتح عليها عند تسجيل الدخول">
+          <span aria-hidden="true">☆</span> اجعلها شركتي الافتراضية
+        </button>
+        {% endif %}
+        <div class="text-[10px] leading-relaxed text-slate-500 mt-1.5 text-center">الافتراضية تفتح عليها عند الدخول، ولو بدّلت لشركة تانية وقفلت هترجع لآخر شركة كنت فيها.</div>
+      </form>
+      {% endif %}
     </div>
     {% endif %}
 

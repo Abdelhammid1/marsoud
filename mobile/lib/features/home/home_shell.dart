@@ -826,63 +826,117 @@ Future<void> _pickCompany(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (ctx) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 12, 20, 4),
-              child: Row(
-                children: [
-                  Icon(Icons.business, color: BrandColors.navy900),
-                  SizedBox(width: 10),
-                  Text('اختر الشركة',
-                      style: TextStyle(
-                        color: BrandColors.navy900,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 16,
-                      )),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            for (final c in session.companies)
-              ListTile(
-                leading: Icon(
-                  c.id == session.activeCompanyId
-                      ? Icons.check_circle
-                      : Icons.circle_outlined,
-                  color: c.id == session.activeCompanyId
-                      ? BrandColors.emerald600
-                      : BrandColors.slate400,
+    // MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) — Consumer so
+    // the star state repaints in place after setting the default.
+    builder: (ctx) => Consumer(
+      builder: (ctx, ref, _) {
+        final live = ref.watch(authProvider).valueOrNull ?? session;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 12, 20, 4),
+                  child: Row(
+                    children: [
+                      Icon(Icons.business, color: BrandColors.navy900),
+                      SizedBox(width: 10),
+                      Text('اختر الشركة',
+                          style: TextStyle(
+                            color: BrandColors.navy900,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                          )),
+                    ],
+                  ),
                 ),
-                title: Text(c.name,
-                    style: const TextStyle(
-                      color: BrandColors.navy900,
-                      fontWeight: FontWeight.w700,
-                    )),
-                subtitle: Text(c.roleLabelAr ?? roleLabelAr(c.role),
-                    style: const TextStyle(
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Text(
+                    'النجمة تعني شركتك الافتراضية: تفتح عليها عند '
+                    'الدخول، ولو بدّلت لشركة تانية وقفلت هترجع '
+                    'لآخر شركة كنت فيها.',
+                    style: TextStyle(
                       color: BrandColors.slate500,
-                      fontSize: 11,
-                    )),
-                onTap: () async {
-                  Navigator.of(ctx).pop();
-                  if (c.id == session.activeCompanyId) return;
-                  await ref.read(authProvider.notifier).switchCompany(c.id);
-                  // Close the parent drawer + reset to home so any
-                  // company-scoped list refetches cleanly.
-                  if (context.mounted) {
-                    Navigator.of(context).maybePop();
-                    context.go('/home');
-                  }
-                },
-              ),
-          ],
-        ),
-      ),
+                      fontSize: 12,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                for (final c in live.companies)
+                  ListTile(
+                    leading: Icon(
+                      c.id == live.activeCompanyId
+                          ? Icons.check_circle
+                          : Icons.circle_outlined,
+                      color: c.id == live.activeCompanyId
+                          ? BrandColors.emerald600
+                          : BrandColors.slate400,
+                    ),
+                    title: Text(c.name,
+                        style: const TextStyle(
+                          color: BrandColors.navy900,
+                          fontWeight: FontWeight.w700,
+                        )),
+                    subtitle: Text(
+                        c.id == live.defaultCompanyId
+                            ? '${c.roleLabelAr ?? roleLabelAr(c.role)} • شركتك الافتراضية'
+                            : (c.roleLabelAr ?? roleLabelAr(c.role)),
+                        style: const TextStyle(
+                          color: BrandColors.slate500,
+                          fontSize: 11,
+                        )),
+                    trailing: IconButton(
+                      icon: Icon(
+                        c.id == live.defaultCompanyId
+                            ? Icons.star
+                            : Icons.star_border,
+                        color: c.id == live.defaultCompanyId
+                            ? const Color(0xFFF59E0B)
+                            : BrandColors.slate400,
+                      ),
+                      tooltip: c.id == live.defaultCompanyId
+                          ? 'هي شركتك الافتراضية — اضغط للإلغاء'
+                          : 'اجعلها شركتي الافتراضية',
+                      onPressed: () async {
+                        final isDefault = c.id == live.defaultCompanyId;
+                        final ok = await ref
+                            .read(authProvider.notifier)
+                            .setDefaultCompany(isDefault ? null : c.id);
+                        if (!ctx.mounted) return;
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          SnackBar(
+                            content: Text(ok
+                                ? (isDefault
+                                    ? 'تم إلغاء الشركة الافتراضية'
+                                    : '«${c.name}» بقت شركتك الافتراضية، تفتح عليها عند الدخول')
+                                : 'تعذّر الحفظ الآن، جرّب تاني'),
+                          ),
+                        );
+                      },
+                    ),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      if (c.id == live.activeCompanyId) return;
+                      await ref
+                          .read(authProvider.notifier)
+                          .switchCompany(c.id);
+                      // Close the parent drawer + reset to home so
+                      // any company-scoped list refetches cleanly.
+                      if (context.mounted) {
+                        Navigator.of(context).maybePop();
+                        context.go('/home');
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     ),
   );
 }

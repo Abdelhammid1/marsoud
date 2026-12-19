@@ -794,7 +794,40 @@ def user_detail(user_id):
     snap = user_snapshot(user_id)
     if snap is None:
         abort(404)
-    return render_template("admin/user_detail.html", snap=snap)
+    # MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) — light
+    # superadmin layer: see the user's default / last company on
+    # the existing user page, with a reset below.
+    user = snap["user"] if isinstance(snap, dict) else snap.user
+    names = {c.id: c.name for c in user.companies}
+    company_preference = {
+        "default_name": names.get(
+            getattr(user, "default_company_id", None)),
+        "last_name": names.get(
+            getattr(user, "last_company_id", None)),
+    }
+    return render_template(
+        "admin/user_detail.html", snap=snap,
+        company_preference=company_preference)
+
+
+@bp.route("/users/<hid:user_id>/company-preference/reset",
+          methods=["POST"])
+@login_required
+@superadmin_required
+def user_company_preference_reset(user_id):
+    """MARSOUD-DEFAULT-LAST-COMPANY-01 — clear a user's default
+    and last company (support fix for a stuck entry company)."""
+    user = db.session.get(User, user_id) or _404()
+    user.default_company_id = None
+    user.last_company_id = None
+    db.session.commit()
+    log_platform_action(
+        "user_company_preference_reset", target_user_id=user.id,
+        details="cleared default_company_id + last_company_id")
+    flash("تم تصفير الشركة الافتراضية وآخر شركة لهذا المستخدم.",
+          "success")
+    return redirect(url_for("superadmin.user_detail",
+                            user_id=user.id))
 
 
 # ── Ticket 5: activity / audit log ───────────────────────────────────────── #

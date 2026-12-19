@@ -52,7 +52,17 @@ def login():
             db.session.commit()
             log_platform_action("user_login", actor_id=user.id,
                                 target_user_id=user.id)
-            active_cid = active_companies[0].id if active_companies else None
+            # MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) — open
+            # on last company → default company → first company,
+            # and remember where we landed as the new «last».
+            from app.services.company_preference import (
+                record_last_company, resolve_entry_company)
+            entry_company = resolve_entry_company(
+                user, companies=active_companies)
+            active_cid = entry_company.id if entry_company else None
+            if active_cid:
+                record_last_company(
+                    user, active_cid, companies=active_companies)
             if active_cid:
                 session["active_company_id"] = active_cid
             # MARSOUD-ACTLOG-01 — start a session row + log LOGIN action.
@@ -708,8 +718,41 @@ def heartbeat():
 @bp.route("/switch-company/<hid:company_id>")
 @login_required
 def switch_company(company_id):
+    # MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) — only an
+    # openable company of THIS user (member, not suspended, not
+    # deleted), and every switch updates «آخر شركة» on the server
+    # immediately so web + mobile agree after logout/login.
+    from app.services.company_preference import (
+        is_eligible, record_last_company)
     company = db.session.get(Company, company_id)
-    if company and company in current_user.companies:
+    if company and company in current_user.companies \
+            and is_eligible(company):
         session["active_company_id"] = company.id
+        record_last_company(current_user, company.id)
         flash(f"تم التبديل إلى {company.name}", "success")
+    elif company:
+        flash("لا يمكنك فتح هذه الشركة الآن.", "error")
+    return redirect(request.referrer or url_for("dashboard.index"))
+
+
+@bp.route("/default-company/<hid:company_id>", methods=["POST"])
+@login_required
+def set_default_company(company_id):
+    """MARSOUD-DEFAULT-LAST-COMPANY-01 (2026-12-19) — «اجعلها
+    الافتراضية» from the sidebar company switcher. POST with
+    ``clear=1`` removes the default instead. Own openable
+    companies only; same login + membership protection as
+    switch_company (the app has no global CSRF token layer)."""
+    from app.services.company_preference import (
+        set_default_company as _set_default)
+    company = db.session.get(Company, company_id)
+    if request.form.get("clear") == "1":
+        _set_default(current_user, None)
+        flash("تم إلغاء الشركة الافتراضية. "
+              "ستفتح على آخر شركة كنت فيها.", "success")
+    elif company and _set_default(current_user, company.id):
+        flash(f"«{company.name}» بقت شركتك الافتراضية، "
+              "تفتح عليها عند الدخول.", "success")
+    else:
+        flash("لا يمكنك تعيين هذه الشركة كافتراضية.", "error")
     return redirect(request.referrer or url_for("dashboard.index"))

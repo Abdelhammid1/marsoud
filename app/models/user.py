@@ -103,6 +103,25 @@ class User(UserMixin, db.Model):
     ai_guide_fab_hidden = db.Column(
         db.Boolean, default=False, nullable=False)
 
+    # MARSOUD-DEFAULT-LAST-COMPANY-01 (Abdelhamid 2026-12-19) — a
+    # user in several companies picks a «شركة افتراضية» and the
+    # system remembers the last company they actually opened.
+    # Entry order at login / session restore: last_company_id
+    # (still a member, not suspended) → default_company_id →
+    # first company. Server-side per user so web + mobile stay in
+    # sync and survive logout/login. All reads/writes go through
+    # app/services/company_preference.py, which validates active
+    # membership and clears stale values. FK SET NULL on company
+    # delete (migration p150).
+    default_company_id = db.Column(
+        db.Integer,
+        db.ForeignKey("companies.id", ondelete="SET NULL"),
+        nullable=True)
+    last_company_id = db.Column(
+        db.Integer,
+        db.ForeignKey("companies.id", ondelete="SET NULL"),
+        nullable=True)
+
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     companies = db.relationship(
