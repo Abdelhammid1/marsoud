@@ -1,17 +1,16 @@
 // MARSOUD-MOBILE-FLUTTER — /home. Pixel-matches portal_emp/account.html.
 //
-// Structure, top → bottom (mirrors the web):
-//   1. Identity card + horizontal tab-strip (7 anchors)
-//   2. بياناتي — 2-col profile data grid
-//   3. رصيد الإجازات — grid of mini leave-type cards + past-requests table
-//   4. الحضور والانصراف — in/out summary + inline note
-//   5. السلف — 4-metric grid OR "no active advance" placeholder
-//   6. قسائم الرواتب — table of periods with net + PDF button
-//   7. تغيير كلمة السر — old/new/confirm form
-//
-// Anchors work by scrolling to their GlobalKey; matches how the web
-// uses `href="#mydata"` etc. The الحضور tab navigates to /attendance
-// (a dedicated screen with GPS check-in — same as the web).
+// MARSOUD-PROFILE-UX-01 (2026-12-19) — reorganised per the approved
+// preview (ux-preview-2026-12-19/04-profile-before-after.png):
+//   1. «حسابي» + visible company switcher pill
+//   2. Account header card (name, title • company, contract • tenure)
+//   3. Quick actions: حضور / إجازة / سلفة / قسيمة راتب
+//   4. Four equal tabs: بياناتي / الحضور / طلباتي / راتبي (no clipping)
+//   5. Grouped data (التواصل / الشغل والراتب), raw codes behind
+//      «تفاصيل إضافية», salary readable with currency
+//   6. طلباتي = leave balance + advances; راتبي = payslips;
+//      then password / privacy / biometric under «الأمان والحساب»
+// Tabs scroll to their section anchor.
 import 'package:flutter/material.dart';
 import '../../data/realtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -46,10 +45,15 @@ class MyAccountScreen extends ConsumerStatefulWidget {
 class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
   // Anchor keys for the tab strip.
   final _kMydata = GlobalKey();
-  final _kLeaves = GlobalKey();
-  final _kAdvances = GlobalKey();
+  final _kAttendance = GlobalKey();
+  final _kRequests = GlobalKey();
   final _kPayslips = GlobalKey();
-  final _kPassword = GlobalKey();
+  int _tab = 0;
+
+  void _goTab(int i, GlobalKey key) {
+    setState(() => _tab = i);
+    _scrollTo(key);
+  }
 
   void _scrollTo(GlobalKey key) {
     final ctx = key.currentContext;
@@ -100,15 +104,20 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
             children: [
-              _IdentityRow(emp: emp),
+              const _AccountTitleRow(),
+              const SizedBox(height: 12),
+              _IdentityRow(emp: emp, tenure: tenure),
+              const SizedBox(height: 12),
+              _QuickActions(
+                onPayslip: () => _goTab(3, _kPayslips),
+              ),
               const SizedBox(height: 12),
               _TabsCard(
-                onData: () => _scrollTo(_kMydata),
-                onAttendance: () => context.go('/attendance'),
-                onAdvances: () => _scrollTo(_kAdvances),
-                onPayslips: () => _scrollTo(_kPayslips),
-                onPassword: () => _scrollTo(_kPassword),
-                onActivity: () => context.go('/activity'),
+                selected: _tab,
+                onTab: (i) => _goTab(
+                  i,
+                  [_kMydata, _kAttendance, _kRequests, _kPayslips][i],
+                ),
               ),
               const SizedBox(height: 16),
               _SectionCard(
@@ -121,9 +130,16 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
               ),
               const SizedBox(height: 12),
               _SectionCard(
-                key: _kLeaves,
+                key: _kAttendance,
+                icon: Icons.schedule_outlined,
+                title: 'الحضور والانصراف',
+                child: _AttendanceInlineCard(todayCi: todayCi),
+              ),
+              const SizedBox(height: 12),
+              _SectionCard(
+                key: _kRequests,
                 icon: Icons.beach_access_outlined,
-                title: 'رصيد الإجازات',
+                title: 'طلباتي — رصيد الإجازات',
                 trailingText:
                     'السنة الحالية: ${types.length} نوع متاح',
                 child: _LeaveBody(
@@ -134,15 +150,8 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
               ),
               const SizedBox(height: 12),
               _SectionCard(
-                icon: Icons.schedule_outlined,
-                title: 'الحضور والانصراف',
-                child: _AttendanceInlineCard(todayCi: todayCi),
-              ),
-              const SizedBox(height: 12),
-              _SectionCard(
-                key: _kAdvances,
                 icon: Icons.payments_outlined,
-                title: 'السلف',
+                title: 'طلباتي — السلف',
                 child: _AdvancesBody(
                   advance: activeAdv,
                   requests: advReqs,
@@ -152,14 +161,13 @@ class _MyAccountScreenState extends ConsumerState<MyAccountScreen> {
               _SectionCard(
                 key: _kPayslips,
                 icon: Icons.account_balance_wallet_outlined,
-                title: 'قسائم الرواتب',
+                title: 'راتبي — قسائم الرواتب',
                 child: _PayslipsTable(slips: slips),
               ),
               const SizedBox(height: 12),
               _SectionCard(
-                key: _kPassword,
                 icon: Icons.lock_outline,
-                title: 'تغيير كلمة السر',
+                title: 'الأمان والحساب — تغيير كلمة السر',
                 subtitle:
                     'أدخل كلمة السر القديمة أولاً، ثم الجديدة مرتين للتأكيد. كلمة السر لازم تكون 6 أحرف على الأقل.',
                 child: const _PasswordForm(),
@@ -274,85 +282,258 @@ class _SectionCard extends StatelessWidget {
   }
 }
 
-// ═════ Identity row — matches the col-span-1 identity card ═════════
-class _IdentityRow extends StatelessWidget {
-  final Map<String, dynamic> emp;
-  const _IdentityRow({required this.emp});
+// ═════ «حسابي» + company switcher pill (MARSOUD-PROFILE-UX-01) ════
+class _AccountTitleRow extends ConsumerWidget {
+  const _AccountTitleRow();
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(authProvider).valueOrNull;
+    final company = session?.activeCompany;
+    return Row(
+      children: [
+        const Text(
+          'حسابي',
+          style: TextStyle(
+            color: BrandColors.navy900,
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const Spacer(),
+        if (company != null)
+          Material(
+            color: BrandColors.slate50,
+            borderRadius: BorderRadius.circular(999),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: session!.companies.length > 1
+                  ? () => _pickCompanyHere(context, ref, session)
+                  : null,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: BrandColors.slate200),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      company.name,
+                      style: const TextStyle(
+                        color: BrandColors.slate700,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (session.companies.length > 1) ...[
+                      const SizedBox(width: 6),
+                      const Icon(Icons.swap_horiz,
+                          size: 16, color: BrandColors.emerald700),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+Future<void> _pickCompanyHere(
+    BuildContext context, WidgetRef ref, AuthSession session) async {
+  await showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (ctx) => Consumer(
+      builder: (ctx, ref, _) {
+        final live = ref.watch(authProvider).valueOrNull ?? session;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 12, 20, 4),
+                  child: Row(
+                    children: [
+                      Icon(Icons.business, color: BrandColors.navy900),
+                      SizedBox(width: 10),
+                      Text('اختر الشركة',
+                          style: TextStyle(
+                            color: BrandColors.navy900,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                          )),
+                    ],
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Text(
+                    'النجمة تعني شركتك الافتراضية: تفتح عليها عند '
+                    'الدخول، ولو بدّلت لشركة تانية وقفلت هترجع '
+                    'لآخر شركة كنت فيها.',
+                    style: TextStyle(
+                      color: BrandColors.slate500,
+                      fontSize: 12,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                for (final c in live.companies)
+                  ListTile(
+                    leading: Icon(
+                      c.id == live.activeCompanyId
+                          ? Icons.check_circle
+                          : Icons.circle_outlined,
+                      color: c.id == live.activeCompanyId
+                          ? BrandColors.emerald600
+                          : BrandColors.slate400,
+                    ),
+                    title: Text(c.name,
+                        style: const TextStyle(
+                          color: BrandColors.navy900,
+                          fontWeight: FontWeight.w700,
+                        )),
+                    subtitle: Text(
+                        c.id == live.defaultCompanyId
+                            ? '${c.roleLabelAr ?? ''} • شركتك الافتراضية'
+                            : (c.roleLabelAr ?? ''),
+                        style: const TextStyle(
+                          color: BrandColors.slate500,
+                          fontSize: 11,
+                        )),
+                    trailing: IconButton(
+                      icon: Icon(
+                        c.id == live.defaultCompanyId
+                            ? Icons.star
+                            : Icons.star_border,
+                        color: c.id == live.defaultCompanyId
+                            ? const Color(0xFFF59E0B)
+                            : BrandColors.slate400,
+                      ),
+                      tooltip: c.id == live.defaultCompanyId
+                          ? 'هي شركتك الافتراضية — اضغط للإلغاء'
+                          : 'اجعلها شركتي الافتراضية',
+                      onPressed: () async {
+                        final isDefault = c.id == live.defaultCompanyId;
+                        final ok = await ref
+                            .read(authProvider.notifier)
+                            .setDefaultCompany(isDefault ? null : c.id);
+                        if (!ctx.mounted) return;
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          SnackBar(
+                            content: Text(ok
+                                ? (isDefault
+                                    ? 'تم إلغاء الشركة الافتراضية'
+                                    : '«${c.name}» بقت شركتك الافتراضية، تفتح عليها عند الدخول')
+                                : 'تعذّر الحفظ الآن، جرّب تاني'),
+                          ),
+                        );
+                      },
+                    ),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      if (c.id == live.activeCompanyId) return;
+                      await ref
+                          .read(authProvider.notifier)
+                          .switchCompany(c.id);
+                      ref.invalidate(_accountProvider);
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+// ═════ Account header card (MARSOUD-PROFILE-UX-01) ═════════════════
+class _IdentityRow extends ConsumerWidget {
+  final Map<String, dynamic> emp;
+  final String tenure;
+  const _IdentityRow({required this.emp, required this.tenure});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     final name = (emp['name'] as String?) ?? '—';
     final initial = name.isNotEmpty ? name.characters.first : '?';
     final jobTitle = emp['job_title'] as String? ?? '—';
-    final empNum = emp['employee_number'] as String? ?? '—';
+    final company =
+        ref.watch(authProvider).valueOrNull?.activeCompany?.name;
+    final contract = enumLabelAr(emp['contract_type'], '');
+    final line2 = [
+      if (contract.isNotEmpty) contract,
+      if (tenure != '—') 'منذ $tenure',
+    ].join(' • ');
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: BrandColors.emerald50,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: BrandColors.slate200),
+        border: Border.all(color: BrandColors.emerald100),
       ),
-      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 20),
-      child: Column(
+      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 18),
+      child: Row(
         children: [
           Container(
-            width: 80,
-            height: 80,
+            width: 64,
+            height: 64,
             decoration: BoxDecoration(
-              color: BrandColors.emerald100,
-              borderRadius: BorderRadius.circular(40),
+              color: BrandColors.emerald600,
+              borderRadius: BorderRadius.circular(32),
             ),
             alignment: Alignment.center,
             child: Text(
               initial,
               style: const TextStyle(
-                color: BrandColors.emerald700,
-                fontSize: 34,
+                color: Colors.white,
+                fontSize: 28,
                 fontWeight: FontWeight.w800,
               ),
             ),
           ),
-          const SizedBox(height: 10),
-          Text(
-            name,
-            style: const TextStyle(
-              color: BrandColors.navy900,
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            jobTitle,
-            style: const TextStyle(
-              color: BrandColors.slate500,
-              fontSize: 12,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-            decoration: BoxDecoration(
-              color: BrandColors.emerald50,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text.rich(
-              TextSpan(children: [
-                const TextSpan(
-                  text: 'الرقم الوظيفي: ',
-                  style: TextStyle(
-                    color: BrandColors.emerald700,
-                    fontSize: 11,
-                  ),
-                ),
-                TextSpan(
-                  text: empNum,
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
                   style: const TextStyle(
-                    color: BrandColors.emerald700,
-                    fontSize: 11,
+                    color: BrandColors.navy900,
+                    fontSize: 17,
                     fontWeight: FontWeight.w800,
-                    fontFamily: 'Rubik',
                   ),
                 ),
-              ]),
+                const SizedBox(height: 3),
+                Text(
+                  company == null ? jobTitle : '$jobTitle • $company',
+                  style: const TextStyle(
+                    color: BrandColors.slate500,
+                    fontSize: 12.5,
+                  ),
+                ),
+                if (line2.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    line2,
+                    style: const TextStyle(
+                      color: BrandColors.emerald700,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ],
@@ -361,182 +542,231 @@ class _IdentityRow extends StatelessWidget {
   }
 }
 
-// ═════ Horizontal tabs card — matches the 7-tab strip ═════════════
-class _TabsCard extends StatelessWidget {
-  final VoidCallback onData;
-  final VoidCallback onAttendance;
-  final VoidCallback onAdvances;
-  final VoidCallback onPayslips;
-  final VoidCallback onPassword;
-  final VoidCallback onActivity;
-  const _TabsCard({
-    required this.onData,
-    required this.onAttendance,
-    required this.onAdvances,
-    required this.onPayslips,
-    required this.onPassword,
-    required this.onActivity,
-  });
+// ═════ Quick actions (MARSOUD-PROFILE-UX-01) ═══════════════════════
+class _QuickActions extends StatelessWidget {
+  final VoidCallback onPayslip;
+  const _QuickActions({required this.onPayslip});
   @override
   Widget build(BuildContext context) {
-    final tabs = <_TabDef>[
-      _TabDef('بياناتي', onData, active: true),
-      _TabDef('الحضور', onAttendance),
-      _TabDef('السلف', onAdvances),
-      _TabDef('القسائم', onPayslips),
-      _TabDef('سجل نشاطي', onActivity),
-      _TabDef('كلمة السر', onPassword),
+    final actions = <(IconData, String, VoidCallback)>[
+      (Icons.fact_check_outlined, 'حضور', () => context.go('/attendance')),
+      (Icons.beach_access_outlined, 'إجازة', () => context.go('/requests')),
+      (Icons.add_circle_outline, 'سلفة', () => context.go('/requests')),
+      (Icons.receipt_long_outlined, 'قسيمة راتب', onPayslip),
     ];
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: BrandColors.slate200),
-      ),
-      padding: const EdgeInsets.all(8),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        // Even RTL, horizontal scroll goes physical left/right.
-        reverse: false,
-        child: Row(
-          children: [
-            for (final t in tabs)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                child: _TabPill(def: t),
+    return Row(
+      children: [
+        for (var i = 0; i < actions.length; i++) ...[
+          if (i > 0) const SizedBox(width: 10),
+          Expanded(
+            child: Material(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: actions[i].$3,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: BrandColors.slate200),
+                  ),
+                  child: Column(
+                    children: [
+                      Icon(actions[i].$1,
+                          size: 24, color: BrandColors.emerald700),
+                      const SizedBox(height: 7),
+                      Text(
+                        actions[i].$2,
+                        maxLines: 1,
+                        style: const TextStyle(
+                          color: BrandColors.navy900,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _TabDef {
-  final String label;
-  final VoidCallback onTap;
-  final bool active;
-  const _TabDef(this.label, this.onTap, {this.active = false});
-}
-
-class _TabPill extends StatelessWidget {
-  final _TabDef def;
-  const _TabPill({required this.def});
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: def.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: BoxDecoration(
-            color: def.active
-                ? BrandColors.emerald50
-                : BrandColors.slate50,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Text(
-            def.label,
-            style: TextStyle(
-              color: def.active
-                  ? BrandColors.emerald700
-                  : BrandColors.slate700,
-              fontWeight: FontWeight.w700,
-              fontSize: 13,
             ),
           ),
-        ),
-      ),
+        ],
+      ],
     );
   }
 }
 
-// ═════ بياناتي data grid (mirrors 2-col mobile / 3-col desktop) ═══
+// ═════ Four equal tabs — no clipping (MARSOUD-PROFILE-UX-01) ═══════
+class _TabsCard extends StatelessWidget {
+  final int selected;
+  final ValueChanged<int> onTab;
+  const _TabsCard({required this.selected, required this.onTab});
+  @override
+  Widget build(BuildContext context) {
+    const labels = ['بياناتي', 'الحضور', 'طلباتي', 'راتبي'];
+    return Row(
+      children: [
+        for (var i = 0; i < labels.length; i++) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
+            child: Material(
+              color: i == selected
+                  ? BrandColors.emerald100
+                  : BrandColors.slate50,
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => onTab(i),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  alignment: Alignment.center,
+                  child: Text(
+                    labels[i],
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: i == selected
+                          ? BrandColors.emerald700
+                          : BrandColors.slate700,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+// ═════ بياناتي grouped rows (MARSOUD-PROFILE-UX-01) ════════════════
 class _MyDataGrid extends StatelessWidget {
   final Map<String, dynamic> emp;
   final String tenure;
   const _MyDataGrid({required this.emp, required this.tenure});
   @override
   Widget build(BuildContext context) {
-    final entries = <_KV>[
-      _KV('الاسم الكامل', emp['name']?.toString() ?? '—'),
-      _KV('رقم الجوال', emp['phone']?.toString() ?? '—', mono: true),
-      _KV('البريد الإلكتروني', emp['email']?.toString() ?? '—',
-          mono: true, ltr: true),
-      _KV('المسمى الوظيفي', emp['job_title']?.toString() ?? '—'),
-      _KV('نوع العقد', _enumLabel(emp['contract_type'])),
-      _KV('تاريخ التعيين',
-          dateAr(emp['start_date']),
-          mono: true),
-      _KV('مدة الخدمة', tenure, highlight: true),
-      _KV('الراتب الأساسي', _money(emp['basic_salary']),
-          mono: true, highlight: true),
-      _KV('البدلات', _money(emp['allowances']), mono: true),
-    ];
-    return LayoutBuilder(
-      builder: (context, c) {
-        // Web uses 2 col on mobile, 3 on ≥sm. On a real phone (~360dp)
-        // 2-col is right; on a tablet portrait (600dp) go to 3.
-        final cols = c.maxWidth >= 560 ? 3 : 2;
-        final rowGap = 12.0;
-        final colGap = 16.0;
-        final itemW = (c.maxWidth - colGap * (cols - 1)) / cols;
-        return Wrap(
-          spacing: colGap,
-          runSpacing: rowGap,
-          children: [
-            for (final kv in entries)
-              SizedBox(width: itemW, child: kv),
-          ],
-        );
-      },
-    );
-  }
-
-  static String _money(dynamic v) {
-    final n = (v is num) ? v.toDouble() : 0.0;
-    return n.toStringAsFixed(2);
-  }
-
-  static String _enumLabel(dynamic e) => enumLabelAr(e, '—');
-}
-
-class _KV extends StatelessWidget {
-  final String k;
-  final String v;
-  final bool mono;
-  final bool ltr;
-  final bool highlight;
-  const _KV(this.k, this.v,
-      {this.mono = false, this.ltr = false, this.highlight = false});
-  @override
-  Widget build(BuildContext context) {
+    final cur = emp['currency'];
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(k,
-            style: const TextStyle(
-              color: BrandColors.slate400,
-              fontSize: 11,
-            )),
-        const SizedBox(height: 2),
-        Directionality(
-          textDirection: ltr ? TextDirection.ltr : TextDirection.rtl,
-          child: Text(
-            v,
-            style: TextStyle(
-              color:
-                  highlight ? BrandColors.emerald700 : BrandColors.navy900,
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              fontFamily: mono ? 'Rubik' : null,
+        const _GroupTitle('التواصل'),
+        _InfoRow('الجوال', textOr(emp['phone'], '—'), ltr: true),
+        const Divider(height: 1, color: BrandColors.slate100),
+        _InfoRow('البريد', textOr(emp['email'], '—'),
+            ltr: true, oneLine: true),
+        const SizedBox(height: 16),
+        const _GroupTitle('الشغل والراتب'),
+        _InfoRow('تاريخ التعيين', dateAr(emp['start_date'])),
+        const Divider(height: 1, color: BrandColors.slate100),
+        _InfoRow('الراتب الأساسي', moneyAr(emp['basic_salary'], cur),
+            highlight: true),
+        const Divider(height: 1, color: BrandColors.slate100),
+        _InfoRow('البدلات', moneyAr(emp['allowances'], cur)),
+        const SizedBox(height: 6),
+        Theme(
+          data: Theme.of(context)
+              .copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: EdgeInsets.zero,
+            title: const Text(
+              'تفاصيل إضافية',
+              style: TextStyle(
+                color: BrandColors.slate500,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
             ),
+            children: [
+              _InfoRow('الاسم الكامل', textOr(emp['name'], '—')),
+              const Divider(height: 1, color: BrandColors.slate100),
+              _InfoRow('المسمى الوظيفي', textOr(emp['job_title'], '—')),
+              const Divider(height: 1, color: BrandColors.slate100),
+              _InfoRow('نوع العقد', enumLabelAr(emp['contract_type'], '—')),
+              const Divider(height: 1, color: BrandColors.slate100),
+              _InfoRow('مدة الخدمة', tenure),
+              const Divider(height: 1, color: BrandColors.slate100),
+              _InfoRow('الرقم الوظيفي',
+                  textOr(emp['employee_number'], '—'),
+                  ltr: true),
+            ],
           ),
         ),
       ],
+    );
+  }
+}
+
+class _GroupTitle extends StatelessWidget {
+  final String title;
+  const _GroupTitle(this.title);
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        title,
+        style: const TextStyle(
+          color: BrandColors.emerald700,
+          fontSize: 13,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  final String k;
+  final String v;
+  final bool ltr;
+  final bool oneLine;
+  final bool highlight;
+  const _InfoRow(this.k, this.v,
+      {this.ltr = false, this.oneLine = false, this.highlight = false});
+  @override
+  Widget build(BuildContext context) {
+    final value = Text(
+      v,
+      maxLines: oneLine ? 1 : null,
+      softWrap: !oneLine,
+      style: TextStyle(
+        color: highlight ? BrandColors.emerald700 : BrandColors.navy900,
+        fontSize: 14,
+        fontWeight: FontWeight.w700,
+        fontFamily: 'Rubik',
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Text(
+            k,
+            style: const TextStyle(
+              color: BrandColors.slate500,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: Directionality(
+                textDirection:
+                    ltr ? TextDirection.ltr : TextDirection.rtl,
+                child: oneLine
+                    ? FittedBox(fit: BoxFit.scaleDown, child: value)
+                    : value,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1089,20 +1319,18 @@ class _PayslipsTable extends ConsumerWidget {
             DataRow(cells: [
               DataCell(Text(
                   '${s['period_year']}-${(s['period_month'] as num?)?.toInt().toString().padLeft(2, '0') ?? '--'}')),
-              DataCell(Text(((s['basic'] as num?)?.toDouble() ?? 0)
-                  .toStringAsFixed(2))),
-              DataCell(Text(((s['allowances'] as num?)?.toDouble() ?? 0)
-                  .toStringAsFixed(2))),
+              DataCell(Text(numberAr(s['basic']))),
+              DataCell(Text(numberAr(s['allowances']))),
               DataCell(Text(
-                '+${_add(s).toStringAsFixed(2)}',
+                '+${numberAr(_add(s))}',
                 style: const TextStyle(color: BrandColors.emerald700),
               )),
               DataCell(Text(
-                '-${_ded(s).toStringAsFixed(2)}',
+                '-${numberAr(_ded(s))}',
                 style: const TextStyle(color: Color(0xFFBE123C)),
               )),
               DataCell(Text(
-                ((s['net'] as num?)?.toDouble() ?? 0).toStringAsFixed(2),
+                numberAr(s['net']),
                 style: const TextStyle(fontWeight: FontWeight.w800),
               )),
               DataCell(IconButton(

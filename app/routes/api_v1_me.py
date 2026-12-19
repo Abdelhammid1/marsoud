@@ -235,6 +235,11 @@ def account():
             return default
 
     employee_dto = _safe("employee", lambda: S.employee_full(emp), {})
+    # MARSOUD-PROFILE-UX-01 (2026-12-19) — salary readable with the
+    # company currency in the app profile.
+    if employee_dto:
+        employee_dto["currency"] = (
+            getattr(g.active_company, "base_currency", None) or "SAR")
     tenure = _safe("tenure_label",
                     lambda: _tenure_label(emp.start_date), "—")
 
