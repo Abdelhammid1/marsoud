@@ -1,6 +1,7 @@
 // MARSOUD-MOBILE-TRIAL2-20261219 — login and splash must sit
 // centred with no overflow on a 320px phone with enlarged text.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:marsoud/app/theme.dart';
@@ -26,6 +27,15 @@ void _smallPhone(WidgetTester tester) {
 }
 
 void main() {
+  // Auth restore reads secure storage; without a mock the splash
+  // poll loop never settles in tests (pending-timer failure).
+  TestWidgetsFlutterBinding.ensureInitialized();
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+    const MethodChannel(
+        'plugins.it_nomads.com/flutter_secure_storage'),
+    (call) async => null,
+  );
   testWidgets('login centred, no welcome line, no overflow at 320px',
       (tester) async {
     _smallPhone(tester);
