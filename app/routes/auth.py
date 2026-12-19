@@ -656,9 +656,73 @@ def logout():
 # file the same way they opened it. Two-step UI: preview page shows
 # what will be deleted + confirm-by-typing-email input; POST executes
 # via app.services.account_deletion.
+_DELETE_REQ_WINDOW = []
+_DELETE_REQ_MAX = 5
+
+
+def _public_delete_request():
+    """Anonymous deletion request: validate, rate-limit, email the
+    Marsoud administration. Never asks for or accepts a password,
+    and never deletes anything by itself — identity is confirmed
+    from the account email first."""
+    import re
+    import time
+    from html import escape as _esc
+    email = (request.form.get("email") or "").strip().lower()[:200]
+    company = (request.form.get("company") or "").strip()[:150]
+    reason = (request.form.get("reason") or "").strip()[:1000]
+    if request.form.get("website"):  # honeypot
+        return render_template("public/account_delete.html", sent=True)
+    if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", email) \
+            or not request.form.get("confirm"):
+        return render_template(
+            "public/account_delete.html",
+            error="اكتب بريدًا صحيحًا ووافق على تأكيد الطلب."), 400
+    now = time.monotonic()
+    ip = (request.headers.get("X-Forwarded-For")
+          or request.remote_addr or "?").split(",")[0].strip()
+    _DELETE_REQ_WINDOW[:] = [
+        (t, i) for t, i in _DELETE_REQ_WINDOW if now - t < 3600]
+    if sum(1 for _, i in _DELETE_REQ_WINDOW if i == ip) >= _DELETE_REQ_MAX:
+        return render_template(
+            "public/account_delete.html",
+            error="طلبات كتير من نفس العنوان — جرّب بعد ساعة أو "
+                  "راسل abdelhamid@manasety.ai مباشرة."), 429
+    _DELETE_REQ_WINDOW.append((now, ip))
+    try:
+        from app.services.email import send_email
+        ok = send_email(
+            "abdelhamid@manasety.ai",
+            "طلب حذف حساب مرصود",
+            "<p>وصل طلب حذف حساب من صفحة /account/delete العامة.</p>"
+            f"<ul><li><b>بريد الحساب:</b> {_esc(email)}</li>"
+            f"<li><b>الشركة:</b> {_esc(company or '—')}</li>"
+            f"<li><b>ملحوظة:</b> {_esc(reason or '—')}</li></ul>"
+            "<p>الخطوة التالية: تأكيد الهوية من بريد الحساب نفسه "
+            "قبل أي حذف. لا تطلب كلمة السر أبدًا.</p>",
+            force_platform=True)
+    except Exception:
+        ok = False
+    if not ok:
+        return render_template(
+            "public/account_delete.html",
+            error="تعذّر إرسال الطلب دلوقتي — راسلنا مباشرة على "
+                  "abdelhamid@manasety.ai وهننفذ نفس الخطوات."), 502
+    return render_template("public/account_delete.html", sent=True)
+
+# MARSOUD-ACCOUNT-DELETE-PUBLIC-01 (2026-12-19) — Google Play
+# rejected this URL as the account-deletion link because it
+# redirected anonymous visitors to /login. The same URL now serves
+# a public bilingual page (steps, what is deleted/kept and why,
+# timing, request form that emails Marsoud administration, never
+# asks for a password) when signed out, and the immediate
+# in-account deletion flow when signed in.
 @bp.route("/account/delete", methods=["GET", "POST"])
-@login_required
 def delete_account():
+    if not current_user.is_authenticated:
+        if request.method == "POST":
+            return _public_delete_request()
+        return render_template("public/account_delete.html")
     from app.services.account_deletion import (
         AccountDeletionError, delete_account as _do_delete,
         preview_deletion,

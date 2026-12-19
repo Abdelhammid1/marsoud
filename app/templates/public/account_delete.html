@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>حذف حساب مرصود وبياناته — Delete your Marsoud account</title>
+<meta name="description" content="اطلب حذف حسابك في مرصود وبياناتك من غير تسجيل دخول. Request deletion of your Marsoud account and data without signing in.">
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>body{font-family:'IBM Plex Sans Arabic',sans-serif}</style>
+</head>
+<body class="bg-slate-50 antialiased text-slate-800">
+<main class="max-w-3xl mx-auto px-4 py-10">
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 sm:p-8">
+    <h1 class="text-2xl font-bold mb-2">حذف حساب مرصود وبياناته</h1>
+    <p class="text-slate-600 leading-relaxed mb-6">تقدر تطلب حذف حسابك من الصفحة دي من غير تسجيل دخول، ومن غير ما تبعت كلمة السر أبدًا. هنبعت لك تأكيد على بريد الحساب قبل التنفيذ عشان نتأكد إن الطلب منك.</p>
+
+    {% if sent %}
+    <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-4 mb-6 text-emerald-900">
+      <b>وصل طلبك ✅</b>
+      <p class="text-sm mt-1">هنراجعه ونبعت تأكيدًا لبريد الحساب. بعد التأكيد يُنفَّذ الحذف خلال 30 يومًا كحد أقصى، وغالبًا أسرع من كده بكتير.</p>
+    </div>
+    {% endif %}
+    {% if error %}
+    <div class="rounded-xl bg-red-50 border border-red-200 p-4 mb-6 text-red-900 text-sm">{{ error }}</div>
+    {% endif %}
+
+    <h2 class="font-bold text-lg mt-6 mb-2">إزاي تطلب الحذف؟</h2>
+    <ol class="list-decimal pr-6 space-y-1 leading-relaxed">
+      <li>اكتب بريد الحساب اللي عاوز تحذفه في النموذج تحت، واسم الشركة لو تعرفه.</li>
+      <li>هنبعت رسالة تأكيد لنفس البريد؛ ردّ عليها أو أكّد منها عشان نتحقق إن الحساب بتاعك.</li>
+      <li>بعد التأكيد نحذف الحساب ونبعت لك إشعارًا بالإتمام. لو عندك دخول لحسابك، تقدر تحذف فورًا من داخل مرصود: قائمة حسابك ← «حذف حسابي».</li>
+    </ol>
+
+    <h2 class="font-bold text-lg mt-6 mb-2">إيه اللي بيتحذف؟</h2>
+    <ul class="list-disc pr-6 space-y-1 leading-relaxed">
+      <li>حسابك الشخصي: الاسم والبريد والجوال وكلمة السر وجلسات الدخول وأجهزة الإشعارات.</li>
+      <li>عضويتك وصلاحياتك في الشركات اللي كنت عضوًا فيها.</li>
+      <li>لو كنت المالك الوحيد لشركة ومفيهاش أعضاء تانيين: الشركة وبياناتها كلها (عملاء وفواتير وقيود وملفات) تتحذف مع الحساب.</li>
+    </ul>
+
+    <h2 class="font-bold text-lg mt-6 mb-2">إيه اللي ممكن يفضل وليه؟</h2>
+    <ul class="list-disc pr-6 space-y-1 leading-relaxed">
+      <li>لو الشركة فيها مالك أو أعضاء تانيين، بيانات الشركة نفسها (فواتير وقيود وسجلات عمل) تفضل عند الشركة لأنها سجلاتها المحاسبية والقانونية، ويُزال حسابك وعضويتك منها.</li>
+      <li>سجلات محدودة قد تُحتفظ بها للمدة اللي يفرضها القانون أو المحاسبة أو منع الاحتيال وأمن النظام، وبعدها تُحذف. النسخ الاحتياطية تُستبدل دوريًا فتختفي منها البيانات المحذوفة مع دورانها.</li>
+      <li>لو كنت المالك الوحيد لشركة فيها أعضاء تانيين، هنطلب منك تحويل الملكية الأول عشان شغلهم ما يضيعش.</li>
+    </ul>
+    <p class="mt-3 leading-relaxed"><b>المدة:</b> تأكيد الطلب عادة خلال أيام عمل قليلة، وتنفيذ الحذف خلال 30 يومًا كحد أقصى من تأكيدك.</p>
+
+    <form method="POST" action="/account/delete" class="mt-8 space-y-4 rounded-xl border border-slate-200 p-5">
+      <h2 class="font-bold text-lg">نموذج طلب الحذف</h2>
+      <div>
+        <label class="block text-sm font-semibold mb-1" for="email">بريد الحساب *</label>
+        <input id="email" name="email" type="email" required dir="ltr" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-left" placeholder="you@company.com">
+      </div>
+      <div>
+        <label class="block text-sm font-semibold mb-1" for="company">اسم الشركة (اختياري)</label>
+        <input id="company" name="company" type="text" maxlength="150" class="w-full rounded-lg border border-slate-300 px-3 py-2">
+      </div>
+      <div>
+        <label class="block text-sm font-semibold mb-1" for="reason">ملحوظة (اختياري)</label>
+        <textarea id="reason" name="reason" rows="3" maxlength="1000" class="w-full rounded-lg border border-slate-300 px-3 py-2"></textarea>
+      </div>
+      <input type="text" name="website" tabindex="-1" autocomplete="off" class="hidden" aria-hidden="true">
+      <label class="flex gap-2 text-sm leading-relaxed">
+        <input type="checkbox" name="confirm" value="1" required class="mt-1">
+        <span>أطلب حذف حسابي وبياناتي، وأفهم إن الحذف نهائي بعد تأكيدي من بريد الحساب.</span>
+      </label>
+      <button type="submit" class="w-full sm:w-auto rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold px-6 py-2.5">إرسال طلب الحذف</button>
+      <p class="text-xs text-slate-500">ما تبعتش كلمة السر أبدًا — مش هنطلبها منك. أو راسلنا مباشرة:
+        <a class="underline" dir="ltr" href="mailto:abdelhamid@manasety.ai?subject=%D8%B7%D9%84%D8%A8%20%D8%AD%D8%B0%D9%81%20%D8%AD%D8%B3%D8%A7%D8%A8%20%D9%85%D8%B1%D8%B5%D9%88%D8%AF">abdelhamid@manasety.ai</a>
+      </p>
+    </form>
+
+    <hr class="my-8">
+    <section dir="ltr" lang="en" class="text-left">
+      <h2 class="font-bold text-xl mb-2">Delete your Marsoud account and data</h2>
+      <p class="leading-relaxed mb-3">You can request deletion here without signing in, and you should never send your password. We email the account address to confirm the request is really yours before deleting anything.</p>
+      <ol class="list-decimal pl-6 space-y-1 leading-relaxed">
+        <li>Enter the account email in the form above (company name optional).</li>
+        <li>Confirm from the verification email we send to that address.</li>
+        <li>We delete the account and notify you. If you can sign in, you can also delete immediately inside Marsoud from your account menu.</li>
+      </ol>
+      <p class="leading-relaxed mt-3"><b>What is deleted:</b> your personal account (name, email, phone, password, sessions, notification devices), your memberships and permissions, and — if you are the sole owner and only member of a company — that company and all of its data.</p>
+      <p class="leading-relaxed mt-2"><b>What may be kept and why:</b> if other owners or members remain, the company's own business and accounting records stay with the company while your account and membership are removed. Limited records may be retained only as long as law, accounting, fraud prevention, or system security require, then deleted; backups rotate and purge deleted data as they cycle. Sole owners of companies with other members are asked to transfer ownership first.</p>
+      <p class="leading-relaxed mt-2"><b>Timing:</b> confirmation usually within a few business days; deletion completed within 30 days of your confirmation at the latest. You can also email <a class="underline" href="mailto:abdelhamid@manasety.ai?subject=Marsoud%20account%20deletion%20request">abdelhamid@manasety.ai</a>.</p>
+    </section>
+
+    <div class="mt-8 pt-4 border-t border-slate-100 text-sm text-slate-500 flex gap-4">
+      <a href="/" class="hover:text-emerald-700">الرئيسية</a>
+      <a href="/privacy" class="hover:text-emerald-700">سياسة الخصوصية</a>
+      <a href="/login" class="hover:text-emerald-700">تسجيل الدخول</a>
+    </div>
+  </div>
+</main>
+</body>
+</html>

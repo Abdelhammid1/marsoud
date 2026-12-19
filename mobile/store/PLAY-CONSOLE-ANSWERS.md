@@ -44,8 +44,9 @@ used for Cloud Messaging only.
 | App activity / other actions | Yes | No | Core company workflow and audit |
 | Device or other IDs (FCM token) | Yes | No | Push notifications |
 
-- Data deletion: in-app account deletion exists; web path
-  https://marsoud.com/account/delete (login required), plus privacy@marsoud.com.
+- Data deletion: in-app account deletion exists; public web path
+  https://marsoud.com/account/delete (no login required; bilingual
+  steps + request form), plus abdelhamid@manasety.ai.
 - Location is not tracked in background; it is read only when the user taps
   attendance check-in/out.
 
