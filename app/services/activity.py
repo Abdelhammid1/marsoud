@@ -150,6 +150,25 @@ def start_session(user, *, company_id=None):
     # this signature before, send the user a heads-up email. Non-
     # blocking + non-fatal: SMTP failures are logged, not surfaced.
     if not seen_before:
+        # MARSOUD-PUSH-COMPLETE-01 — bell + push to the user's
+        # already-registered devices, alongside the email.
+        try:
+            cid = company_id or (user.companies[0].id
+                                 if user.companies else None)
+            if cid:
+                from app.services.opsflow_extras import notify
+                notify(
+                    user.id, company_id=cid, kind="SECURITY_ALERT",
+                    title="تسجيل دخول من جهاز جديد",
+                    body=(f"{meta.get('device_type') or 'جهاز'} — "
+                          f"{meta.get('browser') or ''} "
+                          f"({ip_addr or 'IP غير معروف'})").strip(),
+                    link_url="/my/account",
+                    dedupe_key=f"new-device:{sess.id}:{user.id}")
+        except Exception:
+            from flask import current_app
+            current_app.logger.exception(
+                "new-device push failed for user #%s", user.id)
         try:
             _send_new_device_email(user, sess)
         except Exception:

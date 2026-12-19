@@ -302,6 +302,7 @@ def approve_permission_request(req, *, reviewer_id, review_note=None):
     if review_note:
         req.review_note = review_note
     db.session.commit()
+    _notify_permission_decision(req, approved=True)
     return req
 
 
@@ -313,6 +314,7 @@ def reject_permission_request(req, *, reviewer_id, review_note=None):
     req.reviewed_at = datetime.utcnow()
     req.review_note = (review_note or None)
     db.session.commit()
+    _notify_permission_decision(req, approved=False)
     return req
 
 
@@ -340,3 +342,30 @@ def approved_permissions_for(employee_id, year, month):
         LatePermissionRequest.request_date >= start,
         LatePermissionRequest.request_date <= end,
     ).all()
+
+
+def _notify_permission_decision(req, *, approved):
+    """MARSOUD-PUSH-COMPLETE-01 — permission (استئذان) decision
+    reaches the employee by bell + push."""
+    try:
+        emp = req.employee
+        if not emp or not emp.user_id:
+            return
+        from app.services.opsflow_extras import notify
+        notify(
+            emp.user_id, company_id=req.company_id,
+            kind="APPROVAL_DECIDED",
+            title=("تمت الموافقة على الاستئذان" if approved
+                   else "تم رفض الاستئذان"),
+            body=(f"يوم {req.request_date}"
+                  + (f" — {req.review_note}" if req.review_note
+                     else "")),
+            link_url="/my/permission-requests",
+            dedupe_key=f"permission-decision:{req.id}:"
+                       f"{emp.user_id}:"
+                       f"{'approved' if approved else 'rejected'}",
+        )
+    except Exception:
+        import logging
+        logging.getLogger("ledgeros.violation").exception(
+            "permission decision notify failed")

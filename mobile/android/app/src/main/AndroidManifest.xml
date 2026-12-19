@@ -43,6 +43,21 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- MARSOUD-PUSH-COMPLETE-01 — background/terminated FCM
+             notifications land on the app's high-importance
+             channel (sound + vibration + heads-up) with the
+             monochrome Marsoud icon and brand colour, instead of
+             FCM's default channel/icon. Server sends the same
+             channel_id. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="marsoud_default" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_marsoud" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/notification_color" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

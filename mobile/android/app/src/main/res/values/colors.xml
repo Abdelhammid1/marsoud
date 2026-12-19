@@ -8,4 +8,6 @@
          matching the Flutter splash (#F6FAF8) so the green
          mark stays clearly visible, dark mode included. -->
     <color name="launch_background">#F6FAF8</color>
+    <!-- MARSOUD-PUSH-COMPLETE-01 — notification accent (brand green). -->
+    <color name="notification_color">#159B54</color>
 </resources>

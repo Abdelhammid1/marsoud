@@ -12,7 +12,7 @@ the collapsed-into-one architecture in place.
 
 Checks:
   Registry (1-6):
-   1. all 17 modules present in the registry
+   1. all 18 modules present in the registry
    2. every PLAN_SEED tier's modules resolve
    3. every P permission maps to some module (or is settings-scoped)
    4. module_for_endpoint('custody.new') → 'cash_custody'
@@ -60,7 +60,7 @@ def check(label):
 
 # ─── Registry-only checks (no DB fixture needed) ────────────────────
 
-@check("1. Registry declares 17 modules")
+@check("1. Registry declares 18 modules")
 def _():
     from app.services.feature_registry import all_modules
     codes = {m.code for m in all_modules()}
@@ -70,6 +70,7 @@ def _():
         "evaluations", "cash_custody", "agent", "insights", "settings",
         "contracts",  # MARSOUD-CONTRACTS-01 (Abdelhamid 2026-12-17)
         "whatsapp",   # MARSOUD-WHATSAPP-FOUNDATION-01 (2026-12-17)
+        "push_notifications",  # MARSOUD-PUSH-COMPLETE-01 (2026-12-19)
     }
     assert codes == expected, (
         f"registry drift:\n  missing: {expected - codes}\n"
@@ -326,8 +327,8 @@ def _():
     # The old hard-coded 11-entry list has been replaced with a
     # computed one that pulls from feature_registry.all_modules().
     from app.routes.superadmin import ALL_MODULES, MODULE_LABELS_AR
-    assert len(ALL_MODULES) == 17, (
-        f"plan form should show 17 modules (was 11 before this "
+    assert len(ALL_MODULES) == 18, (
+        f"plan form should show 18 modules (was 11 before this "
         f"ticket); got {len(ALL_MODULES)}")
     # The three modules the ticket named as previously invisible
     for code in ("insights", "cash_custody", "evaluations"):

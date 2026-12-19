@@ -170,6 +170,21 @@ def check_expiring_contracts(today=None):
                 html,
             )
             sent += 1
+        # MARSOUD-PUSH-COMPLETE-01 — same alert by bell + push,
+        # one summary per recipient per day (dedup key).
+        try:
+            from app.services.opsflow_extras import notify
+            names = "، ".join(
+                f"{emp.name} ({days} يوم)" for emp, days, _sev in items)
+            for u in recipients:
+                notify(
+                    u.id, company_id=company_id, kind="HR_ALERT",
+                    title="عقود موظفين على وشك الانتهاء",
+                    body=names[:400], link_url="/hr/employees",
+                    dedupe_key=(f"hr-contract-expiry:{company_id}:"
+                                f"{company_today[company_id]}:{u.id}"))
+        except Exception:
+            logger.exception("contract expiry push failed")
 
         # Dedup state — only after we successfully emitted the alerts
         for emp, _days, _sev in items:

@@ -465,10 +465,27 @@ def _handle_email_send(job):
     return {"sent_to": p.get("to")}
 
 
+def _handle_push_notification(job):
+    """MARSOUD-PUSH-COMPLETE-01 — FCM send off the request
+    thread. Re-loads the notification company-scoped; a deleted
+    row (e.g. bulk-digest aggregation) is a clean skip, a total
+    transient FCM failure raises so the queue retries with
+    backoff, and the delivery log records every outcome."""
+    from app.models import Notification
+    from app.services.push_notifications import deliver_push
+    p = job.payload()
+    n = Notification.query.filter_by(
+        id=p.get("notification_id"), company_id=job.company_id).first()
+    if n is None:
+        return {"skipped": "notification_gone"}
+    return deliver_push(n, raise_on_transient=True)
+
+
 HANDLERS = {
     "invoice_email": _handle_invoice_email,
     "invoice_pdf": _handle_invoice_pdf,
     "email_send": _handle_email_send,
+    "push_notification": _handle_push_notification,
 }
 
 

@@ -348,7 +348,7 @@ def evaluate_checkin(checkin):
         return None
 
     try:
-        return create_exception(
+        exc = create_exception(
             company_id=checkin.company_id,
             employee_id=checkin.employee_id,
             date_=checkin.date,
@@ -357,6 +357,10 @@ def evaluate_checkin(checkin):
             note=("تلقائي: حضور " + arrived.strftime("%H:%M")
                   + " بدل " + expected.strftime("%H:%M")),
         )
+        _notify_attendance(checkin.employee, checkin.company_id,
+                           checkin.date, absent=False,
+                           minutes_late=int(minutes_late))
+        return exc
     except LeaveError:
         # A day already carrying an exception — a manual entry, or an
         # approved leave — wins. The employee is not marked late for a
@@ -427,6 +431,7 @@ def mark_absent_for_date(company_id, on_date, actor_id=None):
                 note="تلقائي: لا يوجد تسجيل حضور",
                 created_by=actor_id)
             created += 1
+            _notify_attendance(emp, company_id, on_date, absent=True)
         except LeaveError:
             skip("refused by create_exception")
 
@@ -456,3 +461,32 @@ def sweep_absences(now=None, company_id=None):
         for reason, n in res["skipped"].items():
             summary["skipped"][reason] = summary["skipped"].get(reason, 0) + n
     return summary
+
+
+def _notify_attendance(emp, company_id, on_date, *, absent,
+                       minutes_late=None):
+    """MARSOUD-PUSH-COMPLETE-01 — absence/lateness reaches the
+    employee and HR (bell + push), deduped per employee/day."""
+    try:
+        from app.services.opsflow_extras import notify, notify_roles
+        if absent:
+            title = f"غياب مسجل: {emp.name}"
+            body = f"لم يُسجَّل حضور يوم {on_date}."
+            key = f"attendance-absent:{emp.id}:{on_date}"
+        else:
+            title = f"تأخير حضور: {emp.name}"
+            body = f"تأخير {minutes_late} دقيقة يوم {on_date}."
+            key = f"attendance-late:{emp.id}:{on_date}"
+        if emp is not None and getattr(emp, "user_id", None):
+            notify(emp.user_id, company_id=company_id,
+                   kind="ATTENDANCE_ALERT", title=title, body=body,
+                   link_url="/attendance",
+                   dedupe_key=key + f":{emp.user_id}")
+        notify_roles(company_id, ("owner", "admin", "hr_manager"),
+                     kind="ATTENDANCE_ALERT", title=title, body=body,
+                     link_url="/attendance",
+                     dedupe_key=key + ":{uid}")
+    except Exception:
+        import logging
+        logging.getLogger("ledgeros.attendance").exception(
+            "attendance notify failed")

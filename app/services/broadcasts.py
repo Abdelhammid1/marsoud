@@ -97,13 +97,18 @@ def send(broadcast):
         cid = u.companies[0].id if u.companies else None
         if cid is not None:
             try:
-                db.session.add(Notification(
-                    user_id=u.id, company_id=cid,
-                    kind=NotificationKind.BROADCAST.value,
+                # MARSOUD-PUSH-COMPLETE-01 — central entry; the
+                # dedupe key makes a re-run/resume safe, push
+                # dispatches on the commit at the end of send().
+                from app.services.opsflow_extras import emit_notification
+                emit_notification(
+                    u.id, company_id=cid,
+                    kind=NotificationKind.BROADCAST,
                     title=broadcast.title,
                     body=_strip_html(broadcast.body_html),
-                    link_url=None,
-                ))
+                    link_url="/notifications",
+                    dedupe_key=f"broadcast:{broadcast.id}:{u.id}",
+                    commit=False)
             except Exception:
                 failed += 1
                 continue

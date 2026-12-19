@@ -1,38 +1,48 @@
 """MARSOUD-MOBILE-TKT-05 (2026-08-18) — Firebase Cloud Messaging
-sender.
+sender. Completed by MARSOUD-PUSH-COMPLETE-01 (Abdelhamid
+2026-12-19).
 
-Wraps the `firebase-admin` SDK. One call site: `push_to_user(
-user_id, title, body, ...)` — called from
-`opsflow_extras.notify()` after the DB row is written.
+One call site family: `push_to_user()` /
+`push_to_user_detailed()`, reached only through the central
+notification entry (`opsflow_extras.notify` → queue/sync dispatch
+in `services/push_notifications.py`).
 
 Design invariants:
 
-  1. **Silent when misconfigured.** If the service-account JSON
-     isn't at the expected path (dev / test environments), every
-     call is a no-op that logs at DEBUG level. Never raises. The
-     in-app notification (row in `notifications` table) is
-     always written; push is best-effort on top of that.
-
-  2. **One initialization per process.** `firebase_admin.
-     initialize_app()` complains if called twice. We track the
-     init state on the module.
-
-  3. **Automatic token pruning.** When FCM returns
-     `UNREGISTERED` / `INVALID_ARGUMENT` for a token, we flip
-     the PushToken row's `is_active=False`. Subsequent sends
-     skip it. Prevents dead tokens from silently accumulating.
+  1. **Never raises, never silently dead.** Missing Firebase
+     config no longer disappears into one INFO line:
+     `config_status()` reports exactly why push is off (no
+     service-account, invalid JSON, SDK missing, init error) for
+     the superadmin page and the delivery log, and every dispatch
+     is recorded. The in-app notification row is always written
+     first; push is best-effort on top of it.
+  2. **Heads-up + sound on Android background/terminated.** The
+     payload names the app's high-importance channel
+     (`marsoud_default`, created by the app with sound+vibration),
+     the monochrome Marsoud notification icon and brand colour —
+     without `channel_id` FCM fell back to its default channel
+     and heads-up was not guaranteed (2026-12-19 audit §4).
+  3. **iOS badge is real.** APNs payload carries the recipient's
+     unread count, sound, thread grouping and priority 10.
+  4. **Token pruning without false kills.** Only UNREGISTERED /
+     SENDER_ID_MISMATCH deactivate a token. INVALID_ARGUMENT can
+     mean a malformed payload, so it is logged, never fatal to
+     the token (audit §2).
 
 Config precedence (first match wins):
-  · env var `FIREBASE_SERVICE_ACCOUNT_JSON` — the whole JSON
-    contents inline (best for Heroku / Fly / Docker).
+  · env var `FIREBASE_SERVICE_ACCOUNT_JSON` — inline JSON.
   · env var `FIREBASE_SERVICE_ACCOUNT_PATH` — filesystem path.
-  · default path `<instance>/firebase-service-account.json` —
-    the recommended dev setup.
+  · default path `<instance>/firebase-service-account.json`.
+The service-account must come from the SAME Firebase project as
+the app's google-services.json / GoogleService-Info.plist, or
+every send fails SENDER_ID_MISMATCH and tokens get pruned.
 """
+import hashlib
 import json
 import logging
 import os
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from flask import current_app
@@ -41,26 +51,35 @@ from app import db
 
 
 _logger = logging.getLogger("marsoud.fcm")
-_INIT_STATE = {"ready": False, "app": None, "attempted": False}
+_INIT_STATE = {"ready": False, "app": None, "attempted": False,
+               "last_attempt": 0.0, "reason": None, "project_id": None,
+               "source": None}
+_RETRY_AFTER_SECONDS = 300
+
+# Must match the channel the Flutter app creates
+# (mobile/lib/data/push_service.dart) and the manifest meta-data
+# default_notification_channel_id.
+ANDROID_CHANNEL_ID = "marsoud_default"
+ANDROID_NOTIFICATION_ICON = "ic_stat_marsoud"
+ANDROID_NOTIFICATION_COLOR = "#159B54"  # Marsoud brand green
+PUSH_TTL = timedelta(days=1)
 
 
 def _resolve_credentials():
-    """Return a (credentials, project_id) tuple, or (None, None)
-    when FCM is not configured for this environment."""
+    """Return (credentials, project_id, source, error_reason).
+    Exactly one of credentials / error_reason is set."""
     inline = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON")
     if inline:
         try:
             data = json.loads(inline)
         except (TypeError, ValueError):
-            _logger.warning(
-                "FIREBASE_SERVICE_ACCOUNT_JSON is set but not "
-                "valid JSON — falling back to file path lookup")
-            data = None
-        if data:
-            from firebase_admin import credentials as _c
-            return _c.Certificate(data), data.get("project_id")
+            return None, None, None, (
+                "FIREBASE_SERVICE_ACCOUNT_JSON موجود لكنه ليس JSON "
+                "صالحًا — راجع قيمة المتغير على السيرفر")
+        from firebase_admin import credentials as _c
+        return (_c.Certificate(data), data.get("project_id"),
+                "FIREBASE_SERVICE_ACCOUNT_JSON", None)
 
-    # File path.
     path_env = os.environ.get("FIREBASE_SERVICE_ACCOUNT_PATH")
     candidate_paths = []
     if path_env:
@@ -70,7 +89,6 @@ def _resolve_credentials():
             Path(current_app.instance_path)
             / "firebase-service-account.json")
     except RuntimeError:
-        # Called outside app context — skip default lookup.
         pass
 
     for p in candidate_paths:
@@ -79,85 +97,104 @@ def _resolve_credentials():
                 with p.open("r", encoding="utf-8") as fh:
                     data = json.load(fh)
                 from firebase_admin import credentials as _c
-                return _c.Certificate(str(p)), data.get("project_id")
-            except Exception:
+                return (_c.Certificate(str(p)), data.get("project_id"),
+                        str(p), None)
+            except Exception as e:
                 _logger.exception(
                     "failed reading firebase creds from %s", p)
-                continue
-    return None, None
+                return None, None, str(p), (
+                    f"ملف service-account موجود في {p} لكن قراءته "
+                    f"فشلت ({type(e).__name__}) — تأكد أنه JSON "
+                    "صالح من نفس مشروع Firebase")
+    looked = " أو ".join(str(p) for p in candidate_paths) or "—"
+    return None, None, None, (
+        "لا يوجد ملف Firebase service-account على السيرفر "
+        f"(بحثنا في: {looked}) — ضع الملف من Firebase Console "
+        "لنفس مشروع التطبيق أو عيّن "
+        "FIREBASE_SERVICE_ACCOUNT_PATH ثم أعد التشغيل")
 
 
-def _ensure_initialized():
-    """Lazy-init on first send. Returns True when FCM is usable
-    for this call, False otherwise (misconfigured or the
-    firebase_admin package isn't installed).
-
-    Re-tries initialization if a previous attempt failed AND at
-    least 5 minutes have passed — lets an admin drop the config
-    file into place on a running server without a restart."""
+def _ensure_initialized(force=False):
+    """Lazy-init. Retries a failed init after 5 minutes so an
+    admin can drop the config file on a running server."""
     if _INIT_STATE["ready"]:
         return True
+    now = time.monotonic()
+    if (not force and _INIT_STATE.get("attempted")
+            and now - _INIT_STATE.get("last_attempt", 0)
+            < _RETRY_AFTER_SECONDS):
+        return False
+    _INIT_STATE["attempted"] = True
+    _INIT_STATE["last_attempt"] = now
     try:
         import firebase_admin
     except ImportError:
-        # firebase-admin not installed in this env (e.g. slim
-        # test container). Push is silently disabled.
+        _INIT_STATE["reason"] = (
+            "حزمة firebase-admin غير مثبّتة على السيرفر")
         if not _INIT_STATE.get("logged_missing"):
-            _logger.info(
-                "firebase-admin not installed — push disabled")
+            _logger.warning("firebase-admin not installed — "
+                            "push disabled")
             _INIT_STATE["logged_missing"] = True
         return False
 
-    creds, project_id = _resolve_credentials()
+    creds, project_id, source, error = _resolve_credentials()
     if creds is None:
-        # No credentials file. Common in dev/test — log once,
-        # stay silent afterwards.
+        _INIT_STATE["reason"] = error
+        _INIT_STATE["source"] = source
         if not _INIT_STATE.get("logged_no_creds"):
-            _logger.info(
-                "No Firebase service-account JSON found — push "
-                "notifications disabled. Set "
-                "FIREBASE_SERVICE_ACCOUNT_PATH or drop the JSON "
-                "at instance/firebase-service-account.json to "
-                "enable.")
+            _logger.warning("Push disabled: %s", error)
             _INIT_STATE["logged_no_creds"] = True
         return False
 
     try:
-        # Named app to avoid clashing with any other
-        # firebase_admin initializations elsewhere in the
-        # process. Idempotent — get_app raises ValueError when
-        # the app doesn't exist; we catch and initialize.
         try:
             app = firebase_admin.get_app("marsoud")
         except ValueError:
             init_options = ({"projectId": project_id}
-                             if project_id else {})
+                            if project_id else {})
             app = firebase_admin.initialize_app(
                 creds, init_options, name="marsoud")
-        _INIT_STATE["ready"] = True
-        _INIT_STATE["app"] = app
-        _logger.info(
-            "Firebase Admin ready (project=%s)", project_id)
+        _INIT_STATE.update({"ready": True, "app": app,
+                            "reason": None,
+                            "project_id": project_id,
+                            "source": source})
+        _logger.info("Firebase Admin ready (project=%s)", project_id)
         return True
-    except Exception:
+    except Exception as e:
+        _INIT_STATE["reason"] = (
+            f"تهيئة Firebase فشلت ({type(e).__name__}: {e})")
         _logger.exception("Firebase Admin init failed")
         return False
 
 
+def config_status():
+    """Diagnostics for superadmin / delivery log. No secrets:
+    project id and config source only, never key material."""
+    ready = _ensure_initialized()
+    return {
+        "configured": bool(ready),
+        "project_id": _INIT_STATE.get("project_id"),
+        "source": _INIT_STATE.get("source"),
+        "reason": None if ready else (
+            _INIT_STATE.get("reason")
+            or "Firebase غير مهيأ على السيرفر"),
+        "channel_id": ANDROID_CHANNEL_ID,
+    }
+
+
 def is_configured():
-    """External check for /admin diagnostics — does not raise."""
     return _ensure_initialized()
 
 
 def _active_tokens_for(user_id):
-    """Fetch all active PushToken rows for a user."""
     from app.models import PushToken
     return PushToken.query.filter_by(
         user_id=user_id, is_active=True).all()
 
 
 def _mark_token_dead(token_str):
-    """Called when FCM rejects a token as unregistered."""
+    """FCM says this registration is gone — deactivate every row
+    carrying it (shared-device rows included)."""
     from app.models import PushToken
     rows = PushToken.query.filter_by(token=token_str).all()
     for r in rows:
@@ -167,39 +204,99 @@ def _mark_token_dead(token_str):
             db.session.commit()
         except Exception:
             db.session.rollback()
+    return len(rows)
 
 
-def push_to_user(user_id, *, title, body=None, link_url=None,
-                  kind=None, data_extras=None):
-    """Send an FCM push to every active device of `user_id`.
+def _truncate(text, limit):
+    text = (text or "").strip()
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 
-    Best-effort. Never raises — always returns the count of
-    successful sends. Callers pass the same title/body/link_url
-    they wrote to the notifications table.
 
-    `data_extras` is merged into the FCM `data` payload for
-    client-side deep-linking (matches the notification kind so
-    the app can route to the right screen).
-    """
-    if not _ensure_initialized():
-        return 0
+def _unread_badge(user_id):
+    try:
+        from app.models import Notification
+        return Notification.query.filter_by(
+            user_id=user_id, read_at=None).count()
+    except Exception:
+        return None
+
+
+def build_message(messaging, token, *, title, body, kind,
+                  payload_data, badge=None):
+    """One FCM message with the full Android/iOS presentation.
+    Split out so audits can assert channel/icon/colour/badge
+    without any network send."""
+    # Collapse/tag per kind+link: a burst about the same entity
+    # replaces itself in the tray instead of stacking forever.
+    collapse_src = f"{kind or ''}|{payload_data.get('mobile_link_url') or payload_data.get('link_url') or ''}"
+    collapse_key = hashlib.sha256(
+        collapse_src.encode("utf-8")).hexdigest()[:32]
+    return messaging.Message(
+        token=token,
+        notification=messaging.Notification(
+            title=_truncate(title, 120) or "مرصود",
+            body=_truncate(body, 500),
+        ),
+        data=payload_data,
+        android=messaging.AndroidConfig(
+            priority="high",
+            ttl=PUSH_TTL,
+            collapse_key=collapse_key,
+            notification=messaging.AndroidNotification(
+                channel_id=ANDROID_CHANNEL_ID,
+                icon=ANDROID_NOTIFICATION_ICON,
+                color=ANDROID_NOTIFICATION_COLOR,
+                sound="default",
+                tag=collapse_key,
+                priority="high",
+                visibility="public",
+                default_vibrate_timings=True,
+                default_sound=True,
+            ),
+        ),
+        apns=messaging.APNSConfig(
+            headers={"apns-priority": "10",
+                     "apns-push-type": "alert",
+                     "apns-collapse-id": collapse_key},
+            payload=messaging.APNSPayload(
+                aps=messaging.Aps(
+                    sound="default",
+                    badge=badge,
+                    content_available=True,
+                    thread_id=str(kind or "marsoud")[:64],
+                ),
+            ),
+        ),
+    )
+
+
+def push_to_user_detailed(user_id, *, title, body=None,
+                          link_url=None, kind=None,
+                          data_extras=None):
+    """Send to every active device; return a result dict:
+    {configured, reason, total, sent, failed, dead, errors[]}.
+    Never raises."""
+    result = {"configured": False, "reason": None, "total": 0,
+              "sent": 0, "failed": 0, "dead": 0, "errors": []}
+    status = config_status()
+    result["configured"] = status["configured"]
+    result["reason"] = status["reason"]
     tokens = _active_tokens_for(user_id)
-    if not tokens:
-        return 0
+    result["total"] = len(tokens)
+    if not status["configured"] or not tokens:
+        return result
     try:
         from firebase_admin import messaging
     except ImportError:
-        return 0
+        result["configured"] = False
+        result["reason"] = "حزمة firebase-admin غير مثبّتة"
+        return result
 
-    payload_data = {"kind": str(kind or "")}
+    payload_data = {"kind": str(kind or ""),
+                    "title": _truncate(title, 120),
+                    "body": _truncate(body, 500)}
     if link_url:
         payload_data["link_url"] = link_url
-        # MARSOUD-MOBILE-TRIAL-FIXES-01 (2026-12-18, item 1) —
-        # push payloads must carry the same numeric mobile route
-        # as the in-app notification feed. The web link may use
-        # a hid (/tasks/3XvoHd9k), which the mobile router cannot
-        # parse as an id. Company scope rides along for the same
-        # reason as in notification_brief.
         try:
             from app.services.api_serializers import _mobile_link_url
             mobile_link = _mobile_link_url(
@@ -212,51 +309,42 @@ def push_to_user(user_id, *, title, body=None, link_url=None,
         for k, v in data_extras.items():
             payload_data[str(k)] = str(v) if v is not None else ""
 
-    sent = 0
+    badge = _unread_badge(user_id)
     app_ref = _INIT_STATE.get("app")
     for tok in tokens:
         try:
-            msg = messaging.Message(
-                token=tok.token,
-                notification=messaging.Notification(
-                    title=title or "",
-                    body=body or "",
-                ),
-                data=payload_data,
-                android=messaging.AndroidConfig(
-                    priority="high",
-                    notification=messaging.AndroidNotification(
-                        sound="default",
-                    ),
-                ),
-                apns=messaging.APNSConfig(
-                    payload=messaging.APNSPayload(
-                        aps=messaging.Aps(
-                            sound="default",
-                            content_available=True,
-                        ),
-                    ),
-                ),
-            )
+            msg = build_message(
+                messaging, tok.token, title=title, body=body,
+                kind=kind, payload_data=payload_data, badge=badge)
             messaging.send(msg, app=app_ref)
             tok.last_used_at = datetime.utcnow()
-            sent += 1
+            result["sent"] += 1
         except Exception as e:
-            # firebase_admin.messaging.UnregisteredError,
-            # InvalidArgumentError → mark this token dead so we
-            # skip it next round. Anything else, log + continue.
             err_name = type(e).__name__
+            result["failed"] += 1
+            result["errors"].append(f"{err_name}: {e}"[:200])
             if err_name in ("UnregisteredError",
-                             "InvalidArgumentError",
-                             "SenderIdMismatchError"):
-                _mark_token_dead(tok.token)
+                            "SenderIdMismatchError"):
+                # Registration is gone (uninstall / wrong project):
+                # prune it so it never receives another user's push.
+                result["dead"] += _mark_token_dead(tok.token)
             else:
+                # InvalidArgumentError included: it may be OUR
+                # payload, not a dead token — never kill on it.
                 _logger.warning(
-                    "FCM send to %s failed (%s): %s",
+                    "FCM send to user %s failed (%s): %s",
                     user_id, err_name, e)
-    if sent:
+    if result["sent"]:
         try:
             db.session.commit()
         except Exception:
             db.session.rollback()
-    return sent
+    return result
+
+
+def push_to_user(user_id, *, title, body=None, link_url=None,
+                 kind=None, data_extras=None):
+    """Back-compat wrapper returning the sent count."""
+    return push_to_user_detailed(
+        user_id, title=title, body=body, link_url=link_url,
+        kind=kind, data_extras=data_extras)["sent"]

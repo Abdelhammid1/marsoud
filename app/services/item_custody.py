@@ -599,7 +599,7 @@ def sweep_long_active_custodies(company_id, *, threshold_days=90):
             try:
                 _notify_bell(
                     uid, company_id=company_id,
-                    kind=NotificationKind.TASK_ASSIGNED,
+                    kind=NotificationKind.APPROVAL_REQUESTED,  # overdue custody needs action
                     title=(f"📦 عهدة عينية نشطة منذ {days_held} يوم: "
                             f"{cust.item.name}"),
                     body=(f"الحامل: {cust.holder_name} — يُفضَّل "

@@ -1508,7 +1508,7 @@ def invoice_webhook(secret):
             notify(
                 actor_id,
                 company_id=cid,
-                kind="NEW_LEAD",
+                kind="INVOICE_ALERT",  # MARSOUD-PUSH-COMPLETE-01
                 title=f"🧾 فاتورة خارجية ({platform}): {inv.number}",
                 body=f"العميل: {customer.name} · الإجمالي: {float(inv.total):,.2f} {inv.currency}",
                 link_url=f"/invoices/{inv.id}",

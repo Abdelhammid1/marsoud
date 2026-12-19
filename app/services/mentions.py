@@ -90,16 +90,14 @@ def notify_mentions(*, actor_user_id, mentioned_user_ids, company_id,
     fan_out = 0
     for uid in valid_ids:
         try:
-            n = Notification(
-                company_id=company_id,
-                user_id=uid,
-                kind=NotificationKind.MENTION.value,
-                title=title,
-                body=trimmed,
-                link_url=link_url,
-            )
-            db.session.add(n)
-            db.session.flush()
+            # MARSOUD-PUSH-COMPLETE-01 — central entry (bell +
+            # push + dedup); this function commits at the end.
+            from app.services.opsflow_extras import emit_notification
+            emit_notification(
+                uid, company_id=company_id,
+                kind=NotificationKind.MENTION,
+                title=title, body=trimmed, link_url=link_url,
+                commit=False)
         except Exception:
             db.session.rollback()
             continue
