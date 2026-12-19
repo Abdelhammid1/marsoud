@@ -240,35 +240,68 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
     );
     final currency = (s['currency'] ?? '').toString();
     // MARSOUD-MOBILE-TRIAL-20261219 — amount+currency is one
-    // unbreakable line that scales down; the currency name must
+    // unbreakable line that scales down; the currency label must
     // never wrap onto its own line under the number.
+    // MARSOUD-MOBILE-TRIAL2-20261219 — the three amounts were
+    // stuck together with no breathing room. Now: real gaps +
+    // hairline dividers between columns, and on a narrow card
+    // (320px phones) or with enlarged system text the summary
+    // stacks into label/amount rows instead of squeezing three
+    // columns until they touch. Short currency labels (ج.م /
+    // ر.س) help every width.
+    const amountStyle = TextStyle(
+      color: Colors.white,
+      fontSize: 15,
+      fontWeight: FontWeight.w800,
+    );
+    const labelStyle = TextStyle(
+      color: Colors.white70,
+      fontSize: 11.5,
+      height: 1.4,
+    );
+    Widget amount(Object? value, {AlignmentGeometry? alignment}) =>
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: alignment ?? Alignment.center,
+          child: Text(_money(value, currency),
+              maxLines: 1, softWrap: false, style: amountStyle),
+        );
     Widget cell(String label, Object? value) => Expanded(
-          child: Column(
-            children: [
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(_money(value, currency),
-                    maxLines: 1,
-                    softWrap: false,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                    )),
-              ),
-              const SizedBox(height: 2),
-              Text(label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 11.5,
-                  )),
-            ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Column(
+              children: [
+                amount(value),
+                const SizedBox(height: 3),
+                Text(label,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: labelStyle),
+              ],
+            ),
           ),
         );
+    Widget stackedRow(String label, Object? value) => Row(
+          children: [
+            Expanded(child: Text(label, style: labelStyle)),
+            const SizedBox(width: 12),
+            Flexible(
+              child: amount(value,
+                  alignment: AlignmentDirectional.centerEnd),
+            ),
+          ],
+        );
+    const divider = SizedBox(
+      height: 38,
+      child: VerticalDivider(
+        width: 1,
+        thickness: 1,
+        color: Colors.white24,
+      ),
+    );
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           begin: Alignment.topRight,
@@ -277,12 +310,39 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
         ),
         borderRadius: BorderRadius.circular(20),
       ),
-      child: Row(
-        children: [
-          cell('مستحق التحصيل', s['outstanding']),
-          cell('تم تحصيله', s['collected']),
-          cell('متأخر', s['overdue']),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final textScale = MediaQuery.textScalerOf(context).scale(1);
+          // Inner width: ~260 on a 320px phone (stack), ~300 on
+          // a 360px phone (three columns with gaps fit).
+          final stacked =
+              constraints.maxWidth < 285 || textScale > 1.35;
+          if (stacked) {
+            return Column(
+              children: [
+                stackedRow('مستحق التحصيل', s['outstanding']),
+                const Divider(height: 17, color: Colors.white24),
+                stackedRow('تم تحصيله', s['collected']),
+                const Divider(height: 17, color: Colors.white24),
+                stackedRow('متأخر', s['overdue']),
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              cell('مستحق التحصيل', s['outstanding']),
+              const SizedBox(width: 10),
+              divider,
+              const SizedBox(width: 10),
+              cell('تم تحصيله', s['collected']),
+              const SizedBox(width: 10),
+              divider,
+              const SizedBox(width: 10),
+              cell('متأخر', s['overdue']),
+            ],
+          );
+        },
       ),
     );
   }

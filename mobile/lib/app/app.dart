@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/auth_state.dart';
+import '../data/push_service.dart';
 import 'router.dart';
 import 'theme.dart';
 
@@ -16,6 +18,17 @@ class MarsoudApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // MARSOUD-PUSH-COMPLETE-01 — Push follows the SESSION, not
+    // the login screen: restored session, fresh login and terms
+    // re-accept all activate; session clear (logout/401) revokes.
+    ref.listen(authProvider, (previous, next) {
+      final session = next.valueOrNull;
+      if (session != null) {
+        ref.read(pushServiceProvider).activate(session.user.id);
+      } else if (previous?.valueOrNull != null) {
+        ref.read(pushServiceProvider).onLogout();
+      }
+    });
     final router = ref.watch(routerProvider);
     return MaterialApp.router(
       title: 'مرصود',

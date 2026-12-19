@@ -740,6 +740,7 @@ def approve_leave_request(req, *, reviewer_id, review_note=None):
     if review_note:
         req.review_note = review_note
     db.session.commit()
+    _notify_leave_decision(req, approved=True)
     return req, created
 
 
@@ -752,6 +753,7 @@ def reject_leave_request(req, *, reviewer_id, review_note=None):
     req.reviewed_at = datetime.utcnow()
     req.review_note = (review_note or None)
     db.session.commit()
+    _notify_leave_decision(req, approved=False)
     return req
 
 
@@ -789,3 +791,29 @@ def cancel_leave_request(req, *, reviewer_id, review_note=None):
         req.review_note = review_note
     db.session.commit()
     return req
+
+
+def _notify_leave_decision(req, *, approved):
+    """MARSOUD-PUSH-COMPLETE-01 — the employee finally hears the
+    leave decision (bell + push), not just the approver."""
+    try:
+        emp = req.employee
+        if not emp or not emp.user_id:
+            return
+        from app.services.opsflow_extras import notify
+        notify(
+            emp.user_id, company_id=req.company_id,
+            kind="APPROVAL_DECIDED",
+            title=("تمت الموافقة على إجازتك" if approved
+                   else "تم رفض طلب إجازتك"),
+            body=(f"من {req.start_date} إلى {req.end_date}"
+                  + (f" — {req.review_note}" if req.review_note
+                     else "")),
+            link_url="/my/leave-requests",
+            dedupe_key=f"leave-decision:{req.id}:{emp.user_id}:"
+                       f"{'approved' if approved else 'rejected'}",
+        )
+    except Exception:
+        import logging
+        logging.getLogger("ledgeros.leave").exception(
+            "leave decision notify failed")

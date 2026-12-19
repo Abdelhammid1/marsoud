@@ -25,94 +25,178 @@ from app.models import (
 from app.models.user import user_companies
 
 
-# MARSOUD-MOBILE-TKT-05 (2026-08-18) — which NotificationKinds
-# fire an FCM push (in addition to always writing the in-app
-# row). User picked "All employee-visible events" — every kind
-# an employee would care about on their phone. Owner-only /
-# platform-cron kinds (VENDOR_BILL_OVERDUE, QUOTA_THRESHOLD)
-# stay in-app-only so a 3am overdue-bill flip doesn't wake
-# every owner up.
-_PUSH_ENABLED_KINDS = frozenset({
-    "TASK_ASSIGNED",
-    "TASK_STATUS_CHANGED",
-    "TASK_COMMENT",
-    "TASK_UPDATED",
-    "TASK_DEADLINE_24H",
-    "PROJECT_DELIVERED",
-    "PROJECT_FEEDBACK_REQUESTED",
-    "PROJECT_FEEDBACK_SUBMITTED",
-    "LEAD_STATUS_CHANGED",
-    "MEETING_REMINDER",
-    "DIGEST_DRAFT_READY",
-    "EMPLOYEE_REPORT_SUBMITTED",
-    "MENTION",
-    "BROADCAST",
-    "NEW_LEAD",
-    "LEAD_REMINDER",
-    "LEAD_ESCALATION",
-    # MARSOUD-WHATSAPP-REPORTS-01 (batch 6) — mobile push with a
-    # deep link straight to the conversation (/whatsapp/<id>):
-    # new inbound message, SLA breach-risk warning, catalog order,
-    # number-quality alert, smart-reply handoff.
-    "WHATSAPP_MESSAGE",
-    "WHATSAPP_QUALITY",
-    "WHATSAPP_AI",
-})
+# MARSOUD-PUSH-COMPLETE-01 (Abdelhamid 2026-12-19) — EVERY
+# notification kind pushes now. The old allow-list silently kept
+# approvals/support/finance in-app-only while five sources
+# bypassed this entry entirely (2026-12-19 audit §0/§7). Control
+# moved to where it belongs: user/company/platform preferences
+# with per-category switches (services/push_notifications.py) —
+# a user who does not want 3am finance alerts mutes "finance",
+# the system no longer decides for everyone. Unknown future
+# kinds push too (category "system", mutable).
+_PUSH_ENABLED_KINDS = frozenset(k.value for k in NotificationKind)
 
 
 def _kind_key(kind):
     return kind.value if hasattr(kind, "value") else str(kind or "")
 
 
-# ─── Notifications ──────────────────────────────────────────────────────
-def notify(user_id, *, company_id, kind, title, body=None, link_url=None):
-    """Insert a notification row. Commits the session (callers can rely on it
-    being persisted independent of their own commit).
+# ─── Notifications: THE single entry point ─────────────────────
+# Every source (tasks, mentions, digests, broadcasts, contracts,
+# approvals, leads, WhatsApp, finance, HR, support, security…)
+# MUST come through notify()/emit_notification(). Direct
+# Notification(...) inserts elsewhere are a bug: they skip push,
+# dedup and the delivery log. audit_push_complete guards this.
+_AUTO_DEDUP_WINDOW_SECONDS = 60
 
-    `kind` should be a NotificationKind value (or a free-form string for
-    forward-compat).
 
-    MARSOUD-MOBILE-TKT-05 (2026-08-18) — also fires an FCM push
-    to every active device of `user_id` when the kind is on the
-    push-allow list. Push is best-effort — a Firebase outage or
-    a missing service-account file MUST NOT block the in-app
-    notification (which is the load-bearing record). See
-    `app/services/fcm.py` for the send path.
+def _dedup_lookup(user_id, company_id, dedup_key, window_seconds):
+    q = Notification.query.filter_by(
+        user_id=user_id, company_id=company_id, dedup_key=dedup_key)
+    if window_seconds:
+        q = q.filter(Notification.created_at >=
+                     datetime.utcnow()
+                     - timedelta(seconds=window_seconds))
+    return q.order_by(Notification.id.desc()).first()
+
+
+def emit_notification(user_id, *, company_id, kind, title,
+                      body=None, link_url=None, dedupe_key=None,
+                      dedupe_window_seconds=None, commit=True,
+                      push=True):
+    """Write the in-app row and dispatch Push. Returns the row
+    (the EXISTING row on a dedup hit — no second bell, no second
+    push).
+
+    commit=False keeps the caller's transaction intact (task /
+    mention / contract flows that commit later): the row is
+    flushed and push dispatch is registered on after_commit, so
+    a caller rollback also rolls back the push. commit=True is
+    the historic notify() behaviour.
     """
+    import hashlib
+    kind_key = _kind_key(kind)
+    if dedupe_key:
+        key = str(dedupe_key)[:200]
+        window = dedupe_window_seconds  # None = forever
+    else:
+        raw = "|".join([str(user_id), str(company_id), kind_key,
+                        title or "", body or "", link_url or ""])
+        key = "auto:" + hashlib.sha256(
+            raw.encode("utf-8")).hexdigest()[:40]
+        window = _AUTO_DEDUP_WINDOW_SECONDS
+    try:
+        existing = _dedup_lookup(user_id, company_id, key, window)
+    except Exception:
+        existing = None  # pre-migration DB: never block the bell
+    if existing is not None:
+        return existing
     n = Notification(
-        company_id=company_id, user_id=user_id,
-        kind=_kind_key(kind),
-        title=title, body=body, link_url=link_url,
+        company_id=company_id, user_id=user_id, kind=kind_key,
+        title=title, body=body, link_url=link_url, dedup_key=key,
     )
     db.session.add(n)
-    db.session.commit()
-
-    kind_key = _kind_key(kind)
-    if kind_key in _PUSH_ENABLED_KINDS:
-        try:
-            from app.services.fcm import push_to_user
-            push_to_user(
-                user_id,
-                title=title, body=body, link_url=link_url,
-                kind=kind_key,
-                data_extras={"notification_id": n.id,
-                              "company_id": company_id},
-            )
-        except Exception:
-            # Absolutely never let a push failure roll back the
-            # in-app notification the caller relies on.
-            import logging as _l
-            _l.getLogger("marsoud.fcm").exception(
-                "push_to_user failed (user=%s kind=%s)",
-                user_id, kind_key)
+    db.session.flush()
+    if not push:
+        if commit:
+            db.session.commit()
+        return n
+    if commit:
+        db.session.commit()
+        _dispatch_push_safe(n.id)
+    else:
+        _register_after_commit_push(n.id)
     return n
+
+
+def _dispatch_push_safe(notification_id):
+    try:
+        from app.services.push_notifications import dispatch_push
+        return dispatch_push(notification_id)
+    except Exception:
+        import logging as _l
+        _l.getLogger("marsoud.push").exception(
+            "push dispatch failed notif=%s", notification_id)
+        return None
+
+
+def _register_after_commit_push(notification_id):
+    """Queue the dispatch on the session's after_commit. The app
+    object is captured now because after_commit can fire outside
+    the original request context."""
+    try:
+        app = current_app._get_current_object()
+    except Exception:
+        app = None
+    pending = db.session.info.setdefault("marsoud_pending_push", [])
+    pending.append((notification_id, app))
+    _install_after_commit_hook()
+
+
+_AFTER_COMMIT_HOOK_INSTALLED = False
+
+
+def _install_after_commit_hook():
+    global _AFTER_COMMIT_HOOK_INSTALLED
+    if _AFTER_COMMIT_HOOK_INSTALLED:
+        return
+    _AFTER_COMMIT_HOOK_INSTALLED = True
+    from sqlalchemy.orm import Session
+
+    @event.listens_for(Session, "after_commit")
+    def _flush_pending_push(session):
+        pending = session.info.pop("marsoud_pending_push", [])
+        for notification_id, app in pending:
+            try:
+                if app is not None:
+                    with app.app_context():
+                        _dispatch_push_safe(notification_id)
+                else:
+                    _dispatch_push_safe(notification_id)
+            except Exception:
+                import logging as _l
+                _l.getLogger("marsoud.push").exception(
+                    "after-commit push failed notif=%s",
+                    notification_id)
+
+    @event.listens_for(Session, "after_soft_rollback")
+    def _drop_pending_push(session, previous_transaction):
+        session.info.pop("marsoud_pending_push", None)
+
+
+def notify(user_id, *, company_id, kind, title, body=None,
+           link_url=None, dedupe_key=None,
+           dedupe_window_seconds=None):
+    """Historic central entry — commits, then pushes via the
+    background queue (sync fallback). See emit_notification."""
+    return emit_notification(
+        user_id, company_id=company_id, kind=kind, title=title,
+        body=body, link_url=link_url, dedupe_key=dedupe_key,
+        dedupe_window_seconds=dedupe_window_seconds, commit=True)
 
 
 def notify_users(user_ids, **kwargs):
     out = []
-    for uid in set(user_ids):
-        if uid:
-            out.append(notify(uid, **kwargs))
+    for uid in sorted({u for u in user_ids if u}):
+        out.append(notify(uid, **kwargs))
+    return out
+
+
+def notify_roles(company_id, roles, **kwargs):
+    """Notify every member of a company holding one of `roles`
+    (finance/HR/manager alerts). Dedup is per recipient via the
+    caller's dedupe_key template containing {uid} if present."""
+    rows = db.session.execute(
+        user_companies.select().where(
+            user_companies.c.company_id == company_id,
+            user_companies.c.role.in_(tuple(roles)))).fetchall()
+    out = []
+    for uid in sorted({r.user_id for r in rows}):
+        kw = dict(kwargs)
+        if kw.get("dedupe_key"):
+            kw["dedupe_key"] = kw["dedupe_key"].replace(
+                "{uid}", str(uid))
+        out.append(notify(uid, company_id=company_id, **kw))
     return out
 
 
@@ -424,6 +508,19 @@ def auto_request_feedback_on_delivery(project):
         changed_by_id=None, note="تلقائي: طلب ملاحظات العميل بعد التسليم",
     ))
     db.session.commit()
+    # MARSOUD-PUSH-COMPLETE-01 — PROJECT_DELIVERED had a kind and
+    # a push slot but no source; the manager hears about delivery.
+    if project.manager_id:
+        notify(
+            project.manager_id, company_id=project.company_id,
+            kind=NotificationKind.PROJECT_DELIVERED,
+            title=f"تم تسليم مشروع: {project.name}",
+            body="المشروع انتقل لمرحلة ملاحظات العميل.",
+            link_url=f"/projects/{encode_id(project.id)}",
+            dedupe_key=f"project-delivered:{project.id}:"
+                       f"{project.manager_id}",
+            dedupe_window_seconds=86400,
+        )
     # Notify any client user linked to this customer
     client_users = User.query.filter_by(
         linked_customer_id=project.customer_id, is_active=True,

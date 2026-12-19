@@ -323,8 +323,11 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: ModuleCard(
                       icon: Icons.currency_exchange_outlined,
+                      // MARSOUD-MOBILE-TRIAL2-20261219 — the
+                      // amount already carries the short currency
+                      // label; no full-name prefix repeating it.
                       title:
-                          '${currencyNameAr(row['currency'])}: فواتير ${_money(row['invoices_total'], row['currency'])}',
+                          'فواتير ${_money(row['invoices_total'], row['currency'])}',
                       subtitle:
                           'المحصّل ${_money(row['collected_total'], row['currency'])}'
                           ' (${row['collected_count'] ?? 0} دفعة) · '

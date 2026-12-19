@@ -257,16 +257,28 @@ class _HomeShellState extends ConsumerState<HomeShell>
     // deep-link from a push tap. Notifier gets set by
     // PushService when the user opens the app from a push;
     // navigate then clear.
+    // MARSOUD-PUSH-COMPLETE-01 — fireImmediately so a link set
+    // before the shell existed (terminated tap, biometric lock)
+    // is still consumed; switch to the owning company first so
+    // EVERY detail screen opens in the right tenant.
     ref.listen<String?>(pendingDeepLinkProvider, (previous, next) {
       if (next != null && next.isNotEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (context.mounted) {
-            context.go(next);
-            ref.read(pendingDeepLinkProvider.notifier).state = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (!context.mounted) return;
+          ref.read(pendingDeepLinkProvider.notifier).state = null;
+          final cid = int.tryParse(
+              Uri.tryParse(next)?.queryParameters['company_id'] ?? '');
+          final session = ref.read(authProvider).valueOrNull;
+          if (cid != null &&
+              session != null &&
+              session.activeCompanyId != cid &&
+              session.companies.any((c) => c.id == cid)) {
+            await ref.read(authProvider.notifier).switchCompany(cid);
           }
+          if (context.mounted) context.go(next);
         });
       }
-    });
+    }, fireImmediately: true);
     final currentPath = GoRouterState.of(context).matchedLocation;
     if (_lastPath != currentPath) {
       _lastPath = currentPath;

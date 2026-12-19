@@ -404,3 +404,40 @@ def sync_all_calendar_integrations() -> dict:
     for cfg in rows:
         out[cfg.company_id] = sync_company_calendar(cfg)
     return out
+
+
+def process_meeting_reminders(now=None):
+    """MARSOUD-PUSH-COMPLETE-01 — general calendar meeting
+    reminders (bell + push to the event creator). Fires once per
+    event when starts_at enters the reminder window
+    (reminder_minutes_before, default 60); central dedup key
+    makes repeated cron ticks safe. Events already started are
+    skipped — a late reminder is noise."""
+    from datetime import timedelta
+    from app.models import CalendarEvent
+    from app.services.opsflow_extras import notify
+    now = now or datetime.utcnow()
+    horizon = now + timedelta(days=1)
+    events = (CalendarEvent.query
+              .filter(CalendarEvent.is_deleted.is_(False),
+                      CalendarEvent.created_by_id.isnot(None),
+                      CalendarEvent.starts_at > now,
+                      CalendarEvent.starts_at <= horizon)
+              .all())
+    sent = 0
+    for ev in events:
+        minutes = ev.reminder_minutes_before or 60
+        if ev.starts_at - timedelta(minutes=minutes) > now:
+            continue
+        notify(
+            ev.created_by_id, company_id=ev.company_id,
+            kind="MEETING_REMINDER",
+            title=f"اجتماع قادم: {ev.title}",
+            body=(f"يبدأ {ev.starts_at.strftime('%Y-%m-%d %H:%M')}"
+                  + (f" — {ev.location}" if ev.location else "")),
+            link_url="/calendar",
+            dedupe_key=(f"meeting-reminder:{ev.id}:"
+                        f"{ev.starts_at.isoformat()}:"
+                        f"{ev.created_by_id}"))
+        sent += 1
+    return {"meeting_reminders": sent}

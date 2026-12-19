@@ -29,6 +29,7 @@ import '../features/leads/leads_screen.dart';
 import '../features/meetings/meetings_screen.dart';
 import '../features/my_account/my_account_screen.dart';
 import '../features/notifications/notifications_screen.dart';
+import '../features/notifications/push_preferences_screen.dart';
 import '../features/projects/project_detail_screen.dart';
 import '../features/projects/projects_screen.dart';
 import '../features/reports/reports_screen.dart';
@@ -237,6 +238,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
           path: '/notifications',
           builder: (_, __) => HomeShell(child: const NotificationsScreen())),
+      GoRoute(
+          path: '/push-preferences',
+          builder: (_, __) =>
+              HomeShell(child: const PushPreferencesScreen())),
       GoRoute(
           path: '/daily-reports',
           builder: (_, __) => HomeShell(child: const DailyReportsScreen())),

@@ -293,9 +293,20 @@ Set<String> surfacesForPush(String? kind, String? link) {
   if (k.contains('SUPPORT') || l.startsWith('/support')) {
     out.add(Surface.support);
   }
-  if (k.contains('DAILY') || l.startsWith('/daily')) {
+  if (k.contains('DAILY') ||
+      k.contains('REPORT') ||
+      l.startsWith('/daily')) {
     out.add(Surface.dailyReports);
   }
+  // MARSOUD-PUSH-COMPLETE-01 — new/expanded push sources.
+  if (k.contains('ATTENDANCE') || l.startsWith('/attendance')) {
+    out.add(Surface.attendance);
+  }
+  if (l.startsWith('/custody')) out.add(Surface.custody);
+  if (k.contains('PROJECT') || l.startsWith('/projects')) {
+    out.add(Surface.projects);
+  }
+  if (k.contains('MENTION')) out.add(Surface.tasks);
   return out;
 }
 

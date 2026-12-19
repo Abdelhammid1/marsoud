@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/env.dart';
+import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../data/auth_repository.dart';
 import '../../data/auth_state.dart';
@@ -230,249 +231,327 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
+  // MARSOUD-MOBILE-TRIAL2-20261219 — one input style for both
+  // fields: comfortable height, clear focus ring, no overflow
+  // with enlarged system text.
+  InputDecoration _fieldDecoration({
+    String? hintText,
+    required IconData icon,
+    Widget? suffixIcon,
+  }) {
+    OutlineInputBorder border(Color color, [double width = 1]) =>
+        OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: color, width: width),
+        );
+    return InputDecoration(
+      hintText: hintText,
+      hintStyle:
+          const TextStyle(fontSize: 13, color: BrandColors.slate400),
+      prefixIcon: Icon(icon, size: 20, color: BrandColors.slate500),
+      suffixIcon: suffixIcon,
+      filled: true,
+      fillColor: BrandColors.slate50,
+      contentPadding:
+          const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      border: border(BrandColors.slate200),
+      enabledBorder: border(BrandColors.slate200),
+      focusedBorder: border(BrandColors.emerald500, 1.5),
+    );
+  }
+
+  Widget _fieldLabel(String text) => Text(
+        text,
+        style: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          color: BrandColors.navy900,
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: Colors.white,
+        // MARSOUD-MOBILE-TRIAL2-20261219 — login rebuilt to sit
+        // centred and calm on any phone: soft Marsoud ground,
+        // one white card capped at a readable width, vertically
+        // centred when it fits and scrollable when the keyboard
+        // or enlarged text needs the room. No welcome line.
+        backgroundColor: const Color(0xFFF6FAF8),
         body: SafeArea(
-          child: SingleChildScrollView(
-            keyboardDismissBehavior:
-                ScrollViewKeyboardDismissBehavior.onDrag,
-            padding:
-                const EdgeInsets.symmetric(horizontal: 24.0, vertical: 20),
-            // ب6 — one AutofillGroup so the OS offers the saved
-            // email+password pair together. Credentials are never
-            // drafted locally.
-            child: AutofillGroup(
-              child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: 20),
-                // Real Marsoud logo asset (not the Stitch shield).
-                // MARSOUD-MOBILE-TRIAL-20261219 — logo centred.
-                Align(
-                  alignment: Alignment.center,
-                  child: Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFECFDF5),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFD1FAE5)),
-                    ),
-                    alignment: Alignment.center,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Image.asset(
-                        'assets/images/logo.png',
-                        width: 42,
-                        height: 42,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, __, ___) => const Text(
-                          'م',
-                          style: TextStyle(
-                            color: Color(0xFF047857),
-                            fontSize: 28,
-                            fontWeight: FontWeight.w900,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 360;
+              final pagePadding = narrow ? 16.0 : 24.0;
+              return SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                child: ConstrainedBox(
+                  constraints:
+                      BoxConstraints(minHeight: constraints.maxHeight),
+                  child: Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                          horizontal: pagePadding, vertical: 24),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 430),
+                        // ب6 — one AutofillGroup so the OS offers
+                        // the saved email+password pair together.
+                        // Credentials are never drafted locally.
+                        child: AutofillGroup(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment:
+                                CrossAxisAlignment.stretch,
+                            children: [
+                              Container(
+                                padding: EdgeInsets.symmetric(
+                                    horizontal: narrow ? 20 : 28,
+                                    vertical: 28),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius:
+                                      BorderRadius.circular(24),
+                                  border: Border.all(
+                                      color: BrandColors.slate200),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: BrandColors.navy900
+                                          .withValues(alpha: 0.06),
+                                      blurRadius: 24,
+                                      offset: const Offset(0, 8),
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    // Real Marsoud logo, centred,
+                                    // green mark on a light plate
+                                    // so it stays clearly visible.
+                                    Align(
+                                      alignment: Alignment.center,
+                                      child: Container(
+                                        width: 76,
+                                        height: 76,
+                                        decoration: BoxDecoration(
+                                          color: BrandColors.emerald50,
+                                          borderRadius:
+                                              BorderRadius.circular(20),
+                                          border: Border.all(
+                                              color:
+                                                  BrandColors.emerald100),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: Image.asset(
+                                          'assets/images/logo.png',
+                                          width: 54,
+                                          height: 54,
+                                          fit: BoxFit.contain,
+                                          errorBuilder:
+                                              (_, __, ___) => const Text(
+                                            'م',
+                                            style: TextStyle(
+                                              color:
+                                                  BrandColors.emerald600,
+                                              fontSize: 34,
+                                              fontWeight: FontWeight.w900,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    const Text(
+                                      'مرصود',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.w900,
+                                        color: BrandColors.navy900,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    const Text(
+                                      'تسجيل الدخول',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        color: BrandColors.slate500,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 26),
+                                    if (_error != null) ...[
+                                      Container(
+                                        padding:
+                                            const EdgeInsets.all(14),
+                                        decoration: BoxDecoration(
+                                          color:
+                                              const Color(0xFFFEE2E2),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          border: Border.all(
+                                              color:
+                                                  const Color(0xFFFECACA)),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            const Icon(
+                                                Icons.error_outline,
+                                                color: BrandColors.red500,
+                                                size: 20),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Text(
+                                                _error!,
+                                                style: const TextStyle(
+                                                  color:
+                                                      BrandColors.red700,
+                                                  fontWeight:
+                                                      FontWeight.w600,
+                                                  fontSize: 13,
+                                                  height: 1.5,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(height: 20),
+                                    ],
+                                    _fieldLabel('البريد الإلكتروني'),
+                                    const SizedBox(height: 8),
+                                    Directionality(
+                                      textDirection: TextDirection.ltr,
+                                      child: TextFormField(
+                                        controller: _emailCtrl,
+                                        keyboardType:
+                                            TextInputType.emailAddress,
+                                        autofillHints: const [
+                                          AutofillHints.email
+                                        ],
+                                        textInputAction:
+                                            TextInputAction.next,
+                                        textAlign: TextAlign.left,
+                                        style:
+                                            const TextStyle(fontSize: 14),
+                                        decoration: _fieldDecoration(
+                                          hintText: 'you@company.com',
+                                          icon: Icons
+                                              .alternate_email_rounded,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 18),
+                                    _fieldLabel('كلمة المرور'),
+                                    const SizedBox(height: 8),
+                                    TextFormField(
+                                      controller: _passCtrl,
+                                      obscureText: !_showPassword,
+                                      autofillHints: const [
+                                        AutofillHints.password
+                                      ],
+                                      textInputAction:
+                                          TextInputAction.done,
+                                      onFieldSubmitted: (_) => _submit(),
+                                      style:
+                                          const TextStyle(fontSize: 14),
+                                      decoration: _fieldDecoration(
+                                        icon: Icons.lock_outline_rounded,
+                                        suffixIcon: IconButton(
+                                          icon: Icon(
+                                              _showPassword
+                                                  ? Icons
+                                                      .visibility_off_outlined
+                                                  : Icons
+                                                      .visibility_outlined,
+                                              size: 20,
+                                              color:
+                                                  BrandColors.slate500),
+                                          onPressed: () => setState(() =>
+                                              _showPassword =
+                                                  !_showPassword),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: TextButton(
+                                        onPressed: _submitting
+                                            ? null
+                                            : _openForgotPasswordSheet,
+                                        child: const Text(
+                                          'نسيت كلمة السر؟',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: BrandColors.emerald600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    ElevatedButton(
+                                      onPressed:
+                                          _submitting ? null : _submit,
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor:
+                                            BrandColors.emerald600,
+                                        disabledBackgroundColor:
+                                            BrandColors.slate400,
+                                        minimumSize:
+                                            const Size.fromHeight(52),
+                                        shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(14)),
+                                      ),
+                                      child: _submitting
+                                          ? const SizedBox(
+                                              height: 22,
+                                              width: 22,
+                                              child:
+                                                  CircularProgressIndicator(
+                                                strokeWidth: 2.5,
+                                                valueColor:
+                                                    AlwaysStoppedAnimation<
+                                                        Color>(Colors.white),
+                                              ),
+                                            )
+                                          : const Text(
+                                              'تسجيل الدخول',
+                                              style: TextStyle(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w700,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 20),
+                              const Text(
+                                'نظام إدارة أعمال متكامل للشركات',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: BrandColors.slate400,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 24),
-                const Text(
-                  'تسجيل الدخول',
-                  style: TextStyle(                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF0A2540),
-                  ),
-                ),
-                const SizedBox(height: 32),
-
-                // Inline error surface
-                if (_error != null) ...[
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFEE2E2),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFFECACA)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.error_outline,
-                            color: Color(0xFFDC2626), size: 20),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            _error!,
-                            style: const TextStyle(                              color: Color(0xFFDC2626),
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13,
-                              height: 1.5,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                ],
-
-                // Email
-                const Text(
-                  'البريد الإلكتروني',
-                  style: TextStyle(                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF0A2540),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: TextFormField(
-                    controller: _emailCtrl,
-                    keyboardType: TextInputType.emailAddress,
-                    autofillHints: const [AutofillHints.email],
-                    textInputAction: TextInputAction.next,
-                    textAlign: TextAlign.left,
-                    style: const TextStyle(
-                        fontSize: 14),
-                    decoration: InputDecoration(
-                      hintText: 'you@company.com',
-                      hintStyle: const TextStyle(                          fontSize: 13,
-                          color: Color(0xFF94A3B8)),
-                      prefixIcon: const Icon(
-                          Icons.alternate_email_rounded,
-                          size: 20,
-                          color: Color(0xFF64748B)),
-                      filled: true,
-                      fillColor: const Color(0xFFF8FAFC),
-                      border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(
-                              color: Color(0xFFE2E8F0))),
-                      enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(
-                              color: Color(0xFFE2E8F0))),
-                      focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(
-                              color: Color(0xFF059669), width: 1.5)),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-
-                // Password
-                const Text(
-                  'كلمة المرور',
-                  style: TextStyle(                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF0A2540),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _passCtrl,
-                  obscureText: !_showPassword,
-                  autofillHints: const [AutofillHints.password],
-                  textInputAction: TextInputAction.done,
-                  onFieldSubmitted: (_) => _submit(),
-                  style: const TextStyle(
-                      fontSize: 14),
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.lock_outline_rounded,
-                        size: 20, color: Color(0xFF64748B)),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                          _showPassword
-                              ? Icons.visibility_off_outlined
-                              : Icons.visibility_outlined,
-                          size: 20,
-                          color: const Color(0xFF64748B)),
-                      onPressed: () => setState(
-                          () => _showPassword = !_showPassword),
-                    ),
-                    filled: true,
-                    fillColor: const Color(0xFFF8FAFC),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide:
-                            const BorderSide(color: Color(0xFFE2E8F0))),
-                    enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide:
-                            const BorderSide(color: Color(0xFFE2E8F0))),
-                    focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(
-                            color: Color(0xFF059669), width: 1.5)),
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    onPressed:
-                        _submitting ? null : _openForgotPasswordSheet,
-                    child: const Text(
-                      'نسيت كلمة السر؟',
-                      style: TextStyle(                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF059669),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // Submit
-                ElevatedButton(
-                  onPressed: _submitting ? null : _submit,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF059669),
-                    disabledBackgroundColor: const Color(0xFF94A3B8),
-                    minimumSize: const Size.fromHeight(50),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: _submitting
-                      ? const SizedBox(
-                          height: 22,
-                          width: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.5,
-                            valueColor:
-                                AlwaysStoppedAnimation<Color>(Colors.white),
-                          ),
-                        )
-                      : const Text(
-                          'تسجيل الدخول',
-                          style: TextStyle(                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                ),
-
-                const SizedBox(height: 24),
-                const Center(
-                  child: Text(
-                    'نظام إدارة أعمال متكامل للشركات',
-                    style: TextStyle(                      color: Color(0xFF94A3B8),
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-              ],
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),

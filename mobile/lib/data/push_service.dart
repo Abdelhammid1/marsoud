@@ -1,24 +1,33 @@
-// MARSOUD-MOBILE-TKT-05 (2026-08-18) — Firebase Cloud Messaging
-// setup for the Marsoud employee app.
+// MARSOUD-PUSH-COMPLETE-01 (Abdelhamid 2026-12-19) — Firebase
+// Cloud Messaging for the Marsoud app, completed end to end.
 //
-// Responsibilities:
-//   1. Initialize FirebaseApp on app boot (called from main()).
-//   2. Request notification permission on iOS (Android auto-
-//      grants for API < 33; API ≥ 33 needs POST_NOTIFICATIONS
-//      which we ask for on first push-token registration).
-//   3. Register the current FCM token with the backend
-//      (`POST /api/v1/my/push-tokens`) after the user logs in.
-//   4. Handle onTokenRefresh — re-POST the new token so the
-//      backend never sends to a stale token.
-//   5. Show a foreground notification banner via
-//      flutter_local_notifications (FCM does NOT auto-display
-//      foreground notifications on Android).
-//   6. Handle the tap-to-open payload: parse `data.link_url`
-//      and route to the corresponding screen.
+// What changed vs the partial version (2026-12-19 audit):
+//  · Push activates whenever a session exists — restored session,
+//    fresh login, terms re-accept — via an auth-state watcher in
+//    app.dart calling activate(userId). Login screen alone no
+//    longer owns it, so terminated/background taps work for the
+//    normal "open the app" session too.
+//  · getInitialMessage + local-notification launch details are
+//    read on activation; the pending deep link survives the
+//    biometric lock and company-switches before navigating.
+//  · Android channel marsoud_default is high-importance WITH
+//    sound + vibration + brand colour/icon; the server sends the
+//    same channel_id, so background/terminated notifications are
+//    heads-up with sound, not FCM's default channel.
+//  · iOS foreground: system presentation alert is OFF and the
+//    local banner is the single banner (sound+badge on it) — no
+//    more double banner. Badge count comes from the server.
+//  · Permission result is tracked (pushPermissionProvider) and
+//    shown in settings with a path to system settings; a denied
+//    permission no longer fails silently.
+//  · Tap marks the notification read server-side.
+//  · Logout / forced 401 cancels listeners and deletes the FCM
+//    token on this device; the server also deactivates the same
+//    token for any other user on registration (shared device).
 //
-// Everything here is best-effort — a Firebase misconfiguration
-// or a permission denial must NEVER crash the app or block the
-// login flow. Every method catches broadly and logs.
+// Everything is best-effort: missing google-services.json /
+// GoogleService-Info.plist (trial builds) must never crash the
+// app — firebaseReadyProvider reports it for the settings UI.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -26,6 +35,7 @@ import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'dart:ui' show Color;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -33,41 +43,39 @@ import 'api_client.dart';
 import 'auth_state.dart';
 import 'realtime.dart';
 
-/// MARSOUD-MOBILE-SHIP-READY-01 (audit finding C2) — top-level
-/// background handler. Fires when the app is killed / backgrounded
-/// AND the incoming message is data-only (or Android delivered via
-/// a data path). Must be a top-level function (not a closure) and
-/// annotated `@pragma('vm:entry-point')` so tree-shaking + AOT
-/// don't strip it. Without this registered, data-only pushes
-/// arriving in the background never surface in the tray.
+const pushChannelId = 'marsoud_default';
+const _brandColor = Color(0xFF159B54);
+
+/// Top-level background handler (data-only messages). Notification
+/// payloads are displayed by the OS on the marsoud_default
+/// channel; data-only ones get a local banner here.
 @pragma('vm:entry-point')
-Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+Future<void> _firebaseMessagingBackgroundHandler(
+    RemoteMessage message) async {
   try {
     await Firebase.initializeApp();
   } catch (_) {}
-  if (kDebugMode) {
-    debugPrint('[fcm-bg] ${message.messageId} data=${message.data}');
-  }
-  // Best-effort: pop a local notification for data-only messages.
-  // FCM's own `notification` payload is auto-displayed by the OS
-  // when the app is backgrounded, so we only synthesize one when
-  // there isn't a notification block.
   if (message.notification == null && message.data.isNotEmpty) {
     try {
       final plugin = FlutterLocalNotificationsPlugin();
-      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-      const initSettings = InitializationSettings(android: androidInit);
-      await plugin.initialize(initSettings);
-      final title = (message.data['title'] as String?) ?? 'مرصود';
-      final body = (message.data['body'] as String?) ?? '';
+      const androidInit =
+          AndroidInitializationSettings('@drawable/ic_stat_marsoud');
+      await plugin.initialize(
+          const InitializationSettings(android: androidInit));
       await plugin.show(
-        message.messageId.hashCode,
-        title, body,
+        (message.messageId ?? message.hashCode.toString()).hashCode,
+        (message.data['title'] as String?) ?? 'مرصود',
+        (message.data['body'] as String?) ?? '',
         NotificationDetails(
           android: AndroidNotificationDetails(
-            _androidChannel.id, _androidChannel.name,
-            channelDescription: _androidChannel.description,
-            importance: Importance.high, priority: Priority.high,
+            pushChannelId, 'إشعارات مرصود',
+            channelDescription: 'الإشعارات القادمة من تطبيق مرصود',
+            importance: Importance.high,
+            priority: Priority.high,
+            icon: '@drawable/ic_stat_marsoud',
+            color: _brandColor,
+            playSound: true,
+            enableVibration: true,
           ),
         ),
         payload: jsonEncode(message.data),
@@ -76,40 +84,40 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   }
 }
 
+bool _firebaseReady = false;
 
-/// Called ONCE from `main()` before `runApp()`. Silently no-ops
-/// on any failure so the app still starts on a device where
-/// Firebase isn't configured yet (dev build, missing
-/// google-services.json).
+/// Called once from main() after the first frame.
 Future<void> initializeFirebase() async {
   try {
     if (Firebase.apps.isEmpty) {
       await Firebase.initializeApp();
     }
-    // MARSOUD-MOBILE-SHIP-READY-01 (C2) — register the top-level
-    // background handler AFTER Firebase.initializeApp completes.
-    // Wrapped so a Firebase misconfig doesn't stop the app.
+    _firebaseReady = true;
     try {
       FirebaseMessaging.onBackgroundMessage(
           _firebaseMessagingBackgroundHandler);
     } catch (_) {}
   } catch (e) {
-    if (kDebugMode) {
-      debugPrint('[fcm] initializeApp failed: $e');
-    }
+    _firebaseReady = false;
+    if (kDebugMode) debugPrint('[fcm] initializeApp failed: $e');
   }
 }
 
-/// Local notifications plugin — needed to actually pop a
-/// notification while the app is FOREGROUND on Android. FCM
-/// only auto-displays when the app is backgrounded.
 final _local = FlutterLocalNotificationsPlugin();
 const _androidChannel = AndroidNotificationChannel(
-  'marsoud_default',
+  pushChannelId,
   'إشعارات مرصود',
   description: 'الإشعارات القادمة من تطبيق مرصود',
   importance: Importance.high,
+  playSound: true,
+  enableVibration: true,
+  enableLights: true,
+  ledColor: _brandColor,
 );
+
+/// 'granted' | 'denied' | 'not_determined' | 'unknown'
+final pushPermissionProvider = StateProvider<String>((_) => 'unknown');
+final firebaseReadyProvider = StateProvider<bool>((_) => false);
 
 class PushService {
   final ApiClient _api;
@@ -117,28 +125,42 @@ class PushService {
   StreamSubscription<String>? _tokenSub;
   StreamSubscription<RemoteMessage>? _messageSub;
   StreamSubscription<RemoteMessage>? _openedSub;
+  int? _activeUserId;
+  bool _activating = false;
+  bool _initialMessageRead = false;
 
   PushService(this._api, this._ref);
 
-  /// Called from auth_state after a successful login. Requests
-  /// permission (iOS + Android 13+), fetches the current FCM
-  /// token, registers it with the backend, and installs the
-  /// listeners.
-  Future<void> onLogin() async {
+  /// Activate for a signed-in user. Idempotent per user; called
+  /// by the auth watcher on session restore AND fresh login.
+  Future<void> activate(int userId) async {
+    if (_activeUserId == userId || _activating) return;
+    _activating = true;
     try {
+      if (!_firebaseReady) {
+        await initializeFirebase();
+      }
+      _ref.read(firebaseReadyProvider.notifier).state = _firebaseReady;
+      if (!_firebaseReady) return;
       final fm = FirebaseMessaging.instance;
-      // iOS + Android 13+ permission prompt.
-      await fm.requestPermission(alert: true, badge: true, sound: true);
-      // Foreground notification presentation on iOS.
+      final settings = await fm.requestPermission(
+          alert: true, badge: true, sound: true, provisional: false);
+      _ref.read(pushPermissionProvider.notifier).state =
+          switch (settings.authorizationStatus) {
+        AuthorizationStatus.authorized ||
+        AuthorizationStatus.provisional =>
+          'granted',
+        AuthorizationStatus.denied => 'denied',
+        AuthorizationStatus.notDetermined => 'not_determined',
+      };
+      // iOS foreground: the local banner below is the ONE banner
+      // (with sound). System alert off prevents the double
+      // banner; badge still updates from the server count.
       await fm.setForegroundNotificationPresentationOptions(
-        alert: true, badge: true, sound: true,
+        alert: false, badge: true, sound: false,
       );
-      // Local notifications channel (Android).
       await _setupLocalNotifications();
 
-      // Register the current token — retry once on transient
-      // failure (fresh install may take a couple of seconds to
-      // provision the token).
       String? token;
       for (var i = 0; i < 3 && token == null; i++) {
         try {
@@ -151,48 +173,65 @@ class PushService {
       if (token != null && token.isNotEmpty) {
         await _registerToken(token);
       }
+      _activeUserId = userId;
 
-      // Listen for FCM token refresh — happens on app data
-      // clear, reinstall, or occasionally after long idle.
-      _tokenSub?.cancel();
+      await _tokenSub?.cancel();
       _tokenSub = fm.onTokenRefresh.listen((t) async {
         await _registerToken(t);
       });
-
-      // Foreground messages — pop a local banner.
-      _messageSub?.cancel();
+      await _messageSub?.cancel();
       _messageSub = FirebaseMessaging.onMessage.listen(_onMessage);
+      await _openedSub?.cancel();
+      _openedSub =
+          FirebaseMessaging.onMessageOpenedApp.listen(_handleOpened);
 
-      // Cold-start tap: getInitialMessage returns the message
-      // that opened the app when it was fully terminated.
-      final initial = await fm.getInitialMessage();
-      if (initial != null) {
-        _handleOpenedPayload(initial);
+      if (!_initialMessageRead) {
+        _initialMessageRead = true;
+        // Terminated-state tap (FCM notification).
+        final initial = await fm.getInitialMessage();
+        if (initial != null) _handleOpened(initial);
+        // Terminated-state tap (local banner).
+        try {
+          final launch =
+              await _local.getNotificationAppLaunchDetails();
+          final payload = launch?.notificationResponse?.payload;
+          if (launch?.didNotificationLaunchApp == true &&
+              payload != null &&
+              payload.isNotEmpty) {
+            _routePayload(
+                jsonDecode(payload) as Map<String, dynamic>);
+          }
+        } catch (_) {}
       }
-      // Warm-start tap: message that opened the app from
-      // background.
-      _openedSub?.cancel();
-      _openedSub = FirebaseMessaging.onMessageOpenedApp
-          .listen(_handleOpenedPayload);
     } catch (e) {
-      if (kDebugMode) debugPrint('[fcm] onLogin failed: $e');
+      if (kDebugMode) debugPrint('[fcm] activate failed: $e');
+    } finally {
+      _activating = false;
     }
   }
 
-  /// Called from the logout flow to revoke the token
-  /// server-side + cancel listeners.
+  /// Back-compat name used by the login screen.
+  Future<void> onLogin() async {
+    final session = _ref.read(authProvider).valueOrNull;
+    if (session != null) await activate(session.user.id);
+  }
+
+  /// Logout / forced session clear: revoke server-side when we
+  /// still can, always delete the device token so this phone
+  /// stops receiving the previous user's push.
   Future<void> onLogout() async {
+    _activeUserId = null;
     try {
-      final token = await FirebaseMessaging.instance.getToken();
-      if (token != null && token.isNotEmpty) {
-        try {
-          await _api.delete(
-            '/api/v1/my/push-tokens/by-token',
-            body: {'token': token},
-          );
-        } catch (_) {}
+      if (_firebaseReady) {
+        final token = await FirebaseMessaging.instance.getToken();
+        if (token != null && token.isNotEmpty) {
+          try {
+            await _api.delete('/api/v1/my/push-tokens/by-token',
+                body: {'token': token});
+          } catch (_) {}
+        }
+        await FirebaseMessaging.instance.deleteToken();
       }
-      await FirebaseMessaging.instance.deleteToken();
     } catch (_) {}
     await _tokenSub?.cancel();
     await _messageSub?.cancel();
@@ -202,52 +241,58 @@ class PushService {
     _openedSub = null;
   }
 
+  /// Re-check OS permission (settings screen return / resume).
+  Future<String> refreshPermission() async {
+    try {
+      if (!_firebaseReady) return 'unknown';
+      final settings =
+          await FirebaseMessaging.instance.getNotificationSettings();
+      final value = switch (settings.authorizationStatus) {
+        AuthorizationStatus.authorized ||
+        AuthorizationStatus.provisional =>
+          'granted',
+        AuthorizationStatus.denied => 'denied',
+        AuthorizationStatus.notDetermined => 'not_determined',
+      };
+      _ref.read(pushPermissionProvider.notifier).state = value;
+      return value;
+    } catch (_) {
+      return 'unknown';
+    }
+  }
+
   Future<void> _registerToken(String token) async {
     try {
       await _api.post('/api/v1/my/push-tokens', body: {
         'token': token,
         'platform': Platform.isIOS ? 'ios' : 'android',
-        'device_label': await _deviceLabel(),
+        'device_label':
+            '${Platform.isIOS ? 'iOS' : 'Android'} ${Platform.operatingSystemVersion}',
       });
     } catch (e) {
-      if (kDebugMode) {
-        debugPrint('[fcm] registerToken failed: $e');
-      }
+      if (kDebugMode) debugPrint('[fcm] registerToken failed: $e');
     }
   }
 
-  Future<String> _deviceLabel() async {
-    // Keep it lightweight — no device_info_plus dep. Falls back
-    // to the OS name.
-    if (Platform.isIOS) return 'iOS';
-    if (Platform.isAndroid) return 'Android';
-    return 'Unknown';
-  }
-
   Future<void> _setupLocalNotifications() async {
-    const initAndroid = AndroidInitializationSettings(
-        '@mipmap/ic_launcher');
-    const initIos = DarwinInitializationSettings();
+    const initAndroid =
+        AndroidInitializationSettings('@drawable/ic_stat_marsoud');
+    const initIos = DarwinInitializationSettings(
+      requestAlertPermission: false,
+      requestBadgePermission: false,
+      requestSoundPermission: false,
+    );
     await _local.initialize(
-      const InitializationSettings(
-          android: initAndroid, iOS: initIos),
+      const InitializationSettings(android: initAndroid, iOS: initIos),
       onDidReceiveNotificationResponse: (resp) {
-        // A tap on the local banner surface — same payload
-        // handler as onMessageOpenedApp.
         if (resp.payload != null && resp.payload!.isNotEmpty) {
           try {
-            final data = jsonDecode(resp.payload!)
-                as Map<String, dynamic>;
-            _routeToLink(
-                data['mobile_link_url']?.toString() ??
-                    data['link_url']?.toString(),
-                data['kind']?.toString(),
-                data['company_id']?.toString());
+            _routePayload(
+                jsonDecode(resp.payload!) as Map<String, dynamic>);
           } catch (_) {}
         }
       },
     );
-    // Register the channel on Android 8+.
     await _local
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
@@ -255,10 +300,6 @@ class PushService {
   }
 
   Future<void> _onMessage(RemoteMessage msg) async {
-    // MARSOUD-MOBILE-REALTIME-01 (ج1) — a foreground push now
-    // actually refreshes data: bump the surfaces its kind/link
-    // names (badge, يومي, the entity list) before the banner.
-    // Data-only pushes refresh too, even with no banner.
     final surfaces = surfacesForPush(
       msg.data['kind']?.toString(),
       msg.data['mobile_link_url']?.toString() ??
@@ -267,16 +308,12 @@ class PushService {
     _ref.read(surfaceProvider.notifier).bump(surfaces);
     _ref.read(apiClientProvider).invalidateCache(surfaces);
     final n = msg.notification;
-    if (n == null) return;
-    // MARSOUD-MOBILE-SHIP-READY-01 (L11) — was
-    // `DateTime.now().millisecondsSinceEpoch.remainder(100000)`,
-    // which collides every ~100s and lets a later push silently
-    // replace an earlier one in the tray. Use the FCM messageId
-    // hash (stable per-message) so each push occupies its own slot.
+    final title = n?.title ?? msg.data['title']?.toString();
+    if (title == null) return;
     await _local.show(
       (msg.messageId ?? msg.hashCode.toString()).hashCode,
-      n.title ?? 'مرصود',
-      n.body ?? '',
+      title,
+      n?.body ?? msg.data['body']?.toString() ?? '',
       NotificationDetails(
         android: AndroidNotificationDetails(
           _androidChannel.id,
@@ -284,71 +321,81 @@ class PushService {
           channelDescription: _androidChannel.description,
           importance: Importance.high,
           priority: Priority.high,
-          icon: '@mipmap/ic_launcher',
+          icon: '@drawable/ic_stat_marsoud',
+          color: _brandColor,
+          playSound: true,
+          enableVibration: true,
+          styleInformation: BigTextStyleInformation(
+              n?.body ?? msg.data['body']?.toString() ?? ''),
         ),
-        iOS: const DarwinNotificationDetails(),
+        iOS: const DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+        ),
       ),
       payload: jsonEncode(msg.data),
     );
   }
 
-  void _handleOpenedPayload(RemoteMessage msg) {
-    _routeToLink(
-        msg.data['mobile_link_url']?.toString() ??
-            msg.data['link_url']?.toString(),
-        msg.data['kind']?.toString(),
-        msg.data['company_id']?.toString());
-  }
+  void _handleOpened(RemoteMessage msg) => _routePayload(msg.data);
 
-  void _routeToLink(String? linkUrl, String? kind, [String? companyId]) {
-    if (linkUrl == null || linkUrl.isEmpty) return;
-    // The backend produces web-style paths like `/tasks/42`,
-    // `/leads/7`, `/vendor-bills/12`. Map only the ones the
-    // employee app renders.
-    String mobilePath;
-    // Only numeric detail routes may be opened directly. A web
-    // hid segment must never reach int.parse in the router;
-    // older pushes without mobile_link_url fall back to the
-    // notification inbox, where the resolved link is available.
-    final numericDetail = RegExp(
-      r'^/(tasks|projects|leads|daily-reports|invoices|contracts|customers|whatsapp|approvals)/[0-9]+(\?.*)?$',
-    ).hasMatch(linkUrl);
-    if (numericDetail) {
-      mobilePath = linkUrl;
-      final cid = int.tryParse(companyId ?? '');
-      if (cid != null && !mobilePath.contains('company_id=')) {
-        mobilePath +=
-            '${mobilePath.contains('?') ? '&' : '?'}company_id=$cid';
-      }
-    } else if (linkUrl.startsWith('/notifications')) {
-      mobilePath = '/notifications';
-    } else {
-      // MARSOUD-MOBILE-SHIP-READY-01 (H4) — unknown link targets
-      // (e.g. /vendor-bills/12 which the mobile app doesn't render
-      // yet) used to silently redirect to /notifications, leaving
-      // the user thinking the notification "did nothing". Fallback
-      // still lands on the inbox — but stamp a flag so the shell
-      // can show a "opened on desktop" hint at the top of the
-      // inbox once we wire it. For now, keep the inbox landing.
-      mobilePath = '/notifications';
-      if (kDebugMode) {
-        debugPrint('[fcm] unrouted deep link: $linkUrl');
-      }
+  void _routePayload(Map<String, dynamic> data) {
+    // Mark read in the owning company (badge/bell stay honest).
+    final nid = int.tryParse(data['notification_id']?.toString() ?? '');
+    final cid = int.tryParse(data['company_id']?.toString() ?? '');
+    if (nid != null) {
+      unawaited(_api
+          .post('/api/v1/notifications/$nid/read',
+              query: cid != null ? {'company_id': cid} : null)
+          .catchError((_) => null));
+      _ref.read(surfaceProvider.notifier).bump([Surface.notifications]);
     }
-    // Router isn't easy to reach here without a BuildContext.
-    // Store the path so the shell can consume it. Riverpod
-    // notifier.
-    _ref.read(pendingDeepLinkProvider.notifier).state = mobilePath;
+    final path = resolvePushRoute(
+      data['mobile_link_url']?.toString() ??
+          data['link_url']?.toString(),
+      companyId: cid,
+    );
+    _ref.read(pendingDeepLinkProvider.notifier).state = path;
   }
 }
 
-/// Router listens for changes here and pushes the path once
-/// the user is authenticated.
+/// Pure route resolver (unit-tested): numeric detail screens,
+/// approval type/id, and list surfaces; anything else lands on
+/// the inbox. company_id always rides along so the shell can
+/// switch to the owning company before navigating.
+String resolvePushRoute(String? linkUrl, {int? companyId}) {
+  final suffix = companyId != null ? '?company_id=$companyId' : '';
+  if (linkUrl == null || linkUrl.isEmpty) {
+    return '/notifications$suffix';
+  }
+  final uri = Uri.tryParse(linkUrl);
+  final path = uri?.path ?? linkUrl;
+  final existingCid = uri?.queryParameters['company_id'];
+  final effectiveSuffix =
+      existingCid != null ? '?company_id=$existingCid' : suffix;
+  final detail = RegExp(
+    r'^/(tasks|projects|leads|daily-reports|invoices|contracts|customers|whatsapp)/[0-9]+$',
+  );
+  final approval = RegExp(r'^/approvals/[a-z_]+/[0-9]+$');
+  const lists = {
+    '/notifications', '/approvals', '/support', '/custody',
+    '/attendance', '/meetings', '/requests', '/home', '/reports',
+    '/tasks', '/leads', '/projects', '/invoices', '/contracts',
+    '/customers', '/whatsapp', '/daily-reports', '/dashboard',
+  };
+  if (detail.hasMatch(path) ||
+      approval.hasMatch(path) ||
+      lists.contains(path)) {
+    return '$path$effectiveSuffix';
+  }
+  return '/notifications$effectiveSuffix';
+}
+
+/// Pending deep link from a push tap; the shell consumes it once
+/// authenticated + unlocked, switching company first if needed.
 final pendingDeepLinkProvider = StateProvider<String?>((_) => null);
 
-/// Constructed by main.dart after Firebase.initializeApp and
-/// held by riverpod so screens can call `.onLogin()` /
-/// `.onLogout()`.
 final pushServiceProvider = Provider<PushService>((ref) {
   return PushService(ref.read(apiClientProvider), ref);
 });

@@ -303,6 +303,12 @@ from app.models.api_token import ApiToken, AgentApiAuditLog
 # MARSOUD-MOBILE-TKT-05 (2026-08-18) — FCM registration tokens
 # for push notifications on Flutter clients.
 from app.models.push_token import PushToken
+# MARSOUD-PUSH-COMPLETE-01 (Abdelhamid 2026-12-19) — push
+# preferences (user/company) + delivery ledger.
+from app.models.push_ops import (
+    PushPreference, PushDeliveryLog, PUSH_CATEGORIES,
+    KIND_CATEGORY, PUSH_LOG_STATUSES, category_for_kind,
+)
 # MARSOUD-MOBILE-OFFLINE-01 (2026-12-17) — idempotency ledger for
 # the mobile offline action queue (low-risk actions only).
 from app.models.mobile_offline import (
@@ -323,6 +329,8 @@ __all__ = [
     "SignupRejection", "BlockedDomain", "BlockedEmail",
     "PendingSuperadminAction",
     "ApiToken", "AgentApiAuditLog", "PushToken",
+    "PushPreference", "PushDeliveryLog", "PUSH_CATEGORIES",
+    "KIND_CATEGORY", "PUSH_LOG_STATUSES", "category_for_kind",
     "MobileOfflineAction", "OFFLINE_ACTION_TYPES",
     "UserFile",
     "EvaluationCycle", "EvaluationCyclePeriod", "EvaluationCycleStatus",

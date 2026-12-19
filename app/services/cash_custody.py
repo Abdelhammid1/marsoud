@@ -136,7 +136,7 @@ def sweep_overdue_custodies(company_id):
             try:
                 _notify_bell(
                     uid, company_id=company_id,
-                    kind=NotificationKind.TASK_ASSIGNED,
+                    kind=NotificationKind.APPROVAL_REQUESTED,  # overdue custody needs action
                     title=(f"⏰ عهدة نقدية متأخرة: "
                            f"{cust.holder_name}"),
                     body=(f"متأخرة {days_late} يوم — "

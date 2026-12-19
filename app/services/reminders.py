@@ -36,6 +36,26 @@ def _mark_sent(invoice_id, company_id, kind, days):
     ))
 
 
+def _notify_finance_invoice(inv, label, dedupe_key):
+    """MARSOUD-PUSH-COMPLETE-01 — collection alert to the
+    company's finance people (bell + push), alongside the
+    customer email. Deduped per invoice/threshold/recipient."""
+    try:
+        from app.services.opsflow_extras import notify_roles
+        notify_roles(
+            inv.company_id, ("owner", "admin", "accountant"),
+            kind="INVOICE_ALERT",
+            title=f"فاتورة {label}: {inv.number}",
+            body=(f"العميل: {inv.customer.name if inv.customer else '—'}"
+                  f" — المتبقي {float(inv.balance or 0):.2f}"
+                  f" — الاستحقاق {inv.due_date}"),
+            link_url=f"/invoices/{inv.id}",
+            dedupe_key=dedupe_key + ":{uid}",
+        )
+    except Exception:
+        logger.exception("invoice finance notify failed inv=%s", inv.id)
+
+
 def process_invoice_reminders():
     """Single pass — call from a cron tick. Returns a summary dict.
 
@@ -91,11 +111,13 @@ def process_invoice_reminders():
                 res = send_overdue_reminder(
                     inv, f"before_{d}",
                     record_reminder={"kind": "before", "days": d})
-                if res == "queued":
+                if res == "queued" or res:
+                    if res != "queued":
+                        _mark_sent(inv.id, inv.company_id, "before", d)
                     sent_counts["before"] += 1
-                elif res:
-                    _mark_sent(inv.id, inv.company_id, "before", d)
-                    sent_counts["before"] += 1
+                    _notify_finance_invoice(
+                        inv, f"تستحق خلال {d} يوم",
+                        f"invoice-alert:{inv.id}:before:{d}")
         # overdue thresholds (days past due)
         days_overdue = -days_until  # positive = past due
         for d in cfg.get("overdue_days", []):
@@ -104,13 +126,17 @@ def process_invoice_reminders():
                     inv, "overdue" if d == 0 else f"overdue_{d}",
                     record_reminder={"kind": "overdue", "days": d},
                     mark_overdue=days_overdue > 0)
-                if res == "queued":
+                if res == "queued" or res:
+                    if res != "queued":
+                        _mark_sent(inv.id, inv.company_id, "overdue", d)
+                        if inv.status != InvoiceStatus.OVERDUE and days_overdue > 0:
+                            inv.status = InvoiceStatus.OVERDUE
                     sent_counts["overdue"] += 1
-                elif res:
-                    _mark_sent(inv.id, inv.company_id, "overdue", d)
-                    if inv.status != InvoiceStatus.OVERDUE and days_overdue > 0:
-                        inv.status = InvoiceStatus.OVERDUE
-                    sent_counts["overdue"] += 1
+                    _notify_finance_invoice(
+                        inv,
+                        "مستحقة اليوم" if d == 0
+                        else f"متأخرة {d} يوم",
+                        f"invoice-alert:{inv.id}:overdue:{d}")
 
     db.session.commit()
     logger.info("Reminders processed: %s", sent_counts)
@@ -173,12 +199,14 @@ def process_installment_reminders():
                     inv, inst, f"before_{d}",
                     record={"installment_id": inst.id,
                             "kind": "before", "days": d})
-                if res == "queued":
+                if res == "queued" or res:
+                    if res != "queued":
+                        _installment_mark_sent(inst.id, inv.company_id,
+                                                 "before", d)
                     sent_counts["before"] += 1
-                elif res:
-                    _installment_mark_sent(inst.id, inv.company_id,
-                                             "before", d)
-                    sent_counts["before"] += 1
+                    _notify_finance_invoice(
+                        inv, f"قسط يستحق خلال {d} يوم",
+                        f"installment-alert:{inst.id}:before:{d}")
         days_overdue = -days_until
         for d in cfg.get("overdue_days", []):
             if days_overdue == d and days_overdue >= 0 and \
@@ -188,12 +216,16 @@ def process_installment_reminders():
                     inv, inst, label,
                     record={"installment_id": inst.id,
                             "kind": "overdue", "days": d})
-                if res == "queued":
+                if res == "queued" or res:
+                    if res != "queued":
+                        _installment_mark_sent(inst.id, inv.company_id,
+                                                 "overdue", d)
                     sent_counts["overdue"] += 1
-                elif res:
-                    _installment_mark_sent(inst.id, inv.company_id,
-                                             "overdue", d)
-                    sent_counts["overdue"] += 1
+                    _notify_finance_invoice(
+                        inv,
+                        "قسط مستحق اليوم" if d == 0
+                        else f"قسط متأخر {d} يوم",
+                        f"installment-alert:{inst.id}:overdue:{d}")
     db.session.commit()
     logger.info("Installment reminders: %s", sent_counts)
     return sent_counts
@@ -330,6 +362,20 @@ def process_subscription_reminders():
                         f"({c.subscription_expires_at.date().isoformat()}). "
                         f"يرجى التواصل لتجديد الاشتراك.</p>")
             sent = send_email(email, subject, html)
+            # MARSOUD-PUSH-COMPLETE-01 — owner also gets bell+push.
+            try:
+                from app.services.opsflow_extras import notify_roles
+                notify_roles(
+                    c.id, ("owner",), kind="QUOTA_THRESHOLD",
+                    title=subject,
+                    body="راجع اشتراك الشركة للتجديد قبل التوقف.",
+                    link_url="/settings/subscription",
+                    dedupe_key=(f"subscription-expiry:{c.id}:"
+                                f"{threshold}:"
+                                f"{c.subscription_expires_at.date()}"
+                                ":{uid}"))
+            except Exception:
+                logger.exception("subscription push failed co=%s", c.id)
             if sent and smtp_configured:
                 # Only persist when SMTP actually delivered. In dev /
                 # log-only mode, the row is NOT written so the reminder

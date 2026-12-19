@@ -3688,3 +3688,72 @@ def perf_metrics_settings():
         details=f"enabled={enabled} retention_days={retention}")
     flash("تم حفظ إعدادات قياس الأداء", "success")
     return redirect(url_for("superadmin.perf_metrics_index"))
+
+
+# ─── MARSOUD-PUSH-COMPLETE-01 (Abdelhamid 2026-12-19) ─────────
+# Superadmin layer for push notifications: Firebase config state
+# (with the exact reason when unconfigured — no more silent
+# death), cross-company delivery stats + ledger, platform kill
+# switch, per-company switch, stale-token cleanup.
+@bp.route("/push-notifications")
+@login_required
+@superadmin_required
+def push_notifications_index():
+    from app.services.push_notifications import superadmin_overview
+    data = superadmin_overview(days=7)
+    return render_template("admin/push_notifications.html", data=data)
+
+
+@bp.route("/push-notifications/platform-toggle", methods=["POST"])
+@login_required
+@superadmin_required
+def push_notifications_platform_toggle():
+    from app.services.push_notifications import (
+        platform_enabled, set_platform_enabled)
+    new_value = not platform_enabled()
+    set_platform_enabled(new_value, actor_id=current_user.id)
+    log_platform_action(
+        "push_platform_toggle", actor_id=current_user.id,
+        details="enabled" if new_value else "disabled")
+    flash("إشعارات Push على المنصة: "
+          + ("مفعّلة" if new_value else "موقوفة (الجرس الداخلي شغال)"),
+          "success")
+    return redirect(url_for("superadmin.push_notifications_index"))
+
+
+@bp.route("/push-notifications/company/<int:company_id>/toggle",
+          methods=["POST"])
+@login_required
+@superadmin_required
+def push_notifications_company_toggle(company_id):
+    from app.services.push_notifications import get_or_create_pref
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.push_notifications_index"))
+    row = get_or_create_pref(None, company_id)
+    row.enabled = not bool(row.enabled)
+    db.session.commit()
+    log_platform_action(
+        "push_company_toggle", target_company_id=company_id,
+        actor_id=current_user.id,
+        details="enabled" if row.enabled else "disabled")
+    flash(f"Push شركة {company.name}: "
+          + ("مفعّل" if row.enabled else "موقوف"), "success")
+    return redirect(url_for("superadmin.push_notifications_index"))
+
+
+@bp.route("/push-notifications/cleanup-tokens", methods=["POST"])
+@login_required
+@superadmin_required
+def push_notifications_cleanup():
+    from app.services.push_notifications import cleanup_stale_tokens
+    result = cleanup_stale_tokens()
+    log_platform_action(
+        "push_token_cleanup", actor_id=current_user.id,
+        details=str(result))
+    flash(f"تنظيف التوكنات: عُطّل {result['deactivated_stale']} قديم، "
+          f"حُذف {result['deleted_dead']} ميت، "
+          f"أُصلح {result['shared_device_fixed']} جهاز مشترك",
+          "success")
+    return redirect(url_for("superadmin.push_notifications_index"))

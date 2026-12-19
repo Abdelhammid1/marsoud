@@ -358,40 +358,86 @@ def daily_report_full(r):
 
 
 def _mobile_link_url(link_url, company_id=None):
-    """Web notification link → mobile route with a numeric id.
+    """Web notification link → mobile route (MARSOUD-PUSH-
+    COMPLETE-01: every source lands on a real app screen in the
+    owning company, never a dead web hid).
 
-    Decodes hid segments for the surfaces the app can open; returns
-    None when the target has no mobile screen (the app then says so
-    plainly instead of crashing on int.parse).
+    Detail surfaces decode hid segments to numeric ids; list
+    surfaces (support/approvals/custody/attendance/meetings…)
+    map to their app list; anything unknown lands on the
+    notification inbox OF THE OWNING COMPANY (company_id rides
+    along and the app switches company before navigating).
     """
+    suffix = f"?company_id={int(company_id)}" if company_id else ""
     if not link_url:
-        return None
+        return f"/notifications{suffix}"
     from urllib.parse import urlparse
     path = urlparse(link_url).path or ""
     parts = [p for p in path.split("/") if p]
-    if len(parts) < 2:
-        return None
-    surface, token = parts[0], parts[1]
-    if surface not in ("tasks", "leads", "projects", "daily-reports",
-                       "invoices", "contracts", "customers",
-                       "whatsapp", "approvals"):
-        return None
-    if token.isdigit():
-        numeric_id = token
-    else:
+    if not parts:
+        return f"/notifications{suffix}"
+    surface = parts[0]
+
+    def _numeric(token):
+        if token.isdigit():
+            return token
         try:
             from app.services.url_ids import decode_id
-            numeric_id = decode_id(token)
+            return str(decode_id(token))
         except Exception:
             return None
-    mobile_path = f"/{surface}/{numeric_id}"
-    # Keep the owning company on the deep link. Several mobile
-    # lists (notably "my tasks") intentionally cross companies;
-    # without this the detail request silently uses whichever
-    # company is active and can 404 for a visible row.
-    if company_id:
-        mobile_path += f"?company_id={int(company_id)}"
-    return mobile_path
+
+    # Numeric detail screens.
+    if surface in ("tasks", "leads", "projects", "invoices",
+                   "contracts", "customers", "whatsapp",
+                   "daily-reports") and len(parts) >= 2:
+        numeric_id = _numeric(parts[1])
+        if numeric_id:
+            return f"/{surface}/{numeric_id}{suffix}"
+        return f"/{surface}{suffix}"
+    if surface == "approvals" and len(parts) >= 3:
+        numeric_id = _numeric(parts[2])
+        if numeric_id:
+            return f"/approvals/{parts[1]}/{numeric_id}{suffix}"
+        return f"/approvals{suffix}"
+    # Employee daily report: /reports/employees/<emp>/<report>
+    if surface == "reports" and len(parts) >= 4 \
+            and parts[1] == "employees":
+        numeric_id = _numeric(parts[3])
+        if numeric_id:
+            return f"/daily-reports/{numeric_id}{suffix}"
+        return f"/daily-reports{suffix}"
+    # List / section surfaces with a real app screen.
+    list_map = {
+        "support": "/support", "support-admin": "/support",
+        "custody": "/custody", "items": "/custody",
+        "advances": "/approvals", "hr": "/approvals",
+        "attendance": "/attendance", "calendar": "/meetings",
+        "meetings": "/meetings", "notifications": "/notifications",
+        "tasks": "/tasks", "leads": "/leads",
+        "projects": "/projects", "invoices": "/invoices",
+        "contracts": "/contracts", "customers": "/customers",
+        "whatsapp": "/whatsapp", "daily-reports": "/daily-reports",
+        "approvals": "/approvals", "reports": "/reports",
+    }
+    if surface == "my":
+        # Employee portal: daily reports / custody / requests.
+        if len(parts) >= 2 and parts[1] == "daily-reports":
+            return f"/daily-reports{suffix}"
+        if len(parts) >= 2 and parts[1] in ("custody", "items"):
+            return f"/custody{suffix}"
+        return f"/requests{suffix}"
+    if surface == "portal":
+        if len(parts) >= 2 and parts[1].startswith("support"):
+            return f"/support{suffix}"
+        if len(parts) >= 3 and parts[1] == "projects":
+            numeric_id = _numeric(parts[2])
+            if numeric_id:
+                return f"/projects/{numeric_id}{suffix}"
+        return f"/home{suffix}"
+    if surface in list_map:
+        return f"{list_map[surface]}{suffix}"
+    return f"/notifications{suffix}"
 
 
 # ─── Notification ──────────────────────────────────────────────────────

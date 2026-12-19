@@ -22,7 +22,7 @@ PLAN_SEED = [
         "price_yearly": 7990,
         "modules": [
             "accounting", "sales", "purchases", "reports", "agent",
-            "inventory", "pos",
+            "inventory", "pos", "push_notifications",
         ],
         "quotas": {
             "users": (3, 150),                    # 150 EGP/extra user
@@ -47,7 +47,7 @@ PLAN_SEED = [
         "price_yearly": 14990,
         "modules": [
             "accounting", "sales", "purchases", "reports", "agent",
-            "inventory", "pos", "crm", "contracts", "whatsapp",
+            "inventory", "pos", "push_notifications", "crm", "contracts", "whatsapp",
         ],
         "quotas": {
             "users": (7, 150),
@@ -65,7 +65,7 @@ PLAN_SEED = [
         "price_yearly": 27990,
         "modules": [
             "accounting", "sales", "purchases", "reports", "agent",
-            "inventory", "pos", "crm", "contracts", "whatsapp",
+            "inventory", "pos", "push_notifications", "crm", "contracts", "whatsapp",
             "hr", "employee_reports", "manufacturing",
             # MARSOUD-EVALUATIONS-PRO-GATING (Batch 5 Ticket 6, 2026-07-29).
             "evaluations",

@@ -166,7 +166,7 @@ def _notify_support_of_new_ticket(t):
         notify_users(
             manasty_owner_ids(),
             company_id=t.company_id,
-            kind=NotificationKind.NEW_LEAD.value,   # reuse; no NEW_SUPPORT enum yet
+            kind=NotificationKind.SUPPORT_TICKET.value,  # MARSOUD-PUSH-COMPLETE-01
             title=f"🆘 تذكرة دعم جديدة #{t.id}",
             body=t.title,
             link_url=url_for("support_admin.detail",
@@ -197,7 +197,7 @@ def _notify_support_of_reply(t, from_customer):
                             ticket_id=t.id, _external=False)
         notify_users(
             recipients, company_id=company_id,
-            kind=NotificationKind.NEW_LEAD.value,
+            kind=NotificationKind.SUPPORT_TICKET.value,
             title=f"رد جديد على تذكرة #{t.id}",
             body=t.title, link_url=link,
         )

@@ -445,8 +445,10 @@ class ApiClient {
 
   // MARSOUD-MOBILE-TKT-05 (2026-08-18) — DELETE with an optional
   // body. Used by the push-token revoke-by-token endpoint.
-  Future<dynamic> put(String path, {Object? body}) async {
-    final v = await _run(() => _dio.put(path, data: body));
+  Future<dynamic> put(String path,
+      {Object? body, Map<String, dynamic>? query}) async {
+    final v = await _run(
+        () => _dio.put(path, data: body, queryParameters: query));
     _onWrite?.call(path);
     return v;
   }

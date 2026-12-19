@@ -187,7 +187,7 @@ def _notify_customer_of_reply(t):
         notify_users(
             [t.created_by_id],
             company_id=t.company_id,
-            kind=NotificationKind.NEW_LEAD.value,
+            kind=NotificationKind.SUPPORT_TICKET.value,
             title=f"رد جديد من الدعم — تذكرة #{t.id}",
             body=t.title,
             link_url=url_for("support.detail", ticket_id=t.id,

@@ -63,9 +63,13 @@ def schedules_tick():
         return jsonify({"error": "unauthorized"}), 401
     try:
         from app.services.task_schedules import materialize_due_schedules
-        from app.services.calendar_sync import sync_all_calendar_integrations
+        from app.services.calendar_sync import (
+            sync_all_calendar_integrations, process_meeting_reminders)
         out = materialize_due_schedules()
         out["calendar_sync"] = sync_all_calendar_integrations()
+        # MARSOUD-PUSH-COMPLETE-01 — meeting reminders ride the
+        # lightweight tick so they fire near their window.
+        out["meeting_reminders"] = process_meeting_reminders()
         return jsonify(out)
     except Exception as e:
         logging.getLogger("ledgeros.cron").exception("schedules tick failed: %s", e)
@@ -388,6 +392,22 @@ def tick():
                     "metrics_pruned": prune_metrics()}
         summary["background_jobs"] = _run(
             "background_jobs", _background_jobs)
+
+        # MARSOUD-PUSH-COMPLETE-01 — meeting reminders + push
+        # token hygiene (stale/dead/shared-device cleanup).
+        def _meeting_reminders():
+            from app.services.calendar_sync import (
+                process_meeting_reminders)
+            return process_meeting_reminders()
+        summary["meeting_reminders"] = _run(
+            "meeting_reminders", _meeting_reminders)
+
+        def _push_token_cleanup():
+            from app.services.push_notifications import (
+                cleanup_stale_tokens)
+            return cleanup_stale_tokens()
+        summary["push_token_cleanup"] = _run(
+            "push_token_cleanup", _push_token_cleanup)
 
         # Attach the full summary to the __tick__ tracker row so a
         # human reading /admin/ops-health can see the whole payload

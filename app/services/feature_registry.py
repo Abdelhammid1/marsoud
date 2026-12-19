@@ -252,6 +252,17 @@ _MODULES: tuple = (
                                 "api_tokens.", "backup.",
                                 "settings_usage.", "companies.",
                                 "company.", "support.")),
+    # MARSOUD-PUSH-COMPLETE-01 (Abdelhamid 2026-12-19) — push
+    # notifications are core for every company/plan (like the
+    # bell itself); superadmin can still kill-switch the module
+    # platform-wide and per company from /admin/push-notifications.
+    Module("push_notifications", "إشعارات Push", "Push Notifications",
+           "إشعارات الموبايل الفورية بصوت لكل مصادر النظام، "
+           "بتفضيلات مستخدم/شركة وسجل إرسال",
+           CATEGORY_SYSTEM, "🔔",
+           is_core=True, sort_order=210,
+           blueprint_prefixes=("api_v1_push",),
+           permission_prefixes=()),
 )
 
 
@@ -260,6 +271,12 @@ _FEATURES: tuple = (
     Feature("dashboard", "settings", "لوحة المعلومات",
              endpoints=("dashboard.index",), permissions=(),
              icon="📊"),
+    Feature("push_preferences", "push_notifications",
+             "تفضيلات إشعارات Push",
+             endpoints=("api_v1_push.get_preferences",
+                        "api_v1_push.update_preferences",
+                        "api_v1_push.register_token"),
+             permissions=(), icon="🔔"),
     Feature("insights_index", "insights", "عبدالغفور البرعي",
              endpoints=("agent.insights_index",),
              permissions=("insights.use",),

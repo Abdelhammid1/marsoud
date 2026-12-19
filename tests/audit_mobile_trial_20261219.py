@@ -57,8 +57,11 @@ check("native launch light even in dark mode",
       "Theme.Light" in night and "Theme.Black" not in night)
 launch21 = (M / "android/app/src/main/res/drawable-v21"
             / "launch_background.xml").read_text(encoding="utf-8")
-check("launch background white, not theme background",
-      "@android:color/white" in launch21)
+# MARSOUD-MOBILE-TRIAL2-20261219 — blank white launch replaced
+# by the light splash ground with the green mark centred.
+check("launch background light ground + centred mark",
+      "@color/launch_background" in launch21
+      and "@mipmap/ic_launcher_foreground" in launch21)
 
 login = (M / "lib/features/auth/login_screen.dart").read_text(
     encoding="utf-8")

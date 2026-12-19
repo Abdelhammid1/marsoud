@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- MARSOUD-PUSH-COMPLETE-01 (2026-12-19) — Release/Profile
+         builds (TestFlight + App Store) must use the production
+         APNs environment; Debug keeps Runner.entitlements
+         (development/sandbox). Requires the Push Notifications
+         capability on the App ID com.manasety.marsoud in the
+         Apple Developer account and a provisioning profile that
+         carries it — see docs/push-notifications.md. -->
+    <key>aps-environment</key>
+    <string>production</string>
+</dict>
+</plist>

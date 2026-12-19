@@ -1443,12 +1443,17 @@ def _internal_alert(contract, kind, threshold, title, body,
     key = f"{contract.id}:{kind}:{threshold}"
     if ContractReminderSent.query.filter_by(dedupe_key=key).first():
         return 0
-    from app.models import Notification
+    # MARSOUD-PUSH-COMPLETE-01 — central entry (bell + push);
+    # ContractReminderSent below stays the source-level dedup,
+    # the emit dedupe key is belt-and-braces per recipient.
+    from app.services.opsflow_extras import emit_notification
     for uid in _alert_recipients(contract):
-        db.session.add(Notification(
-            company_id=contract.company_id, user_id=uid,
+        emit_notification(
+            uid, company_id=contract.company_id,
             kind="CONTRACT_ALERT", title=title, body=body,
-            link_url=f"/contracts/{contract.id}"))
+            link_url=f"/contracts/{contract.id}",
+            dedupe_key=f"contract-alert:{key}:{uid}",
+            commit=False)
     db.session.add(ContractReminderSent(
         company_id=contract.company_id, contract_id=contract.id,
         sprint_id=sprint.id if sprint else None,

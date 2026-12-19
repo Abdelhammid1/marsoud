@@ -122,6 +122,16 @@ class NotificationKind(str, enum.Enum):
     # decided = outcome back to the requester.
     APPROVAL_REQUESTED = "APPROVAL_REQUESTED"
     APPROVAL_DECIDED = "APPROVAL_DECIDED"
+    # MARSOUD-PUSH-COMPLETE-01 (Abdelhamid 2026-12-19) — kinds for
+    # sources that previously borrowed another kind or had no
+    # internal notification at all, so Push routing, preferences
+    # categories and the delivery log can tell them apart.
+    CONTRACT_ALERT = "CONTRACT_ALERT"
+    INVOICE_ALERT = "INVOICE_ALERT"
+    ATTENDANCE_ALERT = "ATTENDANCE_ALERT"
+    HR_ALERT = "HR_ALERT"
+    SECURITY_ALERT = "SECURITY_ALERT"
+    SUPPORT_TICKET = "SUPPORT_TICKET"
 
 
 class Notification(db.Model):
@@ -136,6 +146,11 @@ class Notification(db.Model):
     body = db.Column(db.Text)
     link_url = db.Column(db.String(300))
     read_at = db.Column(db.DateTime)
+    # MARSOUD-PUSH-COMPLETE-01 — central dedup key (explicit from
+    # the source, or an auto hash of user/kind/title/body/link).
+    # Non-unique on purpose: the same event may legitimately recur
+    # after the dedup window.
+    dedup_key = db.Column(db.String(200), nullable=True, index=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow,
                            nullable=False, index=True)
 

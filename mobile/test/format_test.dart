@@ -26,6 +26,31 @@ void main() {
     });
   });
 
+  // MARSOUD-MOBILE-TRIAL2-20261219 — amounts carry short Arabic
+  // currency labels; full names stay for choosing/labelling.
+  group('currency labels', () {
+    test('moneyAr uses short labels for every supported currency', () {
+      expect(moneyAr(200000, 'EGP'), '200,000 ج.م');
+      expect(moneyAr(1500.5, 'SAR', alwaysDecimals: true),
+          '1,500.50 ر.س');
+      expect(moneyAr(100, 'AED'), '100 د.إ');
+      expect(moneyAr(100, 'USD'), '100 دولار');
+      expect(moneyAr(100, 'EUR'), '100 يورو');
+    });
+    test('full names stay available for selectors and fields', () {
+      expect(currencyNameAr('EGP'), 'جنيه مصري');
+      expect(currencyNameAr('SAR'), 'ريال سعودي');
+      expect(currencyNameAr('AED'), 'درهم إماراتي');
+      expect(currencyNameAr('USD'), 'دولار أمريكي');
+      expect(currencyNameAr('EUR'), 'يورو');
+    });
+    test('unknown/blank codes behave like before', () {
+      expect(moneyAr(5, 'KWD'), '5 KWD');
+      expect(moneyAr(5, null), '5');
+      expect(currencyShortLabelAr(''), '');
+    });
+  });
+
   group('relative dates', () {
     test('today/tomorrow/overdue in Arabic', () {
       final now = DateTime.now();

@@ -58,12 +58,15 @@ def _notify(user_id, *, company_id, kind, title, body=None, link_url=None,
     never blocks the task workflow — the in-app bell still ticks.
     """
     try:
-        n = Notification(
-            user_id=user_id, company_id=company_id,
-            kind=kind.value if hasattr(kind, "value") else kind,
+        # MARSOUD-PUSH-COMPLETE-01 — through the central entry so
+        # task assign/comment/update actually push. commit=False
+        # keeps the caller's transaction; dispatch fires on its
+        # after_commit.
+        from app.services.opsflow_extras import emit_notification
+        emit_notification(
+            user_id, company_id=company_id, kind=kind,
             title=title, body=body, link_url=link_url,
-        )
-        db.session.add(n)
+            commit=False)
     except Exception:
         current_app.logger.exception("notification insert failed")
 

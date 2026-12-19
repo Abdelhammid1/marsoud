@@ -203,7 +203,22 @@ class _NotificationsState
     final target = n['mobile_link_url']?.toString();
     final hasWebLink = hasText(n['link_url']);
     if (hasText(target)) {
-      context.push(target!);
+      // MARSOUD-PUSH-COMPLETE-01 — open in the owning company.
+      final cid = (n['company_id'] as num?)?.toInt() ??
+          int.tryParse(Uri.tryParse(target!)
+                  ?.queryParameters['company_id'] ??
+              '');
+      final session = ref.read(authProvider).valueOrNull;
+      if (cid != null &&
+          session != null &&
+          session.activeCompanyId != cid &&
+          session.companies.any((c) => c.id == cid)) {
+        ref.read(authProvider.notifier).switchCompany(cid).then((_) {
+          if (mounted) context.push(target);
+        });
+      } else {
+        context.push(target);
+      }
     } else if (hasWebLink) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -297,6 +312,12 @@ class _NotificationsState
                   icon: const Icon(Icons.done_all, size: 18),
                   label: const Text('تحديد الكل كمقروء'),
                 ),
+              TextButton.icon(
+                onPressed: () => context.push('/push-preferences'),
+                icon: const Icon(Icons.notifications_active_outlined,
+                    size: 18),
+                label: const Text('إعدادات الإشعارات'),
+              ),
             ],
           ),
           const SizedBox(height: 14),

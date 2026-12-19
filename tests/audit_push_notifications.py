@@ -12,9 +12,11 @@ the network.
   C. POST with the same (user, token) updates last_used_at, not
      duplicates (200, created=false).
   D. DELETE /api/v1/my/push-tokens/by-token soft-revokes.
-  E. notify() with a push-enabled kind CALLS fcm.push_to_user.
-  F. notify() with a push-DISABLED kind (VENDOR_BILL_OVERDUE)
-     does NOT call fcm.push_to_user.
+  E. notify() queues push on the background queue; processing
+     the job calls fcm.push_to_user_detailed (MARSOUD-PUSH-
+     COMPLETE-01).
+  F. VENDOR_BILL_OVERDUE now pushes too (finance category;
+     muting is a user preference, not a hard-coded exclusion).
   G. fcm.is_configured() is False when no service-account file
      present (graceful degradation).
 """
@@ -187,28 +189,35 @@ def D1():
     assert row.is_active is False
 
 
-# ─── E. notify() hook fires push for enabled kind ─────────────────────
-@check("E1: notify() with TASK_ASSIGNED calls fcm.push_to_user")
+# ─── E. notify() queues push; job delivers ────────────────────
+@check("E1: notify() TASK_ASSIGNED queues + job calls FCM")
 def E1():
     from app.services import opsflow_extras as ox
     from app.services import fcm as _fcm_module
-    from app.models import NotificationKind
+    from app.services.job_queue import process_due_jobs
+    from app.models import NotificationKind, BackgroundJob
 
     calls = []
-    original = _fcm_module.push_to_user
+    original = _fcm_module.push_to_user_detailed
 
     def _spy(user_id, **kwargs):
         calls.append((user_id, kwargs))
-        return 0
-    _fcm_module.push_to_user = _spy
+        return {"configured": True, "reason": None, "total": 1,
+                "sent": 1, "failed": 0, "dead": 0, "errors": []}
+    _fcm_module.push_to_user_detailed = _spy
     try:
         ox.notify(_STATE["u"].id,
                    company_id=_STATE["co"].id,
                    kind=NotificationKind.TASK_ASSIGNED,
                    title="Test task", body="Hello",
                    link_url="/tasks/1")
+        job = BackgroundJob.query.filter_by(
+            kind="push_notification").order_by(
+            BackgroundJob.id.desc()).first()
+        assert job is not None, "push job not queued"
+        process_due_jobs(limit=10)
     finally:
-        _fcm_module.push_to_user = original
+        _fcm_module.push_to_user_detailed = original
     assert len(calls) == 1, f"expected 1 push call, got {len(calls)}"
     uid, kw = calls[0]
     assert uid == _STATE["u"].id
@@ -216,31 +225,21 @@ def E1():
     assert kw["kind"] == "TASK_ASSIGNED"
 
 
-# ─── F. notify() skips push for disabled kind ─────────────────────────
-@check("F1: notify() with VENDOR_BILL_OVERDUE does NOT call fcm")
+# ─── F. finance kinds push (preference-gated, not excluded) ───
+@check("F1: notify() VENDOR_BILL_OVERDUE queues push")
 def F1():
     from app.services import opsflow_extras as ox
-    from app.services import fcm as _fcm_module
-    from app.models import NotificationKind
-
-    calls = []
-    original = _fcm_module.push_to_user
-
-    def _spy(user_id, **kwargs):
-        calls.append((user_id, kwargs))
-        return 0
-    _fcm_module.push_to_user = _spy
-    try:
-        ox.notify(_STATE["u"].id,
-                   company_id=_STATE["co"].id,
-                   kind=NotificationKind.VENDOR_BILL_OVERDUE,
-                   title="Bill overdue",
-                   body="500 EGP overdue")
-    finally:
-        _fcm_module.push_to_user = original
-    assert calls == [], (
-        f"push should be SKIPPED for VENDOR_BILL_OVERDUE, "
-        f"got {calls}")
+    from app.models import NotificationKind, PushDeliveryLog
+    n = ox.notify(_STATE["u"].id,
+                  company_id=_STATE["co"].id,
+                  kind=NotificationKind.VENDOR_BILL_OVERDUE,
+                  title="Bill overdue",
+                  body="500 EGP overdue")
+    log = PushDeliveryLog.query.filter_by(
+        notification_id=n.id).first()
+    assert log is not None and log.status in (
+        "queued", "sent", "skipped_no_token",
+        "skipped_not_configured"), log
 
 
 # ─── G. fcm.is_configured() when no service account ──────────────────

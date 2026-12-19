@@ -13,6 +13,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/theme.dart';
 import '../../data/auth_state.dart';
 import '../../data/biometric_service.dart';
 
@@ -71,82 +72,105 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       textDirection: TextDirection.rtl,
       child: Scaffold(
         // MARSOUD-MOBILE-TRIAL-20261219 — light splash in the
-        // Marsoud identity (Abdelhamid: the dark navy felt heavy);
-        // emerald plate + navy wordmark on a soft light ground.
+        // Marsoud identity (Abdelhamid: the dark navy felt heavy).
+        // MARSOUD-MOBILE-TRIAL2-20261219 — the green mark sat on
+        // an emerald plate and disappeared into it. The plate is
+        // now white with an emerald ring/shadow, so the real
+        // green logo reads clearly on the light ground — the
+        // same presentation as the native launch screens and
+        // the web header.
         backgroundColor: const Color(0xFFF6FAF8),
-        body: Center(
-          child: FadeTransition(
-            opacity: _fadeAnimation,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                // MARSOUD-MOBILE-DESIGN-PREVIEW-01 (2026-09-29) —
-                // real Marsoud logo asset (assets/images/logo.png)
-                // on an emerald plate, not the Stitch shield icon.
-                // errorBuilder falls back to the "م" glyph if the
-                // asset is ever missing so the mark is still
-                // identifiable.
-                Container(
-                  width: 96,
-                  height: 96,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF059669),
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF059669).withValues(alpha: 0.35),
-                        blurRadius: 24,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  alignment: Alignment.center,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(18),
-                    child: Image.asset(
-                      'assets/images/logo.png',
-                      width: 68,
-                      height: 68,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => const Text(
-                        'م',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 48,
-                          fontWeight: FontWeight.w900,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // Fit small phones and enlarged text: centre when
+              // there is room, scroll instead of overflowing
+              // when there is not.
+              final plate = constraints.maxWidth < 340 ? 104.0 : 116.0;
+              return SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints:
+                      BoxConstraints(minHeight: constraints.maxHeight),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 24, vertical: 32),
+                      child: FadeTransition(
+                        opacity: _fadeAnimation,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: plate,
+                              height: plate,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius:
+                                    BorderRadius.circular(28),
+                                border: Border.all(
+                                    color: BrandColors.emerald100),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: BrandColors.emerald500
+                                        .withValues(alpha: 0.18),
+                                    blurRadius: 28,
+                                    offset: const Offset(0, 10),
+                                  ),
+                                ],
+                              ),
+                              alignment: Alignment.center,
+                              child: Image.asset(
+                                'assets/images/logo.png',
+                                width: plate * 0.72,
+                                height: plate * 0.72,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) => Text(
+                                  'م',
+                                  style: TextStyle(
+                                    color: BrandColors.emerald600,
+                                    fontSize: plate * 0.5,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            const Text(
+                              'مرصود',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 32,
+                                fontWeight: FontWeight.w900,
+                                color: BrandColors.navy900,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            const Text(
+                              'نظام إدارة الأعمال',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: BrandColors.slate500,
+                              ),
+                            ),
+                            const SizedBox(height: 48),
+                            const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                    BrandColors.emerald500),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 24),
-                const Text(
-                  'مرصود',
-                  style: TextStyle(                    fontSize: 32,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF0A2540),
-                    letterSpacing: 0.5,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'نظام إدارة الأعمال',
-                  style: TextStyle(                    fontSize: 14,
-                    color: Color(0xFF64748B),
-                  ),
-                ),
-                const SizedBox(height: 60),
-                const SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.5,
-                    valueColor:
-                        AlwaysStoppedAnimation<Color>(Color(0xFF059669)),
-                  ),
-                ),
-              ],
-            ),
+              );
+            },
           ),
         ),
       ),

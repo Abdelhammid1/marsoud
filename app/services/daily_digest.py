@@ -458,24 +458,25 @@ def build_digest(company_id, employee_id, day=None):
                 title = "تقرير يومي جاهز للمراجعة"
                 if co_name:
                     title = f"تقرير يومي جاهز للمراجعة — {co_name}"
-                n = Notification(
-                    company_id=company_id,
-                    user_id=user.id,
+                # MARSOUD-PUSH-COMPLETE-01 — central entry.
+                from app.services.opsflow_extras import emit_notification
+                emit_notification(
+                    user.id, company_id=company_id,
                     kind=NotificationKind.DIGEST_DRAFT_READY,
                     title=title,
                     body=(f"تقرير نشاطك ليوم {day_marker} جاهز — "
                             f"راجعه، ضيف ملاحظاتك، وابعته للمالك."),
                     link_url="/my/daily-reports",
-                )
-                db.session.add(n)
-                db.session.flush()
+                    dedupe_key=(f"digest-ready:{company_id}:"
+                                f"{user.id}:{day_marker}"),
+                    commit=False)
     except Exception:
         pass
 
     return report
 
 
-def submit_report(report_id, employee_user_id):
+def submit_report(report_id, employee_user_id, push=True):
     """Employee-triggered: DRAFT → SUBMITTED.
 
     Notifies every user with permission to see this employee's reports
@@ -514,15 +515,19 @@ def submit_report(report_id, employee_user_id):
             if uid in notified:
                 continue
             notified.add(uid)
-            db.session.add(Notification(
-                company_id=r.company_id,
-                user_id=uid,
+            # MARSOUD-PUSH-COMPLETE-01 — central entry; bulk
+            # submission passes push=False and sends ONE
+            # aggregate push instead of one per report.
+            from app.services.opsflow_extras import emit_notification
+            emit_notification(
+                uid, company_id=r.company_id,
                 kind=NotificationKind.EMPLOYEE_REPORT_SUBMITTED,
                 title=f"تقرير موظف جديد: {r.employee.name}",
                 body=(f"تقرير يوم {r.report_date.isoformat()} "
                         f"وصلك من {r.employee.name}."),
                 link_url=f"/reports/employees/{r.employee_id}/{r.id}",
-            ))
+                dedupe_key=f"report-submitted:{r.id}:{uid}",
+                commit=False, push=push)
         db.session.flush()
     except Exception:
         pass
@@ -572,7 +577,7 @@ def submit_reports_bulk(employee_id, company_id, report_ids, employee_user_id,
                 db.session.flush()
             except Exception:
                 pass
-            submit_report(rid, employee_user_id)
+            submit_report(rid, employee_user_id, push=not aggregate)
             if aggregate:
                 link = f"/reports/employees/{employee_id}/{rid}"
                 for n in Notification.query.filter_by(
@@ -592,13 +597,15 @@ def submit_reports_bulk(employee_id, company_id, report_ids, employee_user_id,
             emp = db.session.get(Employee, employee_id)
             name = emp.name if emp else ""
             for uid in recipients:
-                db.session.add(Notification(
-                    company_id=company_id, user_id=uid,
+                from app.services.opsflow_extras import emit_notification
+                emit_notification(
+                    uid, company_id=company_id,
                     kind=NotificationKind.EMPLOYEE_REPORT_SUBMITTED,
                     title=f"{res['sent']} تقارير جديدة من {name}",
                     body=f"{name} أرسل {res['sent']} تقارير يومية دفعة واحدة.",
                     link_url=f"/reports/employees/{employee_id}/{last}",
-                ))
+                    dedupe_key=f"report-bulk:{last}:{uid}:{res['sent']}",
+                    commit=False)
             db.session.commit()
         except Exception:
             db.session.rollback()

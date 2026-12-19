@@ -19,7 +19,7 @@ callers.
 """
 from datetime import datetime
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, g
 from flask_login import current_user
 
 from app import db
@@ -94,6 +94,17 @@ def register_token():
         platform = "android"
     device_label = (body.get("device_label") or "").strip()[:120] or None
 
+    # MARSOUD-PUSH-COMPLETE-01 — shared-device invariant: this
+    # physical device's token must never stay active for another
+    # user (logout timeout + colleague login used to leak the
+    # first user's push content to the second). Registering
+    # deactivates every other user's row for the same token.
+    PushToken.query.filter(
+        PushToken.token == tok,
+        PushToken.user_id != current_user.id,
+        PushToken.is_active.is_(True),
+    ).update({PushToken.is_active: False},
+             synchronize_session=False)
     existing = PushToken.query.filter_by(
         user_id=current_user.id, token=tok).first()
     if existing:
@@ -146,3 +157,44 @@ def revoke_by_token():
         r.is_active = False
     db.session.commit()
     return jsonify({"ok": True, "revoked": len(rows)})
+
+
+# ─── MARSOUD-PUSH-COMPLETE-01: preferences ─────────────────────
+@bp.route("/preferences", methods=["GET"])
+def get_preferences():
+    """User + company push switches for the settings screen."""
+    from app.services.push_notifications import preferences_payload
+    return jsonify(preferences_payload(
+        current_user.id, g.active_company.id))
+
+
+@bp.route("/preferences", methods=["PUT"])
+def update_preferences():
+    """Body: {"enabled": bool, "categories": {key: bool},
+    "company_enabled": bool (owner/admin/ceo only)}.
+    The bell is never affected — this only gates Push."""
+    from app import db as _db
+    from app.models.user import user_companies
+    from app.services.push_notifications import (
+        get_or_create_pref, preferences_payload)
+    body = _body()
+    row = get_or_create_pref(current_user.id, g.active_company.id)
+    if "enabled" in body:
+        row.enabled = bool(body["enabled"])
+    if isinstance(body.get("categories"), dict):
+        row.set_categories(body["categories"])
+    if "company_enabled" in body:
+        membership = _db.session.execute(
+            user_companies.select().where(
+                user_companies.c.user_id == current_user.id,
+                user_companies.c.company_id == g.active_company.id)
+        ).first()
+        if not membership or membership.role not in (
+                "owner", "admin", "ceo"):
+            _db.session.rollback()
+            return _err("company_admin_required", 403)
+        company_row = get_or_create_pref(None, g.active_company.id)
+        company_row.enabled = bool(body["company_enabled"])
+    _db.session.commit()
+    return jsonify(preferences_payload(
+        current_user.id, g.active_company.id))

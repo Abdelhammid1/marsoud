@@ -1,0 +1,113 @@
+{% extends "admin/base.html" %}
+{% block page_title %}إشعارات Push — إدارة المنصة{% endblock %}
+{% block content %}
+{# MARSOUD-PUSH-COMPLETE-01 (Abdelhamid 2026-12-19) #}
+<h2>🔔 إشعارات Push (Firebase Cloud Messaging)</h2>
+<p>كل مصادر الإشعارات تمر بالنقطة المركزية وتصل Push عبر طابور
+  الخلفية، مع سجل إرسال لكل إشعار. الجرس الداخلي يعمل دائمًا
+  حتى لو Push موقوف أو غير مهيأ.</p>
+
+{% if data.config.configured %}
+<div class="card p-6 mb-4" style="border-inline-start:4px solid #159b54">
+  <strong>✅ Firebase مهيأ على السيرفر</strong>
+  — المشروع: <span dir="ltr">{{ data.config.project_id or '—' }}</span>
+  · المصدر: <span dir="ltr">{{ data.config.source or '—' }}</span>
+  · قناة أندرويد: <span dir="ltr">{{ data.config.channel_id }}</span>
+</div>
+{% else %}
+<div class="card p-6 mb-4" style="border-inline-start:4px solid #e11d48">
+  <strong>⛔ Push غير مهيأ — لن يصل أي إشعار للموبايل.</strong>
+  <p>{{ data.config.reason }}</p>
+  <p>للتشغيل الفعلي: ملف service-account من نفس مشروع Firebase
+    الخاص بالتطبيق على السيرفر، و<code dir="ltr">google-services.json</code>
+    لحزمة <code dir="ltr">com.manasety.marsoud</code> في بناء أندرويد،
+    و<code dir="ltr">GoogleService-Info.plist</code> + مفتاح APNs
+    <code dir="ltr">.p8</code> في Firebase لبناء iOS.
+    التفاصيل في <code dir="ltr">docs/push-notifications.md</code>.</p>
+</div>
+{% endif %}
+
+<div class="card p-6 mb-4">
+  <p>مفتاح المنصة:
+    <strong>{{ 'مفعّل' if data.platform_enabled else 'موقوف' }}</strong>
+    · أجهزة نشطة: {{ data.active_tokens }}
+    (أندرويد {{ data.by_platform.get('android', 0) }} ·
+     iOS {{ data.by_platform.get('ios', 0) }})
+    · مستخدمون بأجهزة: {{ data.users_with_tokens }}</p>
+  <p>آخر {{ data.days }} أيام —
+    وصل: {{ data.by_status.get('sent', 0) + data.by_status.get('partial', 0) }}
+    · فشل: {{ data.by_status.get('failed', 0) }}
+    · في الطابور: {{ data.by_status.get('queued', 0) }}
+    · بلا جهاز: {{ data.by_status.get('skipped_no_token', 0) }}
+    · موقوف بالتفضيلات: {{ data.by_status.get('skipped_disabled', 0) }}
+    · Firebase غير مهيأ: {{ data.by_status.get('skipped_not_configured', 0) }}</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <form method="POST" action="{{ url_for('superadmin.push_notifications_platform_toggle') }}"
+          onsubmit="return confirm('{{ 'إيقاف Push على المنصة كلها؟ الجرس الداخلي سيظل يعمل.' if data.platform_enabled else 'تفعيل Push على المنصة؟' }}')">
+      <button class="btn-secondary text-xs">
+        {{ '⏸️ إيقاف Push منصّيًا' if data.platform_enabled else '▶️ تفعيل Push منصّيًا' }}
+      </button>
+    </form>
+    <form method="POST" action="{{ url_for('superadmin.push_notifications_cleanup') }}"
+          onsubmit="return confirm('تنظيف التوكنات القديمة والميتة والمشتركة؟')">
+      <button class="btn-secondary text-xs">🧹 تنظيف التوكنات</button>
+    </form>
+  </div>
+</div>
+
+<div class="card p-6 mb-4">
+  <h3>الشركات (آخر {{ data.days }} أيام)</h3>
+  <table class="data-table">
+    <thead><tr>
+      <th>الشركة</th><th>Push الشركة</th><th>وصل</th><th>فشل</th>
+      <th>تخطّي</th><th>طابور</th><th>إجراء</th>
+    </tr></thead>
+    <tbody>
+    {% for r in data.companies %}
+      <tr>
+        <td>{{ r.company.name }} (#{{ r.company.id }})</td>
+        <td>{{ 'مفعّل' if r.enabled else 'موقوف' }}</td>
+        <td>{{ r.sent }}</td><td>{{ r.failed }}</td>
+        <td>{{ r.skipped }}</td><td>{{ r.queued }}</td>
+        <td>
+          <form method="POST" action="{{ url_for('superadmin.push_notifications_company_toggle', company_id=r.company.id) }}"
+                onsubmit="return confirm('{{ 'إيقاف' if r.enabled else 'تفعيل' }} Push لشركة {{ r.company.name }}؟')">
+            <button class="btn-secondary text-xs">
+              {{ '⏸️ إيقاف' if r.enabled else '▶️ تفعيل' }}
+            </button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7">لا شركات.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card p-6">
+  <h3>أحدث ٥٠ إرسالًا عبر الشركات</h3>
+  <table class="data-table">
+    <thead><tr>
+      <th>#</th><th>شركة</th><th>مستخدم</th><th>النوع</th>
+      <th>الحالة</th><th>أجهزة</th><th>السبب</th><th>الوقت</th>
+    </tr></thead>
+    <tbody>
+    {% for log in data.recent %}
+      <tr>
+        <td>{{ log.id }}</td>
+        <td>#{{ log.company_id }}</td>
+        <td>#{{ log.user_id }}</td>
+        <td dir="ltr">{{ log.kind }}</td>
+        <td>{{ log.status_label_ar }}</td>
+        <td>{{ log.devices_sent }}/{{ log.devices_total }}</td>
+        <td class="text-xs">{{ log.reason or '—' }}</td>
+        <td dir="ltr">{{ log.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8">لا إرسالات بعد.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
