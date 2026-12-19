@@ -59,6 +59,13 @@ class _FakeAuth extends AuthNotifier {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // Real Rubik metrics (the default test font is far wider than any
+  // device font and reported a false 52px overflow at 390px).
+  setUpAll(() async {
+    final loader = FontLoader('Rubik')
+      ..addFont(rootBundle.load('assets/fonts/Rubik.ttf'));
+    await loader.load();
+  });
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(
     const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
