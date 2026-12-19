@@ -102,11 +102,13 @@ def main():
         user.is_superadmin = False
         user.status = "ACTIVE"
         user.email_verified_at = user.email_verified_at or datetime.utcnow()
+        # Password BEFORE any query (get_terms_version autoflushes,
+        # and password_hash is NOT NULL).
+        user.set_password(password)
         user.terms_version = get_terms_version()
         user.terms_accepted_at = user.terms_accepted_at or datetime.utcnow()
         user.default_company_id = company.id
         user.last_company_id = company.id
-        user.set_password(password)
         db.session.flush()
 
         role = Role.query.filter_by(
