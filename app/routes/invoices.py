@@ -742,6 +742,34 @@ def preview_pdf(invoice_id):
     )
 
 
+@bp.route("/<hid:invoice_id>/pdf-background", methods=["POST"])
+@login_required
+def pdf_background(invoice_id):
+    """MARSOUD-PERF-QUEUE-01 — generate the invoice PDF in the
+    background; download it from «المهام الخلفية» when done. The
+    direct preview above stays for immediate viewing."""
+    invoice = db.session.get(Invoice, invoice_id)
+    if not invoice or invoice.company_id != g.active_company.id:
+        flash("غير موجود", "error")
+        return redirect(url_for("invoices.index"))
+    from app.services.job_queue import (
+        enqueue, queue_enabled_for_company)
+    job_id = None
+    if queue_enabled_for_company(invoice.company_id):
+        job_id = enqueue(
+            "invoice_pdf", {"invoice_id": invoice.id},
+            company_id=invoice.company_id,
+            title_ar=f"توليد PDF فاتورة #{invoice.number}",
+            created_by_id=current_user.id)
+    if job_id:
+        flash("PDF قيد التجهيز في الخلفية — نزّله من «المهام "
+              "الخلفية» عند اكتماله", "info")
+        return redirect(url_for("background_jobs.index"))
+    flash("طابور المهام غير مفعّل لشركتك — استخدم «معاينة PDF» "
+          "المباشرة", "warning")
+    return redirect(url_for("invoices.view", invoice_id=invoice_id))
+
+
 @bp.route("/<hid:invoice_id>")
 @login_required
 def view(invoice_id):
@@ -864,8 +892,13 @@ def send_overdue_reminder_route(invoice_id):
         flash("الفاتورة لسه مش متأخرة — استخدم زرار إعادة الإرسال العادي.",
                "warning")
         return redirect(url_for("invoices.view", invoice_id=invoice_id))
-    ok = send_overdue_reminder(invoice, f"overdue_{days_late}")
-    if ok:
+    ok = send_overdue_reminder(
+        invoice, f"overdue_{days_late}",
+        record_reminder={"kind": "overdue", "days": days_late})
+    if ok == "queued":
+        flash("التذكير قيد التجهيز وسيُرسل خلال لحظات — "
+              "تابع حالته من «المهام الخلفية»", "info")
+    elif ok:
         # Record the send so the invoice view can render a
         # "آخر تذكير بتاريخ ..." line. Use a manual threshold
         # (999) for manual sends so it doesn't collide with the
@@ -1226,7 +1259,11 @@ def resend_cancel_email(invoice_id):
         return redirect(url_for("invoices.view", invoice_id=invoice_id))
     from app.services.email import send_invoice_cancelled_email
     from datetime import datetime as _dt
-    if send_invoice_cancelled_email(invoice):
+    _res = send_invoice_cancelled_email(invoice)
+    if _res == "queued":
+        flash("إشعار الإلغاء قيد التجهيز وسيُرسل خلال لحظات — "
+              "تابع حالته من «المهام الخلفية»", "info")
+    elif _res is True:
         invoice.cancel_email_sent_at = _dt.utcnow()
         db.session.commit()
         flash("تم إرسال إشعار الإلغاء بنجاح", "success")

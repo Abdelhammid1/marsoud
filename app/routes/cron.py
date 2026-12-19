@@ -377,6 +377,18 @@ def tick():
         summary["whatsapp_reports"] = _run(
             "whatsapp_reports", _whatsapp_reports)
 
+        # MARSOUD-PERF-QUEUE-01 — background job queue backstop:
+        # the in-process worker thread normally drains jobs within
+        # seconds; the tick guarantees progress even if every
+        # worker thread died, and prunes request metrics (P95).
+        def _background_jobs():
+            from app.services.job_queue import process_due_jobs
+            from app.services.request_metrics import prune_metrics
+            return {"jobs": process_due_jobs(limit=50),
+                    "metrics_pruned": prune_metrics()}
+        summary["background_jobs"] = _run(
+            "background_jobs", _background_jobs)
+
         # Attach the full summary to the __tick__ tracker row so a
         # human reading /admin/ops-health can see the whole payload
         # at a glance.

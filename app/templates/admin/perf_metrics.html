@@ -1,0 +1,80 @@
+{% extends "admin/base.html" %}
+{% block page_title %}قياس زمن الرد P95/P99 — إدارة المنصة{% endblock %}
+{% block content %}
+{# MARSOUD-PERF-P95-01 / WEBP-01 (Abdelhamid 2026-12-19) #}
+<h2>📈 قياس زمن الرد (P50 / P95 / P99)</h2>
+<p>عينات خفيفة من طلبات حقيقية: مسار معمّم بلا معرّفات، طريقة، حالة،
+  زمن — بلا بيانات مستخدم أو أسرار. كتابة مجمعة مخنوقة لا تبطئ
+  الطلبات، واحتفاظ محدود يُنقّى من cron.</p>
+<div class="flex gap-2 mb-4">
+  {% for h, label in [(1, 'آخر ساعة'), (24, 'آخر ٢٤ ساعة'), (168, 'آخر ٧ أيام')] %}
+  <a class="btn-secondary text-sm {{ 'font-extrabold' if data.hours == h }}"
+     href="{{ url_for('superadmin.perf_metrics_index', hours=h) }}">{{ label }}</a>
+  {% endfor %}
+</div>
+<div class="card p-6 mb-4">
+  <p>عينات: {{ data.samples }} ·
+     P50: <b>{{ '%.0f'|format(data.p50) if data.p50 is not none else '—' }}ms</b> ·
+     P95: <b>{{ '%.0f'|format(data.p95) if data.p95 is not none else '—' }}ms</b> ·
+     P99: <b>{{ '%.0f'|format(data.p99) if data.p99 is not none else '—' }}ms</b> ·
+     القياس: {{ 'مفعّل' if data.enabled else 'موقوف' }} ·
+     الاحتفاظ: {{ data.retention_days }} يوم</p>
+</div>
+<div class="card p-6 mb-4">
+  <h3>أبطأ المسارات (بـP95)</h3>
+  <table class="data-table">
+    <thead><tr>
+      <th>المسار</th><th>طلبات</th><th>P50</th><th>P95</th>
+      <th>P99</th><th>الأبطأ</th><th>أخطاء 5xx</th>
+    </tr></thead>
+    <tbody>
+    {% for r in data.routes %}
+      <tr>
+        <td dir="ltr" class="text-left">{{ r.method }} {{ r.route }}</td>
+        <td>{{ r.count }}</td>
+        <td>{{ '%.0f'|format(r.p50) }}ms</td>
+        <td><b>{{ '%.0f'|format(r.p95) }}ms</b></td>
+        <td>{{ '%.0f'|format(r.p99) }}ms</td>
+        <td>{{ '%.0f'|format(r.max) }}ms</td>
+        <td>{{ r.error_pct }}%</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7">لا عينات في هذه الفترة بعد — ستظهر مع أول طلبات حقيقية.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+<div class="card p-6 mb-4">
+  <h3>إعدادات القياس</h3>
+  <form method="POST" action="{{ url_for('superadmin.perf_metrics_settings') }}"
+        class="flex flex-wrap items-center gap-4">
+    <label class="flex items-center gap-2">
+      <input type="checkbox" name="request_metrics_enabled" value="1"
+             {% if data.enabled %}checked{% endif %}> تفعيل القياس</label>
+    <label>الاحتفاظ (يوم)
+      <input type="number" name="retention_days" min="1" max="90"
+             value="{{ data.retention_days }}" class="w-20"></label>
+    <button class="btn-primary text-sm px-4 py-2">حفظ</button>
+  </form>
+</div>
+<div class="card p-6">
+  <h3>صور ثابتة: الأصل مقابل WebP</h3>
+  <p class="text-sm">النسخة الأخف تُقدَّم عبر &lt;picture&gt; والأصل
+    يبقى fallback وللإيميل. شعارات الشركات تُحوَّل عند الرفع أو أول عرض.</p>
+  <table class="data-table">
+    <thead><tr><th>الصورة</th><th>الأصل</th><th>WebP</th><th>التوفير</th></tr></thead>
+    <tbody>
+    {% for r in webp_rows %}
+      <tr>
+        <td dir="ltr" class="text-left">{{ r.name }}</td>
+        <td>{{ '%.1f'|format(r.bytes / 1024) }}KB</td>
+        <td>{{ ('%.1f'|format(r.webp_bytes / 1024) ~ 'KB') if r.webp_bytes else '—' }}</td>
+        <td>{{ ('%.0f%%'|format(100 * (1 - r.webp_bytes / r.bytes))) if r.webp_bytes else '—' }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4">لا صور.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

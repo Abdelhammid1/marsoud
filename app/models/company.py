@@ -201,6 +201,17 @@ class Company(db.Model):
         db.Boolean, default=True, nullable=False)
     change_feed_superadmin_disabled = db.Column(
         db.Boolean, default=False, nullable=False)
+    # MARSOUD-PERF-QUEUE-01 / MARSOUD-PERF-WEBP-01 (Abdelhamid
+    # 2026-12-19) — background job queue (company on/off + platform
+    # kill switch the company cannot override; off = the old
+    # synchronous path, never a silent drop) and WebP variants for
+    # uploaded logos.
+    background_queue_enabled = db.Column(
+        db.Boolean, default=True, nullable=False)
+    background_queue_superadmin_disabled = db.Column(
+        db.Boolean, default=False, nullable=False)
+    webp_enabled = db.Column(
+        db.Boolean, default=True, nullable=False)
     whatsapp_suggested_tags_json = db.Column(db.Text, nullable=True)
     def whatsapp_suggested_tags(self):
         import json as _json

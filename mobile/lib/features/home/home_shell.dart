@@ -8,7 +8,6 @@
 import 'dart:async'; // MARSOUD-MOBILE-LOGOUT-HANG-01 — unawaited + timeout
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -206,25 +205,39 @@ class _HomeShellState extends ConsumerState<HomeShell>
   bool _onScroll(ScrollNotification n) {
     _lastInteraction = DateTime.now();
     if (n.metrics.axis != Axis.vertical) return false;
-    if (n is UserScrollNotification) {
-      if (n.direction == ScrollDirection.reverse && n.metrics.pixels > 24) {
-        // Scrolling down through content.
-        if (_navVisible) setState(() => _navVisible = false);
-      } else if (n.direction == ScrollDirection.forward) {
-        if (!_navVisible) setState(() => _navVisible = true);
+    // MARSOUD-MOBILE-TRIAL-20261219 — one source of truth for
+    // direction: the signed scrollDelta of the OUTERMOST vertical
+    // scrollable only (depth 0). The old code mixed
+    // UserScrollNotification direction with a drag accumulator
+    // that never reset on direction change, and listened to
+    // nested scrollables too — on device (More screen) the bar
+    // hid while scrolling up and did not come back. Positive
+    // delta = moving down through content (hide); negative =
+    // moving back up (show). Always show at the very top and at
+    // the very bottom of the page.
+    if (n.depth != 0) return false;
+    final m = n.metrics;
+    if (m.pixels <= 0 || m.pixels >= m.maxScrollExtent - 1) {
+      _scrollAccum = 0;
+      if (!_navVisible) setState(() => _navVisible = true);
+      return false;
+    }
+    if (n is ScrollUpdateNotification) {
+      final delta = n.scrollDelta ?? 0;
+      if (delta == 0) return false;
+      // Direction change starts a fresh accumulation.
+      if ((_scrollAccum > 0 && delta < 0) ||
+          (_scrollAccum < 0 && delta > 0)) {
+        _scrollAccum = 0;
       }
-    } else if (n is ScrollUpdateNotification && n.dragDetails != null) {
-      _scrollAccum += n.scrollDelta ?? 0;
-      if (_scrollAccum > 48 && n.metrics.pixels > 24) {
+      _scrollAccum += delta;
+      if (_scrollAccum > 48 && m.pixels > 24) {
         if (_navVisible) setState(() => _navVisible = false);
         _scrollAccum = 0;
       } else if (_scrollAccum < -24) {
         if (!_navVisible) setState(() => _navVisible = true);
         _scrollAccum = 0;
       }
-    }
-    if (n.metrics.pixels <= 0 && !_navVisible) {
-      setState(() => _navVisible = true);
     }
     return false;
   }

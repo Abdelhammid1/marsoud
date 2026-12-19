@@ -971,13 +971,20 @@ class _MetricBox extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: 5),
-          Text(
-            value,
-            style: const TextStyle(
-              color: BrandColors.navy900,
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-              fontFamily: 'Rubik',
+          // MARSOUD-MOBILE-TRIAL-20261219 — see custody tile.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              value,
+              maxLines: 1,
+              softWrap: false,
+              style: const TextStyle(
+                color: BrandColors.navy900,
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                fontFamily: 'Rubik',
+              ),
             ),
           ),
         ],

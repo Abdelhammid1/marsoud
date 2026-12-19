@@ -84,14 +84,29 @@ def process_invoice_reminders():
         # before-due-date thresholds
         for d in cfg.get("days_before", []):
             if days_until == d and not _already_sent(inv.id, "before", d):
-                if send_overdue_reminder(inv, f"before_{d}"):
+                # MARSOUD-PERF-QUEUE-01 — queued: the worker records
+                # InvoiceReminderSent only after the real send, so a
+                # dead-lettered reminder is retried next tick instead
+                # of being marked sent and lost.
+                res = send_overdue_reminder(
+                    inv, f"before_{d}",
+                    record_reminder={"kind": "before", "days": d})
+                if res == "queued":
+                    sent_counts["before"] += 1
+                elif res:
                     _mark_sent(inv.id, inv.company_id, "before", d)
                     sent_counts["before"] += 1
         # overdue thresholds (days past due)
         days_overdue = -days_until  # positive = past due
         for d in cfg.get("overdue_days", []):
             if days_overdue == d and days_overdue >= 0 and not _already_sent(inv.id, "overdue", d):
-                if send_overdue_reminder(inv, "overdue" if d == 0 else f"overdue_{d}"):
+                res = send_overdue_reminder(
+                    inv, "overdue" if d == 0 else f"overdue_{d}",
+                    record_reminder={"kind": "overdue", "days": d},
+                    mark_overdue=days_overdue > 0)
+                if res == "queued":
+                    sent_counts["overdue"] += 1
+                elif res:
                     _mark_sent(inv.id, inv.company_id, "overdue", d)
                     if inv.status != InvoiceStatus.OVERDUE and days_overdue > 0:
                         inv.status = InvoiceStatus.OVERDUE
@@ -154,8 +169,13 @@ def process_installment_reminders():
         for d in cfg.get("days_before", []):
             if days_until == d and not _installment_already_sent(
                     inst.id, "before", d):
-                if _send_installment_reminder(inv, inst,
-                                                f"before_{d}"):
+                res = _send_installment_reminder(
+                    inv, inst, f"before_{d}",
+                    record={"installment_id": inst.id,
+                            "kind": "before", "days": d})
+                if res == "queued":
+                    sent_counts["before"] += 1
+                elif res:
                     _installment_mark_sent(inst.id, inv.company_id,
                                              "before", d)
                     sent_counts["before"] += 1
@@ -164,7 +184,13 @@ def process_installment_reminders():
             if days_overdue == d and days_overdue >= 0 and \
                     not _installment_already_sent(inst.id, "overdue", d):
                 label = "overdue" if d == 0 else f"overdue_{d}"
-                if _send_installment_reminder(inv, inst, label):
+                res = _send_installment_reminder(
+                    inv, inst, label,
+                    record={"installment_id": inst.id,
+                            "kind": "overdue", "days": d})
+                if res == "queued":
+                    sent_counts["overdue"] += 1
+                elif res:
                     _installment_mark_sent(inst.id, inv.company_id,
                                              "overdue", d)
                     sent_counts["overdue"] += 1
@@ -188,7 +214,8 @@ def _installment_mark_sent(installment_id, company_id, kind, days):
     ))
 
 
-def _send_installment_reminder(invoice, installment, label):
+def _send_installment_reminder(invoice, installment, label,
+                               record=None):
     """MARSOUD-INVOICE-INSTALLMENT-EMAILS-01 (2026-09-08) — delegate
     to send_installment_email so all installment-flavored notifications
     share one template + one visual language (the Tabby-style
@@ -199,7 +226,8 @@ def _send_installment_reminder(invoice, installment, label):
     from app.services.email import send_installment_email
     kind = "due_today" if label == "overdue" else label
     return send_installment_email(
-        invoice, kind, installment=installment)
+        invoice, kind, installment=installment,
+        record_installment_reminder=record)
 
 
 # ─── MARSOUD-57.3: subscription expiry reminders ─────────────────────────

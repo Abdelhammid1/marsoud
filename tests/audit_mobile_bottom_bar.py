@@ -42,13 +42,17 @@ check("not Scaffold bottomNavigationBar slot (overlay, no resize)",
 check("hide/show animation via AnimatedSlide offset (0,1)",
       "AnimatedSlide" in shell and "Offset(0, 1)" in shell
       and "_navVisible" in shell)
-check("scroll-driven: reverse hides, forward shows, vertical only",
+check("scroll-driven: signed delta hides down / shows up, vertical only",
       "NotificationListener<ScrollNotification>" in shell
-      and "ScrollDirection.reverse" in shell
-      and "ScrollDirection.forward" in shell
+      and "scrollDelta" in shell
+      and "_scrollAccum > 48" in shell
+      and "_scrollAccum < -24" in shell
       and "Axis.vertical" in shell)
-check("shows again at top and on route change",
-      "pixels <= 0" in shell and "_lastPath" in shell)
+check("outermost scrollable only (nested cannot flip the bar)",
+      "n.depth != 0" in shell)
+check("shows again at top, at bottom, and on route change",
+      "pixels <= 0" in shell and "maxScrollExtent" in shell
+      and "_lastPath" in shell)
 check("reserved bottom padding incl. safe-area inset",
       "70 + bottomInset" in shell
       and "MediaQuery.paddingOf(context).bottom" in shell)

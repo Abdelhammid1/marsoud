@@ -141,6 +141,7 @@ def create_app(config_class=Config):
     from app.routes.reports import bp as reports_bp
     from app.routes.agent import bp as agent_bp
     from app.routes.cron import bp as cron_bp
+    from app.routes.background_jobs import bp as background_jobs_bp  # MARSOUD-PERF-QUEUE-01
     from app.routes.products import bp as products_bp
     from app.routes.payment_methods import bp as pmethods_bp
     from app.routes.vendor_bills import bp as vbills_bp
@@ -251,6 +252,7 @@ def create_app(config_class=Config):
     app.register_blueprint(reports_bp, url_prefix="/reports")
     app.register_blueprint(agent_bp, url_prefix="/agent")
     app.register_blueprint(cron_bp, url_prefix="/cron")
+    app.register_blueprint(background_jobs_bp, url_prefix="/background-jobs")
     app.register_blueprint(products_bp, url_prefix="/products")
     app.register_blueprint(pmethods_bp, url_prefix="/payment-methods")
     app.register_blueprint(vbills_bp, url_prefix="/vendor-bills")
@@ -1159,6 +1161,20 @@ def create_app(config_class=Config):
 
         return {"static_v": static_v}
 
+    # MARSOUD-PERF-WEBP-01 — <picture> WebP source for company logos
+    # (original remains the <img> fallback; None = no variant).
+    @app.context_processor
+    def inject_logo_webp():
+        def logo_webp_url(company):
+            try:
+                from app.services.images_webp import webp_url_for
+                return webp_url_for(
+                    company, getattr(company, "logo_path", None),
+                    app.root_path)
+            except Exception:
+                return None
+        return {"logo_webp_url": logo_webp_url}
+
     @app.context_processor
     def inject_turnstile_site_key():
         return {"turnstile_site_key":
@@ -1488,6 +1504,27 @@ def create_app(config_class=Config):
             elif path.startswith("/api/"):
                 response.headers.setdefault(
                     "Cache-Control", "no-store")
+        except Exception:
+            pass
+        return response
+
+    # MARSOUD-PERF-P95-01 (Abdelhamid 2026-12-19) — P50/P95/P99
+    # response-time samples: generalised rule only (no IDs/query/
+    # user), buffered in memory, bulk-flushed throttled. Static is
+    # skipped (nginx serves it). See services/request_metrics.py.
+    @app.after_request
+    def _record_request_metric(response):
+        try:
+            if request.url_rule is not None and not (
+                    request.path or "").startswith("/static/"):
+                t0 = getattr(g, "_perf_t0", None)
+                if t0 is not None:
+                    from app.services.request_metrics import record
+                    active = g.get("active_company")
+                    record(str(request.url_rule), request.method,
+                           response.status_code,
+                           (_time_perf.perf_counter() - t0) * 1000,
+                           company_id=active.id if active else None)
         except Exception:
             pass
         return response

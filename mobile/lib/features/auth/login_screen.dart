@@ -251,8 +251,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               children: [
                 const SizedBox(height: 20),
                 // Real Marsoud logo asset (not the Stitch shield).
+                // MARSOUD-MOBILE-TRIAL-20261219 — logo centred.
                 Align(
-                  alignment: Alignment.centerRight,
+                  alignment: Alignment.center,
                   child: Container(
                     width: 56,
                     height: 56,
@@ -287,13 +288,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   style: TextStyle(                    fontSize: 26,
                     fontWeight: FontWeight.w800,
                     color: Color(0xFF0A2540),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'مرحباً بك مجدداً، أدخل بياناتك للمتابعة',
-                  style: TextStyle(                    fontSize: 14,
-                    color: Color(0xFF64748B),
                   ),
                 ),
                 const SizedBox(height: 32),

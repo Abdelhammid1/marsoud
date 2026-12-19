@@ -57,6 +57,17 @@ def _save_logo(company, file_storage):
                 os.remove(stale)
             except OSError:
                 pass
+    # MARSOUD-PERF-WEBP-01 — WebP sibling for screen display (the
+    # original stays for email/PDF/old links). A stale variant from
+    # a previous logo must never survive a replace.
+    try:
+        from app.services.images_webp import (
+            ensure_webp_variant, remove_webp_variant)
+        remove_webp_variant(out_path)
+        if getattr(company, "webp_enabled", True):
+            ensure_webp_variant(out_path)
+    except Exception:
+        current_app.logger.exception("logo webp variant failed")
     return f"/static/logos/{out_name}"
 
 
@@ -202,6 +213,8 @@ def edit(company_id):
                         os.remove(disk)
                     except OSError:
                         pass
+                from app.services.images_webp import remove_webp_variant
+                remove_webp_variant(disk)
             company.logo_path = None
 
         company.name = request.form.get("name", company.name).strip()
