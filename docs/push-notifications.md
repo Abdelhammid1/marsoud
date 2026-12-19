@@ -68,7 +68,7 @@ Push بصوت وتظهر فوق الموبايل وكل المصادر متكا�
    المشروع.
 
 ### Android
-1. `google-services.json` لحزمة **`com.manasety.marsoud`** من
+1. `google-services.json` لحزمة **`ai.manasety.marsoud`** من
    Firebase Console يوضع في `mobile/android/app/` وقت البناء
    (gitignored — لا يُرفع للريبو). بدونه لا Firebase ولا توكن،
    وبناء التجربة يعطّل بلجن google-services محليًا فقط.
@@ -80,7 +80,7 @@ Push بصوت وتظهر فوق الموبايل وكل المصادر متكا�
    شركات.
 
 ### iOS
-1. `GoogleService-Info.plist` لحزمة **`com.manasety.marsoud`**
+1. `GoogleService-Info.plist` لحزمة **`ai.manasety.marsoud`**
    داخل `mobile/ios/Runner/` ومضاف لمشروع Xcode (gitignored).
 2. مفتاح **APNs `.p8`** من حساب Apple Developer يُرفع في Firebase
    Console (Project settings ← Cloud Messaging ← iOS app) مع

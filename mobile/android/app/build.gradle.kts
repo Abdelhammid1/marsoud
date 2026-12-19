@@ -51,7 +51,7 @@ if (buildingRelease && !hasKeystore) {
 }
 
 android {
-    namespace = "com.manasety.marsoud"
+    namespace = "ai.manasety.marsoud"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -77,7 +77,7 @@ android {
         // Marsoud is this app. LOCKED once Play accepts the first
         // bundle — a different id is a different listing with no
         // installs, reviews or update path. Do not "tidy" it.
-        applicationId = "com.manasety.marsoud"
+        applicationId = "ai.manasety.marsoud"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

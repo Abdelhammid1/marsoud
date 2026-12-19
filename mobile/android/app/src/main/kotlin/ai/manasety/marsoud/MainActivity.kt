@@ -1,4 +1,4 @@
-package com.manasety.marsoud
+package ai.manasety.marsoud
 
 import io.flutter.embedding.android.FlutterActivity
 

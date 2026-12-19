@@ -114,7 +114,7 @@ Checks worth repeating each release:
 - its `project_id` matches the server's
   `instance/firebase-service-account.json` (both `marsoud-5e3e1`),
   otherwise push tokens register and notifications silently never arrive
-- its `package_name` matches `applicationId` (`com.manasety.marsoud`).
+- its `package_name` matches `applicationId` (`ai.manasety.marsoud`).
   A mismatch fails the build at `:app:processReleaseGoogleServices` with
   "No matching client found for package name" — loud, and preferable to
   the alternative. `google-services.json` is per-package, so changing the

@@ -12,7 +12,7 @@ You need three things in place on Apple's side:
      Xcode Cloud is free but only becomes usable inside a paid
      team account.
   2. **App Store Connect app record**
-     - Bundle ID: `com.manasety.marsoud` (must match
+     - Bundle ID: `ai.manasety.marsoud` (must match
        `PRODUCT_BUNDLE_IDENTIFIER` in
        `ios/Runner.xcodeproj/project.pbxproj`)
      - Name: Marsoud (or your localised variant)
@@ -28,7 +28,7 @@ The repo does NOT ship `ios/Runner/GoogleService-Info.plist` on purpose
 prod) may want its own. Ship it before the first archive:
 
   1. Firebase Console → Project Settings → Your apps
-  2. Add an iOS app with bundle ID `com.manasety.marsoud`
+  2. Add an iOS app with bundle ID `ai.manasety.marsoud`
   3. Download `GoogleService-Info.plist`
   4. Drop it into `ios/Runner/GoogleService-Info.plist`
   5. Open Xcode, drag the file into the `Runner` group under

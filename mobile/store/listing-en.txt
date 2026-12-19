@@ -1,49 +1,69 @@
-# NOT IN USE — the listing's default language is العربية (ar).
-# Kept only in case English is later added as an extra translation;
-# if it is, the interface-is-Arabic line below matters, because an
-# English listing is the fallback for every non-Arabic locale.
+# English listing — add as an extra translation; default language is Arabic (ar).
+# Note: the app interface is in Arabic (right-to-left).
 
 TITLE (max 30)
 مرصود – Marsoud
 
 SHORT DESCRIPTION (max 80)
-Employee app for Marsoud: attendance, tasks, leads, meetings and requests.
+Run your company from your phone: CRM, invoices, contracts, WhatsApp and team.
 
 FULL DESCRIPTION (max 4000)
-Marsoud is a complete business management platform for companies. This app is the employee side of it — everything you need from your working day, on your phone.
+Marsoud is a complete business management platform for companies, and this is
+its official app: your whole company on your phone, in Arabic with a
+right-to-left interface. What you see follows your role and your company plan.
 
-Note: the app interface is in Arabic (right-to-left).
+🏠 YOUR DAY AT A GLANCE
+What needs you today: overdue tasks, due follow-ups, approvals waiting, and
+your key company indicators.
 
-⏱ ATTENDANCE
-Clock in and out from your phone with location capture, and review your full monthly record with the hours worked each day.
+👥 CUSTOMERS AND SALES
+Leads with stages and follow-ups, customers with balances, and call, WhatsApp
+and email straight from the customer card.
 
-✅ TASKS
-Every task you own or are part of, grouped by status — new, in progress, review, done, blocked — with its priority and due date.
+💬 WHATSAPP BUSINESS
+Customer conversations in one inbox, replies inside the conversation window
+or with approved templates, and a smart draft you review before sending.
 
-🎯 LEADS
-Track your leads through every stage: new, contacted, meeting scheduled, negotiation, proposal sent — with contact details and the expected value of each opportunity.
+🧾 INVOICES AND COLLECTION
+Create and send invoices, record payments, and follow due and overdue amounts
+across currencies.
 
-📅 MEETINGS AND SCHEDULE
-Your upcoming meetings and recurring commitments in one place, and you can add a new meeting from the app.
+📄 CONTRACTS AND PROJECTS
+Contracts with sprints, acceptance items, payments and minutes, plus your
+projects and team tasks with priorities and due dates.
 
-📮 REQUESTS
-Submit leave, advance and permission requests, and follow their status as they are reviewed.
+✅ APPROVALS AND REPORTS
+Leave, advance, custody and purchase approvals in one place, and sales,
+collection, receivables and cash-flow reports whose numbers open their lists.
 
-📝 DAILY REPORTS
-Write your daily report and send it to your manager directly from the app.
+🤖 SMART ASSISTANTS
+An accountant assistant, an analyst, and a guide inside the system — nothing
+financial or external runs without your confirmation.
 
-💵 CUSTODY
-Track the cash and items in your custody, and request new custody.
-
-📁 FILES AND ARCHIVE
-Your documents and attachments, always available.
+🧑‍💼 YOUR TEAM
+Location attendance, leave and advance requests, daily reports, custody,
+meetings, schedule, files and archive.
 
 🔔 INSTANT NOTIFICATIONS
-Get notified the moment a task is assigned to you, a meeting is coming up, or one of your leads is updated.
+Sound alerts for assignments, mentions, waiting approvals and customer
+messages; tapping opens exactly the right place.
+
+📴 WORKS ON WEAK CONNECTIONS
+Your latest real data stays available, and simple actions queue safely until
+you are back online, without duplication.
 
 —
-
-This app requires a Marsoud employee account issued by your company. If you do not have an account, contact the HR department where you work.
+This app requires a Marsoud account with your company. If you do not have an
+account, contact your company management.
 
 Website: https://marsoud.com
 Privacy policy: https://marsoud.com/privacy
+
+WHAT'S NEW (max 500)
+First release of the Marsoud app on the company accounts.
+
+• Your whole company on your phone: CRM, invoices, contracts, WhatsApp, tasks
+• Approvals, reports and smart assistants, confirmed by you first
+• Attendance, requests, custody and meetings for your team
+• Instant sound notifications that open the right place
+• Works on weak connections with your latest real data

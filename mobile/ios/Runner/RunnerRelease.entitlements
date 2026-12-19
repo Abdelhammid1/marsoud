@@ -6,7 +6,7 @@
          builds (TestFlight + App Store) must use the production
          APNs environment; Debug keeps Runner.entitlements
          (development/sandbox). Requires the Push Notifications
-         capability on the App ID com.manasety.marsoud in the
+         capability on the App ID ai.manasety.marsoud in the
          Apple Developer account and a provisioning profile that
          carries it — see docs/push-notifications.md. -->
     <key>aps-environment</key>
