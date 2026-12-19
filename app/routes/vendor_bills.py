@@ -163,7 +163,14 @@ def index():
     if date_to:
         q = q.filter(VendorBill.issue_date <= date_to)
 
-    bills = q.order_by(VendorBill.issue_date.desc(), VendorBill.id.desc()).all()
+    from sqlalchemy.orm import joinedload as _jl_vb, selectinload as _sil_vb
+    # MARSOUD-PERF-WEB-NPLUS1-01 — template reads b.vendor + b.items
+    # (+ it.sub_category) per row.
+    bills = (q.options(_jl_vb(VendorBill.vendor),
+                       _sil_vb(VendorBill.items)
+                       .selectinload(VendorBillItem.sub_category))
+             .order_by(VendorBill.issue_date.desc(),
+                       VendorBill.id.desc()).all())
 
     # MARSOUD-VBILL-REFUND-STATUS — same exclusion pattern as the
     # customer side (routes/invoices.py). Only `outstanding` used to

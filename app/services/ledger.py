@@ -459,11 +459,15 @@ def cash_accounts(company_id, active_only=False):
     deactivated — dropping it would rewrite history. The picker wants the
     opposite, so it passes True.
     """
+    # MARSOUD-PERF-WEB-NPLUS1-01 — whole chart in one query, walk in
+    # Python; the old walk lazy-loaded children node by node.
+    by_code, kids = _company_account_tree(company_id)
     out = []
     for code in (CASH_CODE, BANKS_HEADER_CODE):
-        root = get_account_by_code(company_id, code)
+        root = by_code.get(code)
         if root:
-            out.extend(_collect_postable(root, active_only=active_only))
+            out.extend(_collect_postable(root, active_only=active_only,
+                                         children_by_id=kids))
     return out
 
 
@@ -487,10 +491,12 @@ def postable_under(company_id, root_code, active_only=True):
     of accounts gets an empty picker and a clear message rather than a
     crash.
     """
-    root = get_account_by_code(company_id, root_code)
+    by_code, kids = _company_account_tree(company_id)
+    root = by_code.get(root_code)
     if not root:
         return []
-    return _collect_postable(root, active_only=active_only)
+    return _collect_postable(root, active_only=active_only,
+                             children_by_id=kids)
 
 
 def resolve_account_under(company_id, root_code, account_id,
@@ -540,21 +546,35 @@ def cash_and_bank_accounts(company_id):
     الصندوق. Header accounts are skipped as options but still traversed,
     because their children are the real accounts.
     """
+    by_code, kids = _company_account_tree(company_id)
     groups = []
-    cash_root = get_account_by_code(company_id, CASH_CODE)
+    cash_root = by_code.get(CASH_CODE)
     if cash_root:
-        cash = _collect_postable(cash_root, active_only=True)
+        cash = _collect_postable(cash_root, active_only=True,
+                                 children_by_id=kids)
         if cash:
             groups.append(("الصندوق", cash))
-    banks_root = get_account_by_code(company_id, BANKS_HEADER_CODE)
+    banks_root = by_code.get(BANKS_HEADER_CODE)
     if banks_root:
-        banks = _collect_postable(banks_root, active_only=True)
+        banks = _collect_postable(banks_root, active_only=True,
+                                  children_by_id=kids)
         if banks:
             groups.append(("البنوك", banks))
     return groups
 
 
-def _collect_postable(root, active_only=True):
+def _company_account_tree(company_id):
+    """({code: account}, {parent_id: [children]}) in one query."""
+    accs = Account.query.filter_by(company_id=company_id).all()
+    by_code, kids = {}, {}
+    for a in accs:
+        by_code.setdefault(a.code, a)
+        if a.parent_id is not None:
+            kids.setdefault(a.parent_id, []).append(a)
+    return by_code, kids
+
+
+def _collect_postable(root, active_only=True, children_by_id=None):
     """Postable accounts in `root`'s subtree, ordered by code.
 
     `active_only` is True for pickers (don't offer a disabled account) and
@@ -571,7 +591,9 @@ def _collect_postable(root, active_only=True):
         if getattr(node, "is_postable", True) and (
                 node.is_active or not active_only):
             found.append(node)
-        stack.extend(node.children or [])
+        stack.extend(children_by_id.get(node.id, [])
+                     if children_by_id is not None
+                     else (node.children or []))
     return sorted(found, key=lambda a: (a.code or ""))
 
 

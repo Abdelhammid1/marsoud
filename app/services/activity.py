@@ -308,18 +308,34 @@ def extract_entity_from_route(route):
 
 # ─── Toggle for VIEW logging (super-admin escape hatch) ────────────────
 def view_logging_enabled() -> bool:
-    """Honour the platform-settings toggle. Defaults to True if missing."""
+    """Honour the platform-settings toggle. Defaults to True if missing.
+
+    MARSOUD-PERF-WEB-NPLUS1-01 — memoised per request (it was read
+    twice on every page view); set_view_logging_enabled clears it."""
     try:
+        from flask import g, has_request_context
+        if has_request_context():
+            cached = g.get("_marsoud_view_logging")
+            if cached is not None:
+                return cached
         from app.models import PlatformSetting
         row = PlatformSetting.query.filter_by(key=VIEW_TOGGLE_KEY).first()
-        if not row:
-            return True
-        return (row.value or "").lower() not in ("0", "false", "off", "no")
+        result = True if not row else (
+            (row.value or "").lower() not in ("0", "false", "off", "no"))
+        if has_request_context():
+            g._marsoud_view_logging = result
+        return result
     except Exception:
         return True
 
 
 def set_view_logging_enabled(flag: bool):
+    try:
+        from flask import g, has_request_context
+        if has_request_context():
+            g.pop("_marsoud_view_logging", None)
+    except Exception:
+        pass
     from app.models import PlatformSetting
     row = PlatformSetting.query.filter_by(key=VIEW_TOGGLE_KEY).first()
     if not row:

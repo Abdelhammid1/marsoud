@@ -127,7 +127,10 @@ def index():
         except ValueError:
             pass
 
-    invoices = q.order_by(Invoice.issue_date.desc(), Invoice.id.desc()).all()
+    from sqlalchemy.orm import joinedload as _jl_inv
+    # MARSOUD-PERF-WEB-NPLUS1-01 — template reads inv.customer per row.
+    invoices = (q.options(_jl_inv(Invoice.customer))
+                .order_by(Invoice.issue_date.desc(), Invoice.id.desc()).all())
 
     # MARSOUD-FIX-INVOICE-TOTALS-CANCELLED (Abdelhamid 2026-07-24) —
     # CANCELLED / VOIDED / REFUNDED invoices used to inflate

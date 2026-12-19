@@ -67,10 +67,11 @@ def _valid_currency(raw):
 
 
 def _company_users():
-    rows = db.session.execute(
-        user_companies.select().where(user_companies.c.company_id == _cid())
-    ).fetchall()
-    return [u for u in (db.session.get(User, r.user_id) for r in rows) if u]
+    # MARSOUD-PERF-WEB-NPLUS1-01 — one join instead of get() per member.
+    return (User.query.join(
+                user_companies, user_companies.c.user_id == User.id)
+            .filter(user_companies.c.company_id == _cid())
+            .order_by(User.id).all())
 
 
 @bp.route("/")

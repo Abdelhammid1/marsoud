@@ -2,6 +2,18 @@ from datetime import datetime
 from app import db
 
 
+def _prefetch_fresh(marker):
+    """MARSOUD-PERF-WEB-NPLUS1-01 — a prefetched value is only valid
+    inside the request that computed it (marker identity on flask.g),
+    so a long-lived session can never serve a stale balance."""
+    try:
+        from flask import g, has_request_context
+        return (has_request_context()
+                and g.get("_perf_customer_marker") is marker)
+    except Exception:
+        return False
+
+
 class Customer(db.Model):
     __tablename__ = "customers"
     id = db.Column(db.Integer, primary_key=True)
@@ -53,6 +65,11 @@ class Customer(db.Model):
         refunds, credit notes, and receipts all end up in one number.
         Legacy customers without a sub-account fall back to the old
         sum-of-invoices calc to preserve pre-rebuild behaviour."""
+        # MARSOUD-PERF-WEB-NPLUS1-01 — list pages precompute balances
+        # for the whole page in one grouped query and stash them here.
+        _pre = self.__dict__.get("_prefetched_balance")
+        if _pre is not None and _prefetch_fresh(_pre[0]):
+            return _pre[1]
         if self.account_id and self.account is not None:
             return float(self.account.balance or 0)
         return sum(inv.balance for inv in self.invoices
@@ -75,6 +92,11 @@ class Customer(db.Model):
     # about what's manual vs. auto-derived.
     @property
     def resolved_contact_person(self):
+        # MARSOUD-PERF-WEB-NPLUS1-01 — list pages precompute the
+        # fallback ladder for the whole page in a few queries.
+        _pre = self.__dict__.get("_prefetched_contact_person")
+        if _pre is not None and _prefetch_fresh(_pre[0]):
+            return _pre[1]
         # 1. Manual override
         if self.contact_person:
             return (self.contact_person, "manual")
@@ -180,6 +202,11 @@ class Vendor(db.Model):
         vendor, taken directly from the sub-account under 2110. Positive
         = we owe them; negative = we prepaid. Legacy vendors without a
         sub-account fall back to 0 (there's no cross-check available)."""
+        # MARSOUD-PERF-WEB-NPLUS1-01 — list pages precompute balances
+        # for the whole page in one grouped query and stash them here.
+        _pre = self.__dict__.get("_prefetched_balance")
+        if _pre is not None and _prefetch_fresh(_pre[0]):
+            return _pre[1]
         if self.account_id and self.account is not None:
             return float(self.account.balance or 0)
         return 0.0

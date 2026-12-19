@@ -78,17 +78,39 @@ def activate_default_subscription(company, *, plan_code=None):
 
 # ─── Platform-level settings (key/value) ────────────────────────────
 def _get_setting_raw(key):
-    """Return the raw String value of a platform_setting, or None."""
+    """Return the raw String value of a platform_setting, or None.
+
+    MARSOUD-PERF-WEB-NPLUS1-01 — memoised on flask.g for the request:
+    subscription_state reads several keys on every page load, and the
+    same key was fetched repeatedly. _set_setting_raw clears it."""
     try:
+        from flask import g, has_request_context
+        cache = None
+        if has_request_context():
+            cache = g.get("_marsoud_platform_settings")
+            if cache is None:
+                cache = {}
+                g._marsoud_platform_settings = cache
+            elif key in cache:
+                return cache[key]
         from app.models import PlatformSetting
         row = PlatformSetting.query.filter_by(key=key).first()
-        return row.value if row else None
+        value = row.value if row else None
+        if cache is not None:
+            cache[key] = value
+        return value
     except Exception:
         # Table might not exist yet during initial migration runs.
         return None
 
 
 def _set_setting_raw(key, value):
+    try:
+        from flask import g, has_request_context
+        if has_request_context():
+            g.pop("_marsoud_platform_settings", None)
+    except Exception:
+        pass
     from app.models import PlatformSetting
     row = PlatformSetting.query.filter_by(key=key).first()
     if row:

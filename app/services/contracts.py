@@ -281,6 +281,12 @@ def recompute_forecast(contract, from_sprint=None, shift_days=0):
 
 def sprint_progress(sprint):
     """Internal task completion % for a sprint (real Tasks)."""
+    # MARSOUD-PERF-WEB-NPLUS1-01 — board precomputes (done, total)
+    # for every sprint in one conditional GROUP BY.
+    _pre = sprint.__dict__.get("_prefetched_progress")
+    if _pre is not None:
+        done, total = _pre
+        return (round(done * 100 / total) if total else 0), done, total
     if not sprint.milestone_id:
         return 0, 0, 0
     q = Task.query.filter_by(milestone_id=sprint.milestone_id)
@@ -332,6 +338,13 @@ def next_due_payment(contract):
 
 # ─── Delivery / review cycle ──────────────────────────────────────────
 def _open_delivery(sprint):
+    # MARSOUD-PERF-WEB-NPLUS1-01 — the contracts board precomputes
+    # this (open statuses only, highest cycle_no first) and marks it
+    # explicitly; the mark is cleared when the board finishes, so a
+    # delivery created later in the same session is never masked by
+    # a stale eager-loaded collection.
+    if "_prefetched_open_delivery" in sprint.__dict__:
+        return sprint.__dict__["_prefetched_open_delivery"]
     return (ContractDelivery.query
             .filter_by(sprint_id=sprint.id)
             .filter(ContractDelivery.status.in_(
@@ -1505,6 +1518,54 @@ def contract_dashboard(company_id=None, contracts=None, today=None):
         if company_id is not None:
             q = q.filter_by(company_id=company_id)
         contracts = q.order_by(Contract.created_at.desc()).all()
+    # MARSOUD-PERF-WEB-NPLUS1-01 (Abdelhamid 2026-12-19) — the board
+    # walks sprints/deliveries/payments(+links/invoice)/events/
+    # change_requests/customer/company per contract. Eager-load the
+    # whole page in a handful of selectin queries (populate_existing
+    # so a caller-passed list is refreshed in place, order kept), and
+    # batch sprint task progress into one conditional GROUP BY.
+    # Company isolation is unchanged: rows come from the caller's
+    # already-scoped list / the company filter above.
+    if contracts:
+        from sqlalchemy.orm import joinedload as _jl, selectinload as _sil
+        _ids = [c.id for c in contracts]
+        (Contract.query.options(
+            _jl(Contract.customer), _jl(Contract.company),
+            _jl(Contract.project),
+            _sil(Contract.sprints).selectinload(ContractSprint.deliveries),
+            _sil(Contract.payments).selectinload(
+                ContractPayment.sprint_links)
+                .joinedload(ContractPaymentSprint.sprint),
+            _sil(Contract.payments).joinedload(ContractPayment.sprint),
+            _sil(Contract.payments).joinedload(ContractPayment.invoice),
+            _sil(Contract.events), _sil(Contract.change_requests))
+         .filter(Contract.id.in_(_ids)).populate_existing().all())
+        _milestone_ids = [sp.milestone_id for c in contracts
+                          for sp in c.sprints if sp.milestone_id]
+        _prog = {}
+        if _milestone_ids:
+            from sqlalchemy import case as _case, func as _func
+            for _mid, _total, _done in (
+                    db.session.query(
+                        Task.milestone_id, _func.count(Task.id),
+                        _func.coalesce(_func.sum(_case(
+                            (Task.status == TaskStatus.DONE, 1),
+                            else_=0)), 0))
+                    .filter(Task.milestone_id.in_(_milestone_ids),
+                            Task.archived_at.is_(None))
+                    .group_by(Task.milestone_id).all()):
+                _prog[_mid] = (int(_done or 0), int(_total or 0))
+        for c in contracts:
+            for sp in c.sprints:
+                sp._prefetched_progress = _prog.get(
+                    sp.milestone_id, (0, 0)) if sp.milestone_id else (0, 0)
+                _open = [d for d in sp.deliveries if d.status in (
+                    DeliveryStatus.IN_REVIEW,
+                    DeliveryStatus.ISSUES_RECEIVED,
+                    DeliveryStatus.IN_REWORK)]
+                sp._prefetched_open_delivery = (
+                    max(_open, key=lambda d: d.cycle_no or 0)
+                    if _open else None)
     rows, upcoming, totals = [], [], {}
     stats = {"contracts": len(contracts), "active": 0, "waiting_client": 0,
              "waiting_us": 0, "overdue": 0, "due_payments": 0}
@@ -1555,6 +1616,11 @@ def contract_dashboard(company_id=None, contracts=None, today=None):
                      "next_action": next_action(c),
                      "delay": delay_analysis(c)["totals"]})
     upcoming.sort(key=lambda r: (r["date"], r["payment"].id))
+    # Prefetch marks are board-scoped only (see _open_delivery).
+    for c in contracts:
+        for sp in c.sprints:
+            sp.__dict__.pop("_prefetched_progress", None)
+            sp.__dict__.pop("_prefetched_open_delivery", None)
     return {"rows": rows, "upcoming": upcoming, "stats": stats,
             "upcoming_totals": totals}
 

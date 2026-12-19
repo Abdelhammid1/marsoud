@@ -15,16 +15,17 @@ bp = Blueprint("customers", __name__)
 def _company_reps():
     """Users in the active company eligible to be a customer's sales rep."""
     cid = g.active_company.id
-    rows = db.session.execute(
-        user_companies.select().where(user_companies.c.company_id == cid)
-    ).fetchall()
+    # MARSOUD-PERF-WEB-NPLUS1-01 — one join instead of get() per member.
+    users = (User.query.join(
+                user_companies, user_companies.c.user_id == User.id)
+             .filter(user_companies.c.company_id == cid,
+                     User.is_active.is_(True),
+                     User.linked_customer_id.is_(None))
+             .order_by(User.id).all())
     out, seen = [], set()
-    for r in rows:
-        if r.user_id in seen:
-            continue
-        seen.add(r.user_id)
-        u = db.session.get(User, r.user_id)
-        if u and u.is_active and u.linked_customer_id is None:
+    for u in users:
+        if u.id not in seen:
+            seen.add(u.id)
             out.append(u)
     return out
 
@@ -41,6 +42,75 @@ def _parse_commission_rate(raw):
     if v < 0 or v > 100:
         return None
     return v
+
+
+def _prefetch_customer_list(customers, company_id):
+    """MARSOUD-PERF-WEB-NPLUS1-01 (Abdelhamid 2026-12-19) — the list
+    template reads c.balance + c.resolved_contact_person per row.
+    Balance: sub-account customers ride Account.balance's per-request
+    company map (2 queries total); legacy customers without a
+    sub-account get ONE grouped invoice sum for the whole page.
+    Contact person: the manual/portal/tenant-owner ladder resolved
+    with three batched queries instead of two per customer.
+    Company isolation: every query is scoped to this company (portal
+    users and tenant companies are matched by the customer ids of
+    this page only, exactly like the per-row property did)."""
+    if not customers:
+        return
+    from app.models import Company, Invoice
+    _marker = object()
+    g._perf_customer_marker = _marker
+    ids = [c.id for c in customers]
+    legacy_ids = [c.id for c in customers if not c.account_id]
+    if legacy_ids:
+        rows = (db.session.query(
+                    Invoice.customer_id,
+                    db.func.coalesce(db.func.sum(
+                        Invoice.total - Invoice.paid_amount), 0))
+                .filter(Invoice.company_id == company_id,
+                        Invoice.customer_id.in_(legacy_ids),
+                        ~Invoice.status.in_(("CANCELLED", "REFUNDED")))
+                .group_by(Invoice.customer_id).all())
+        bal = {cid_: float(v or 0) for cid_, v in rows}
+        for c in customers:
+            if not c.account_id:
+                c._prefetched_balance = (_marker, bal.get(c.id, 0.0))
+    need = [c for c in customers if not c.contact_person]
+    if not need:
+        return
+    need_ids = [c.id for c in need]
+    portal = {}
+    for u in (User.query.filter(User.linked_customer_id.in_(need_ids),
+                                User.is_active.is_(True))
+              .order_by(User.id).all()):
+        portal.setdefault(u.linked_customer_id, u.full_name or u.email)
+    tenants = {t.saas_customer_id: t.id for t in Company.query.filter(
+        Company.saas_customer_id.in_(need_ids)).all()}
+    owner_name = {}
+    if tenants:
+        rows = (db.session.query(user_companies.c.company_id,
+                                 user_companies.c.role, User)
+                .join(User, User.id == user_companies.c.user_id)
+                .filter(user_companies.c.company_id.in_(
+                    list(tenants.values())))
+                .order_by(User.id).all())
+        by_tenant = {}
+        for tid, role, u in rows:
+            by_tenant.setdefault(tid, []).append((role, u))
+        for cust_id, tid in tenants.items():
+            members = by_tenant.get(tid, [])
+            pick = (next((u for r, u in members if r == "owner"), None)
+                    or next((u for r, u in members if r == "admin"), None)
+                    or (members[0][1] if members else None))
+            if pick:
+                owner_name[cust_id] = pick.full_name or pick.email
+    for c in need:
+        if c.id in portal:
+            c._prefetched_contact_person = (_marker, (portal[c.id], "portal"))
+        elif c.id in owner_name:
+            c._prefetched_contact_person = (_marker, (owner_name[c.id], "saas_owner"))
+        else:
+            c._prefetched_contact_person = (_marker, (None, None))
 
 
 @bp.route("/")
@@ -78,8 +148,11 @@ def index():
         q = q.filter(Customer.created_at <= _dt.combine(
             end_date, _dt.max.time()))
 
-    customers = q.order_by(Customer.created_at.desc(),
-                             Customer.id.desc()).all()
+    from sqlalchemy.orm import joinedload as _jl
+    customers = (q.options(_jl(Customer.account))
+                 .order_by(Customer.created_at.desc(),
+                           Customer.id.desc()).all())
+    _prefetch_customer_list(customers, g.active_company.id)
     return render_template(
         "customers/index.html",
         customers=customers,
