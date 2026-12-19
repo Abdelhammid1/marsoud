@@ -56,3 +56,18 @@ used for Cloud Messaging only.
   with the Marsoud upload key.
 - After install from the internal-test link, verify login, company switching,
   push sound/heads-up/tap destination, and notification logo.
+
+## Sign-in details (Google Play review)
+- Review account exists on production: `play-review@marsoud.com`
+  (password in the locked server file only — paste it into Play
+  Console from there, never commit it).
+- It belongs ONLY to the isolated demo company
+  «شركة المراجعة التجريبية» (play-review-demo) with fictional
+  customers, invoices, tasks, leads and attendance.
+- Custom limited role: can experience the app and create demo data;
+  no company settings, user management, external sending, agent/API
+  keys, backups or exports. External channels are off/test-mode.
+- Instructions for the reviewer: Arabic RTL app; sign in with the
+  account above and explore the demo company data.
+- Keep the account alive for re-reviews on later updates; rotate the
+  password by re-running `scripts/seed_play_review.py`.
