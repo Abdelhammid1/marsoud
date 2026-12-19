@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- MARSOUD-PUSH-COMPLETE-01 — monochrome notification icon
-     (white silhouette on transparent, tinted by
-     @color/notification_color). Bell mark for Marsoud alerts. -->
+<!-- MARSOUD-PUSH-ICON-LOGO-01 (2026-12-19) — monochrome
+     notification icon traced from the real Marsoud logo
+     (mobile/assets/images/logo.png): the three green swoosh
+     strokes as a white silhouette on transparent, tinted by
+     @color/notification_color (#159B54). Used by FCM
+     background (manifest default_notification_icon + server
+     icon name) and flutter_local_notifications foreground. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -10,5 +14,5 @@
     android:tint="#FFFFFF">
     <path
         android:fillColor="@android:color/white"
-        android:pathData="M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.9,2 2,2zM18,16v-5c0,-3.07 -1.63,-5.64 -4.5,-6.32L13.5,4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68C7.64,5.36 6,7.92 6,11v5l-2,2v1h16v-1l-2,-2z"/>
+        android:pathData="M12.31,1.60L13.21,1.74L14.53,2.22L16.24,3.07L17.38,3.78L19.13,5.15L19.13,5.25L20.03,6.05L20.65,7.00L18.75,5.49L16.90,4.30L14.82,3.35L12.92,2.88L12.83,2.93L12.21,4.77L10.03,11.69L10.84,11.88L12.83,12.69L14.58,13.68L16.24,14.87L17.71,16.15L19.84,18.33L21.45,20.27L21.55,20.50L21.69,20.55L21.69,20.69L22.07,21.17L18.94,18.14L17.05,16.62L15.44,15.53L13.49,14.49L11.79,13.78L10.27,13.30L8.23,12.92L8.38,12.31ZM9.18,3.97L10.41,4.35L10.93,4.63L10.60,5.53L9.84,5.30L9.65,5.39L6.86,14.06L9.65,14.82L11.69,15.53L13.49,16.29L15.53,17.33L17.43,18.56L18.89,19.75L19.98,20.84L20.74,21.78L20.55,21.74L20.46,21.55L19.79,21.07L19.51,20.74L17.80,19.56L16.15,18.61L14.30,17.76L12.69,17.14L9.94,16.29L7.76,15.77L5.06,15.29ZM6.01,6.39L7.71,6.86L7.81,7.00L7.48,7.85L6.53,7.71L5.20,11.98L3.73,16.24L3.73,16.48L5.77,16.76L8.61,17.33L11.31,18.04L13.54,18.80L15.53,19.65L17.28,20.60L18.66,21.55L19.60,22.40L18.14,21.55L16.62,20.84L14.63,20.08L12.26,19.37L9.47,18.70L7.14,18.28L1.88,17.66Z"/>
 </vector>

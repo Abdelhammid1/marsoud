@@ -191,8 +191,15 @@ def s4():
                    "default_notification_color",
                    "POST_NOTIFICATIONS"):
         assert needle in manifest, needle
-    assert (ROOT / "mobile/android/app/src/main/res/drawable/"
-            "ic_stat_marsoud.xml").exists()
+    icon = (ROOT / "mobile/android/app/src/main/res/drawable/"
+            "ic_stat_marsoud.xml").read_text()
+    # MARSOUD-PUSH-ICON-LOGO-01: the small icon is the real
+    # Marsoud logo silhouette (three swoosh strokes traced from
+    # mobile/assets/images/logo.png), never a generic bell.
+    assert "logo.png" in icon and icon.count("M") >= 3
+    assert "M18,16v-5" not in icon  # old bell path
+    push_dart = (ROOT / "mobile/lib/data/push_service.dart").read_text()
+    assert push_dart.count("@drawable/ic_stat_marsoud") >= 4
     colors = (ROOT / "mobile/android/app/src/main/res/values/"
               "colors.xml").read_text()
     assert "notification_color" in colors and "#159B54" in colors
