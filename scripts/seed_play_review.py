@@ -90,7 +90,11 @@ def main():
         company.whatsapp_ai_enabled = False
         company.lead_auto_enabled = False
         db.session.commit()
-        seed_default_coa(company.id)
+        # seed_default_coa is not idempotent on a partially seeded
+        # company (unique company+code), so only run it when empty.
+        from app.models import Account
+        if not Account.query.filter_by(company_id=company.id).first():
+            seed_default_coa(company.id)
         ensure_roles_ready_for_company(company.id)
 
         user = User.query.filter_by(email=EMAIL).first()
