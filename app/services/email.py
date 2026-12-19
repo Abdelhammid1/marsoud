@@ -280,8 +280,39 @@ def _invoice_pdf_attachment(invoice):
         return []
 
 
-def send_invoice_email(invoice, attach_pdf=True):
+# MARSOUD-PERF-QUEUE-01 (Abdelhamid 2026-12-19) — invoice emails
+# (PDF render + SMTP, the heaviest synchronous work in a request)
+# go through the DB background queue when it is on for the company.
+# Return contract for the invoice-email helpers below:
+#   True     — sent synchronously (queue off / enqueue failed:
+#              the old path, never a silent drop)
+#   "queued" — enqueued; the worker sends and does the post-send
+#              bookkeeping (reminder rows, cancel stamp) on success
+#   False    — no email on file, or the synchronous send failed
+# The queue changes WHEN an already-approved send executes, never
+# WHETHER: every existing confirmation guard stays upstream.
+def _queue_invoice_email(invoice, variant, title_ar, extra=None,
+                         dedupe_key=None):
+    try:
+        from app.services.job_queue import queue_invoice_email
+        job_id = queue_invoice_email(
+            invoice, variant, title_ar=title_ar, extra=extra,
+            dedupe_key=dedupe_key)
+        return "queued" if job_id else None
+    except Exception:
+        logger.exception("queueing invoice email failed; "
+                         "falling back to synchronous send")
+        return None
+
+
+def send_invoice_email(invoice, attach_pdf=True, *, _direct=False):
     """Notify customer of a sent invoice. Attaches PDF if requested."""
+    if not _direct:
+        queued = _queue_invoice_email(
+            invoice, "sent",
+            f"إيميل فاتورة #{invoice.number} للعميل")
+        if queued:
+            return queued
     if not invoice.customer.email:
         logger.info("Skip invoice email: customer %s has no email", invoice.customer.name)
         return False
@@ -293,7 +324,16 @@ def send_invoice_email(invoice, attach_pdf=True):
                        company_id=invoice.company_id)
 
 
-def send_payment_received_email(invoice, payment, is_full):
+def send_payment_received_email(invoice, payment, is_full, *,
+                                _direct=False):
+    if not _direct:
+        queued = _queue_invoice_email(
+            invoice, "payment",
+            f"إيميل تأكيد سداد فاتورة #{invoice.number}",
+            extra={"payment_id": payment.id, "is_full": bool(is_full)},
+            dedupe_key=f"invoice-payment-email:{payment.id}")
+        if queued:
+            return queued
     if not invoice.customer.email:
         return False
     template = "emails/payment_full.html" if is_full else "emails/payment_partial.html"
@@ -319,7 +359,20 @@ def send_payment_received_email(invoice, payment, is_full):
 # template, one visual language, so the customer sees the same
 # Tabby-inspired timeline every step of the way.
 def send_installment_email(invoice, kind, *, installment=None,
-                            payment=None):
+                            payment=None, _direct=False,
+                            record_installment_reminder=None):
+    if not _direct:
+        extra = {"email_kind": kind,
+                 "installment_id": installment.id if installment else None,
+                 "payment_id": payment.id if payment else None}
+        if record_installment_reminder:
+            extra["record_installment_reminder"] = \
+                record_installment_reminder
+        queued = _queue_invoice_email(
+            invoice, "installment",
+            f"إيميل أقساط فاتورة #{invoice.number}", extra=extra)
+        if queued:
+            return queued
     if not invoice.customer or not invoice.customer.email:
         logger.info(
             "Skip installment email: invoice %s — customer has no email",
@@ -369,8 +422,19 @@ def send_installment_email(invoice, kind, *, installment=None,
                        company_id=invoice.company_id)
 
 
-def send_overdue_reminder(invoice, days_label):
+def send_overdue_reminder(invoice, days_label, *, _direct=False,
+                          record_reminder=None, mark_overdue=False):
     """days_label: 'before_<N>', 'overdue', or 'overdue_<N>'"""
+    if not _direct:
+        extra = {"days_label": days_label,
+                 "mark_overdue": bool(mark_overdue)}
+        if record_reminder:
+            extra["record_reminder"] = record_reminder
+        queued = _queue_invoice_email(
+            invoice, "reminder",
+            f"إيميل تذكير فاتورة #{invoice.number}", extra=extra)
+        if queued:
+            return queued
     if not invoice.customer.email:
         logger.info(
             "Skip reminder: invoice %s — customer %s has no email",
@@ -404,8 +468,16 @@ def send_overdue_reminder(invoice, days_label):
                        bcc=_bcc)
 
 
-def send_refund_email(invoice, refund):
+def send_refund_email(invoice, refund, *, _direct=False):
     """Notify customer that a refund was issued for an invoice."""
+    if not _direct:
+        queued = _queue_invoice_email(
+            invoice, "refund",
+            f"إيميل استرداد فاتورة #{invoice.number}",
+            extra={"refund_id": refund.id},
+            dedupe_key=f"invoice-refund-email:{refund.id}")
+        if queued:
+            return queued
     if not invoice.customer.email:
         return False
     subject = f"تأكيد استرداد — فاتورة #{invoice.number}"
@@ -418,8 +490,16 @@ def send_refund_email(invoice, refund):
                        company_id=invoice.company_id)
 
 
-def send_credit_note_email(invoice, credit_note):
+def send_credit_note_email(invoice, credit_note, *, _direct=False):
     """Notify customer that a credit note was issued for an invoice."""
+    if not _direct:
+        queued = _queue_invoice_email(
+            invoice, "credit_note",
+            f"إيميل إشعار دائن فاتورة #{invoice.number}",
+            extra={"credit_note_id": credit_note.id},
+            dedupe_key=f"invoice-credit-email:{credit_note.id}")
+        if queued:
+            return queued
     if not invoice.customer.email:
         return False
     subject = f"إشعار دائن (Credit Note) — فاتورة #{invoice.number}"
@@ -437,11 +517,19 @@ def send_credit_note_email(invoice, credit_note):
 # before this helper fires).  Caller stamps
 # `invoice.cancel_email_sent_at` on True so a retry / double-POST
 # through the resend route can't fire twice.
-def send_invoice_cancelled_email(invoice):
+def send_invoice_cancelled_email(invoice, *, _direct=False):
     """Notify customer their sales invoice was cancelled.  Returns
     False on no-email-on-file (logged) or SMTP failure (the shared
     send_email already logs).  Never raises — the void_invoice ledger
     reversal already committed; a mail hiccup must not undo it."""
+    if not _direct:
+        queued = _queue_invoice_email(
+            invoice, "cancelled",
+            f"إيميل إلغاء فاتورة #{invoice.number}",
+            extra={"stamp_cancel": True},
+            dedupe_key=f"invoice-cancel-email:{invoice.id}")
+        if queued:
+            return queued
     if not invoice.customer or not invoice.customer.email:
         logger.info(
             "Skip cancel email: invoice %s — customer has no email",

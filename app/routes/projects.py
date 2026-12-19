@@ -185,7 +185,11 @@ def index():
         except (TypeError, ValueError):
             pass
 
-    projects = query.order_by(Project.created_at.desc()).all()
+    from sqlalchemy.orm import joinedload as _jl_prj
+    # MARSOUD-PERF-WEB-NPLUS1-01 — template reads p.customer/p.manager.
+    projects = (query.options(_jl_prj(Project.customer),
+                              _jl_prj(Project.manager))
+                .order_by(Project.created_at.desc()).all())
     return render_template(
         "projects/index.html",
         projects=projects, statuses=ProjectStatus,

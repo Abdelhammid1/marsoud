@@ -1,6 +1,10 @@
 from app.models.user import User, user_companies, UserStatus
 from app.models.company import Company
 from app.models.change_log import CompanyChangeLog  # MARSOUD-REALTIME-SPEED-01
+from app.models.perf_ops import (  # MARSOUD-PERF-QUEUE-01 / P95-01
+    BackgroundJob, RequestMetric,
+    JOB_PENDING, JOB_RUNNING, JOB_DONE, JOB_FAILED, JOB_STATUSES,
+)
 # MARSOUD-SMTP-PER-COMPANY-01 (2026-10-18).
 from app.models.company_smtp import (
     CompanySMTP, SMTP_ENC_STARTTLS, SMTP_ENC_SSL, SMTP_ENC_NONE,
@@ -327,6 +331,8 @@ __all__ = [
     "MetricLogEntry", "EmployeeCategoryWeight", "DEFAULT_CATEGORY_WEIGHTS",
     "UserSession", "UserActivityLog", "ACTION_TYPES", "SESSION_STATUS",
     "User", "user_companies", "UserStatus", "Company", "CompanyChangeLog",
+    "BackgroundJob", "RequestMetric",
+    "JOB_PENDING", "JOB_RUNNING", "JOB_DONE", "JOB_FAILED", "JOB_STATUSES",
     "Plan", "PlanPrice", "SubscriptionReminderSent",
     "DEFAULT_CURRENCY", "PlatformSetting",
     "ConsentEvent", "FeatureFlag", "CompanyFeatureOverride",

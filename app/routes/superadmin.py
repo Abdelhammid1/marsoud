@@ -3563,3 +3563,128 @@ def pending_actions_decide():
     if err:
         flash(f"فشل {err} إجراء — " + " · ".join(errors), "error")
     return redirect(url_for("superadmin.pending_actions"))
+
+
+# ─── MARSOUD-PERF-QUEUE-01 / WEBP-01 / P95-01 (2026-12-19) ──────
+# Superadmin layer for batches 2-4 of the 31-point performance
+# checklist: cross-company background-job queue (visibility,
+# platform kill switch per company, retry/stop), P50/P95/P99
+# response-time report with collection toggle + retention, and
+# static-image WebP savings. No payloads/secrets are shown.
+@bp.route("/background-jobs")
+@login_required
+@superadmin_required
+def background_jobs_index():
+    from app.services.job_queue import superadmin_overview
+    from app.models.perf_ops import BackgroundJob
+    rows = superadmin_overview()
+    recent = (BackgroundJob.query
+              .order_by(BackgroundJob.id.desc()).limit(50).all())
+    company_names = {r["company"].id: r["company"].name for r in rows}
+    stats = {
+        "pending": sum(r["pending"] for r in rows),
+        "running": sum(r["running"] for r in rows),
+        "done": sum(r["done"] for r in rows),
+        "failed": sum(r["failed"] for r in rows),
+        "disabled": sum(1 for r in rows if r["superadmin_disabled"]),
+    }
+    return render_template(
+        "admin/background_jobs.html", rows=rows, recent=recent,
+        stats=stats, company_names=company_names)
+
+
+@bp.route("/background-jobs/<int:company_id>/toggle", methods=["POST"])
+@login_required
+@superadmin_required
+def background_jobs_toggle(company_id):
+    company = db.session.get(Company, company_id)
+    if company is None:
+        flash("الشركة غير موجودة", "error")
+        return redirect(url_for("superadmin.background_jobs_index"))
+    company.background_queue_superadmin_disabled = not bool(
+        company.background_queue_superadmin_disabled)
+    db.session.commit()
+    log_platform_action(
+        "background_queue_toggle", target_company_id=company_id,
+        actor_id=current_user.id,
+        details=("disabled" if
+                 company.background_queue_superadmin_disabled
+                 else "enabled"))
+    flash(f"طابور مهام شركة {company.name}: "
+          + ("موقوف من المنصة (الإرسال يرجع مباشرًا)"
+             if company.background_queue_superadmin_disabled
+             else "مسموح"), "success")
+    return redirect(url_for("superadmin.background_jobs_index"))
+
+
+@bp.route("/background-jobs/job/<int:job_id>/<action>", methods=["POST"])
+@login_required
+@superadmin_required
+def background_job_action(job_id, action):
+    from app.services.job_queue import retry_job, stop_job
+    if action == "retry":
+        ok = retry_job(job_id)
+        flash("ستتم إعادة محاولة المهمة" if ok
+              else "لا يمكن إعادة محاولة هذه المهمة",
+              "success" if ok else "error")
+    elif action == "stop":
+        ok = stop_job(job_id)
+        flash("أُوقفت المهمة قبل تنفيذها" if ok
+              else "المهمة بدأ تنفيذها أو غير موجودة",
+              "success" if ok else "error")
+    else:
+        abort(404)
+    log_platform_action(
+        f"background_job_{action}", actor_id=current_user.id,
+        details=f"job_id={job_id} ok={ok}")
+    return redirect(url_for("superadmin.background_jobs_index"))
+
+
+@bp.route("/perf-metrics")
+@login_required
+@superadmin_required
+def perf_metrics_index():
+    from app.services.request_metrics import report
+    from app.services.images_webp import static_webp_stats
+    try:
+        hours = int(request.args.get("hours") or 24)
+    except ValueError:
+        hours = 24
+    hours = hours if hours in (1, 24, 168) else 24
+    data = report(hours=hours)
+    webp_rows = static_webp_stats(current_app.static_folder)
+    # MARSOUD-PERF-TRACING-01 — recent traces ring (this worker).
+    from app.services.tracing import recent_traces
+    return render_template("admin/perf_metrics.html", data=data,
+                           webp_rows=webp_rows,
+                           traces=recent_traces(30))
+
+
+@bp.route("/perf-metrics/settings", methods=["POST"])
+@login_required
+@superadmin_required
+def perf_metrics_settings():
+    from app.models import PlatformSetting
+    from app.services.request_metrics import invalidate_settings_cache
+    enabled = request.form.get("request_metrics_enabled") == "1"
+    try:
+        retention = max(1, min(90, int(
+            request.form.get("retention_days") or 14)))
+    except ValueError:
+        retention = 14
+    for key, value in (("request_metrics_enabled",
+                        "1" if enabled else "0"),
+                       ("request_metrics_retention_days",
+                        str(retention))):
+        row = PlatformSetting.query.filter_by(key=key).first()
+        if row is None:
+            row = PlatformSetting(key=key)
+            db.session.add(row)
+        row.value = value
+    db.session.commit()
+    invalidate_settings_cache()
+    log_platform_action(
+        "request_metrics_settings", actor_id=current_user.id,
+        details=f"enabled={enabled} retention_days={retention}")
+    flash("تم حفظ إعدادات قياس الأداء", "success")
+    return redirect(url_for("superadmin.perf_metrics_index"))

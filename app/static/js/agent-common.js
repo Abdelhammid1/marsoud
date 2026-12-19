@@ -105,6 +105,61 @@
            '</div>';
   }
 
+  // MARSOUD-PERF-STREAMING-01 (2026-12-19) — SSE chat client for
+  // the three agents. POSTs {stream:true}; calls onDelta(text)
+  // per token chunk; resolves with the SAME payload the old
+  // non-streaming JSON returned (reply/tools/proposals), so
+  // confirm cards still render only from the completed turn.
+  // Falls back transparently if the server answers plain JSON
+  // (old deploy / proxy stripped streaming). Pass an
+  // AbortController signal for the stop button.
+  async function marsoudStreamChat(url, body, opts) {
+    opts = opts || {};
+    var res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+                 'Accept': 'text/event-stream' },
+      body: JSON.stringify(Object.assign({}, body, { stream: true })),
+      signal: opts.signal,
+      credentials: 'same-origin',
+    });
+    var ctype = res.headers.get('content-type') || '';
+    if (!res.body || ctype.indexOf('text/event-stream') === -1) {
+      var data = await res.json();
+      if (data && data.error) throw new Error(data.error);
+      return data;
+    }
+    var reader = res.body.getReader();
+    var decoder = new TextDecoder();
+    var buf = '', done = null;
+    for (;;) {
+      var chunk = await reader.read();
+      if (chunk.done) break;
+      buf += decoder.decode(chunk.value, { stream: true });
+      var idx;
+      while ((idx = buf.indexOf('\n\n')) !== -1) {
+        var raw = buf.slice(0, idx); buf = buf.slice(idx + 2);
+        var event = 'message', dataLine = '';
+        raw.split('\n').forEach(function (line) {
+          if (line.indexOf('event:') === 0) event = line.slice(6).trim();
+          else if (line.indexOf('data:') === 0) dataLine += line.slice(5).trim();
+        });
+        if (!dataLine) continue;
+        var payload = JSON.parse(dataLine);
+        if (event === 'delta' && opts.onDelta) opts.onDelta(payload.text || '');
+        else if (event === 'done') done = payload;
+        else if (event === 'error' || event === 'cancelled') {
+          var err = new Error(payload.error || 'حدث خطأ');
+          err.cancelled = event === 'cancelled';
+          throw err;
+        }
+      }
+    }
+    if (!done) throw new Error('انقطع الاتصال قبل اكتمال الرد، حاول مرة أخرى.');
+    return done;
+  }
+
   w.escapeHtml = escapeHtml;
   w.renderMarkdownTables = renderMarkdownTables;
+  w.marsoudStreamChat = marsoudStreamChat;
 })(window);

@@ -23,9 +23,18 @@ from flask import current_app
 from app import db
 
 
+class AgentCancelled(Exception):
+    """MARSOUD-PERF-STREAMING-01 — user pressed stop / client
+    disconnected / deadline hit mid-turn. Raised between deltas
+    and iterations; no tool runs after it, and a proposal created
+    earlier in the turn still needs its explicit confirm click."""
+
+
 def run_agent_turn(*, messages, company_id, user_id, persona,
                    provider, tools, execute_tool_fn,
-                   company_context=None, max_iters=8):
+                   company_context=None, max_iters=8,
+                   on_text_delta=None, cancel_event=None,
+                   deadline_seconds=None):
     """Run one user turn end-to-end.
 
     Args:
@@ -79,8 +88,19 @@ def run_agent_turn(*, messages, company_id, user_id, persona,
     tool_ms_total = 0.0
     provider_iters = 0
     tool_iters = 0
+    first_token_ms = None
+    deadline = (turn_start + deadline_seconds
+                if deadline_seconds else None)
+
+    def _check_cancelled():
+        if cancel_event is not None and cancel_event.is_set():
+            raise AgentCancelled("أُلغي الرد بطلبك")
+        if deadline is not None and time.perf_counter() > deadline:
+            raise AgentCancelled(
+                "استغرق الرد وقتًا أطول من المسموح، حاول مرة أخرى")
 
     for _ in range(max_iters):
+        _check_cancelled()
         # Quota pre-flight (kept identical to old accountant.py
         # so existing tests + prod behaviour don't drift).
         try:
@@ -100,10 +120,36 @@ def run_agent_turn(*, messages, company_id, user_id, persona,
             pass
 
         _prov_t0 = time.perf_counter()
-        result, usage = provider.run_turn(
-            system=system, messages=messages, tools=tools,
-            model=model,
-        )
+        if on_text_delta is not None:
+            # Streaming path (MARSOUD-PERF-STREAMING-01): deltas go
+            # to the UI as they arrive; tool_uses only exist in
+            # the final event, so a write proposal is created —
+            # and still needs its confirm click — only after the
+            # provider turn completes. A provider without real
+            # streaming falls back to one whole-text delta.
+            result = usage = None
+            remaining = (max(1.0, deadline - time.perf_counter())
+                         if deadline else None)
+            for event in provider.stream_turn(
+                    system=system, messages=messages, tools=tools,
+                    model=model, timeout=remaining):
+                _check_cancelled()
+                if event.get("type") == "delta":
+                    if first_token_ms is None:
+                        first_token_ms = round(
+                            (time.perf_counter() - turn_start)
+                            * 1000, 1)
+                    on_text_delta(event.get("text") or "")
+                elif event.get("type") == "final":
+                    result, usage = event["result"], event["usage"]
+            if result is None:
+                raise RuntimeError(
+                    "انقطع بث رد الذكاء الاصطناعي، حاول مرة أخرى")
+        else:
+            result, usage = provider.run_turn(
+                system=system, messages=messages, tools=tools,
+                model=model,
+            )
         _prov_ms = (time.perf_counter() - _prov_t0) * 1000
         provider_ms_total += _prov_ms
         provider_iters += 1
@@ -139,6 +185,7 @@ def run_agent_turn(*, messages, company_id, user_id, persona,
         # Execute each tool and feed results back.
         tool_results = []
         for tu in result["tool_uses"]:
+            _check_cancelled()
             _tool_t0 = time.perf_counter()
             try:
                 data = execute_tool_fn(
@@ -174,7 +221,16 @@ def run_agent_turn(*, messages, company_id, user_id, persona,
         "tool_ms": round(tool_ms_total, 1),
         "provider_iters": provider_iters,
         "tool_iters": tool_iters,
+        # MARSOUD-PERF-STREAMING-01: time to first streamed token
+        # (None on the non-streaming path).
+        "first_token_ms": first_token_ms,
     }})
+    try:
+        from app.services.tracing import stage as _trace_stage
+        _trace_stage("ai-provider", provider_ms_total)
+        _trace_stage("ai-tools", tool_ms_total)
+    except Exception:
+        pass
     try:
         current_app.logger.info(
             "agent[%s co=%s user=%s] total_ms=%.0f "

@@ -70,8 +70,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        // Deep corporate navy — matches the Stitch splash
-        backgroundColor: const Color(0xFF0A2540),
+        // MARSOUD-MOBILE-TRIAL-20261219 — light splash in the
+        // Marsoud identity (Abdelhamid: the dark navy felt heavy);
+        // emerald plate + navy wordmark on a soft light ground.
+        backgroundColor: const Color(0xFFF6FAF8),
         body: Center(
           child: FadeTransition(
             opacity: _fadeAnimation,
@@ -122,7 +124,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                   'مرصود',
                   style: TextStyle(                    fontSize: 32,
                     fontWeight: FontWeight.w900,
-                    color: Colors.white,
+                    color: Color(0xFF0A2540),
                     letterSpacing: 0.5,
                   ),
                 ),
@@ -130,7 +132,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                 const Text(
                   'نظام إدارة الأعمال',
                   style: TextStyle(                    fontSize: 14,
-                    color: Color(0xFF94A3B8),
+                    color: Color(0xFF64748B),
                   ),
                 ),
                 const SizedBox(height: 60),

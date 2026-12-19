@@ -1414,7 +1414,9 @@ def void_invoice(invoice, reason, actor_id):
     if invoice.cancel_email_sent_at is None:
         try:
             from app.services.email import send_invoice_cancelled_email
-            if send_invoice_cancelled_email(invoice):
+            # MARSOUD-PERF-QUEUE-01 — "queued" means the worker
+            # stamps cancel_email_sent_at after the real send.
+            if send_invoice_cancelled_email(invoice) is True:
                 invoice.cancel_email_sent_at = _dt.utcnow()
                 db.session.commit()
         except Exception:

@@ -55,10 +55,17 @@ def ensure_seeded(company_id, kind):
 
 
 def get_options(company_id, kind, include_inactive=False):
-    ensure_seeded(company_id, kind)
+    # MARSOUD-PERF-WEB-NPLUS1-01 — fetch first (1 query on the hot
+    # path); only when nothing comes back do we pay the existence
+    # check + lazy seed, exactly as ensure_seeded did before. An
+    # all-inactive list still finds the seeded rows via the check.
     q = LeadOption.query.filter_by(company_id=company_id, kind=kind)
     if not include_inactive:
         q = q.filter_by(is_active=True)
+    rows = q.order_by(LeadOption.sort_order, LeadOption.id).all()
+    if rows:
+        return rows
+    ensure_seeded(company_id, kind)
     return q.order_by(LeadOption.sort_order, LeadOption.id).all()
 
 

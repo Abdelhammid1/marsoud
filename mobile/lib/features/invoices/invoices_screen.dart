@@ -239,17 +239,27 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
       orElse: () => rows.first,
     );
     final currency = (s['currency'] ?? '').toString();
+    // MARSOUD-MOBILE-TRIAL-20261219 — amount+currency is one
+    // unbreakable line that scales down; the currency name must
+    // never wrap onto its own line under the number.
     Widget cell(String label, Object? value) => Expanded(
           child: Column(
             children: [
-              Text(_money(value, currency),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                  )),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(_money(value, currency),
+                    maxLines: 1,
+                    softWrap: false,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    )),
+              ),
               const SizedBox(height: 2),
               Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: Colors.white70,
                     fontSize: 11.5,
@@ -306,6 +316,8 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
                         Text(
                             (inv['customer_name'] ?? 'زبون نقدي')
                                 .toString(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: BrandColors.navy900,
                               fontSize: 14.5,
@@ -315,6 +327,8 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
                         Text(
                             '${inv['number']} · الاستحقاق: '
                             '${relativeDateAr(inv['due_date'])}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: BrandColors.slate400,
                               fontSize: 11.5,
@@ -328,27 +342,43 @@ class _InvoicesState extends ConsumerState<InvoicesScreen> {
               const SizedBox(height: 10),
               const Divider(height: 1),
               const SizedBox(height: 10),
+              // MARSOUD-MOBILE-TRIAL-20261219 — the amount appears
+              // ONCE (it was duplicated left+right and overflowed
+              // the card by 20-25px on device). Partial: paid on
+              // the quiet side, remaining bold. Otherwise the
+              // total bold with a plain label opposite.
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    paid > 0 && remaining > 0
-                        ? 'تم دفع ${_money(paid, currency)} من '
-                            '${_money(inv['total'], currency)}'
-                        : 'الإجمالي ${_money(inv['total'], currency)}',
-                    style: const TextStyle(
-                      color: BrandColors.slate500,
-                      fontSize: 12,
+                  Expanded(
+                    child: Text(
+                      paid > 0 && remaining > 0
+                          ? 'تم دفع ${_money(paid, currency)}'
+                          : 'الإجمالي',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: BrandColors.slate500,
+                        fontSize: 12,
+                      ),
                     ),
                   ),
-                  Text(
-                    remaining > 0
-                        ? '${_money(remaining, currency)} متبقي'
-                        : _money(inv['total'], currency),
-                    style: const TextStyle(
-                      color: BrandColors.navy900,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: Text(
+                        remaining > 0 && paid > 0
+                            ? '${_money(remaining, currency)} متبقي'
+                            : _money(inv['total'], currency),
+                        maxLines: 1,
+                        softWrap: false,
+                        style: const TextStyle(
+                          color: BrandColors.navy900,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ),
                   ),
                 ],

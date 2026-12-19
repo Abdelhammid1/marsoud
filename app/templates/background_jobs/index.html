@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block page_title %}المهام الخلفية{% endblock %}
+{% block content %}
+{# MARSOUD-PERF-QUEUE-01 (Abdelhamid 2026-12-19) — plain Arabic,
+   one clear primary action per row, guided empty state. #}
+<div class="max-w-5xl mx-auto">
+  <h1 class="text-xl font-extrabold mb-1">المهام الخلفية</h1>
+  <p class="text-sm text-slate-500 mb-4">
+    إيميلات الفواتير وتوليد ملفات PDF تُنفَّذ هنا في الخلفية حتى لا
+    تنتظرها الشاشة. كل مهمة لها حالة واضحة، ولو فشلت تقدر تعيد
+    محاولتها بنفسك — لا شيء يضيع بصمت.
+  </p>
+
+  <div class="flex flex-wrap gap-2 mb-4 text-sm">
+    <a class="px-3 py-1.5 rounded-full border {{ 'bg-emerald-600 text-white border-emerald-600' if not status else 'bg-white' }}"
+       href="{{ url_for('background_jobs.index') }}">الكل</a>
+    {% for key, label in [('pending','قيد التجهيز'), ('running','قيد التنفيذ'), ('done','تم'), ('failed','فشل')] %}
+    <a class="px-3 py-1.5 rounded-full border {{ 'bg-emerald-600 text-white border-emerald-600' if status == key else 'bg-white' }}"
+       href="{{ url_for('background_jobs.index', status=key) }}">
+      {{ label }} ({{ counts.get(key, 0) }})</a>
+    {% endfor %}
+  </div>
+
+  {% if company.background_queue_superadmin_disabled %}
+  <div class="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
+    طابور المهام موقوف لشركتك من إدارة المنصة حاليًا، فالإيميلات
+    تُرسل مباشرة كما كانت. تواصل مع الدعم لو احتجت تفعيله.
+  </div>
+  {% endif %}
+
+  <div class="card p-0 overflow-hidden mb-6">
+    {% if jobs %}
+    <table class="data-table w-full text-sm">
+      <thead><tr>
+        <th class="text-right p-3">المهمة</th><th class="p-3">الحالة</th>
+        <th class="p-3">المحاولات</th><th class="p-3">أُنشئت</th>
+        <th class="p-3">إجراء</th>
+      </tr></thead>
+      <tbody>
+      {% for job in jobs %}
+        <tr class="border-t">
+          <td class="p-3">
+            <div class="font-bold">{{ job.title_ar }}</div>
+            {% if job.status == 'failed' and job.last_error %}
+            <div class="text-xs text-rose-600 mt-1">{{ job.last_error }}</div>
+            {% elif job.status == 'pending' and job.last_error %}
+            <div class="text-xs text-amber-600 mt-1">
+              آخر محاولة لم تنجح، وستُعاد تلقائيًا: {{ job.last_error }}</div>
+            {% endif %}
+          </td>
+          <td class="p-3 text-center">
+            <span class="px-2 py-1 rounded-full text-xs font-bold {{ job.status_badge_class }}">
+              {{ job.status_label_ar }}</span>
+          </td>
+          <td class="p-3 text-center">{{ job.attempts }}/{{ job.max_attempts }}</td>
+          <td class="p-3 text-center" dir="ltr">
+            {{ job.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+          <td class="p-3 text-center whitespace-nowrap">
+            {% if job.status == 'failed' %}
+            <form method="POST" class="inline"
+                  action="{{ url_for('background_jobs.retry', job_id=job.id) }}">
+              <button class="btn-primary text-xs px-3 py-1.5">إعادة المحاولة</button>
+            </form>
+            {% elif job.status == 'pending' %}
+            <form method="POST" class="inline"
+                  action="{{ url_for('background_jobs.stop', job_id=job.id) }}"
+                  onsubmit="return confirm('إيقاف هذه المهمة قبل تنفيذها؟')">
+              <button class="btn-secondary text-xs px-3 py-1.5">إيقاف</button>
+            </form>
+            {% elif job.status == 'done' and job.kind == 'invoice_pdf' %}
+            <a class="btn-primary text-xs px-3 py-1.5 inline-block"
+               href="{{ url_for('background_jobs.download', job_id=job.id) }}">
+              تنزيل PDF</a>
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="p-8 text-center text-slate-500">
+      <p class="font-bold text-slate-700 mb-1">لا مهام هنا بعد</p>
+      <p class="text-sm">عند إرسال فاتورة للعميل أو توليد PDF ستظهر
+        المهمة هنا بحالتها حتى تتم.</p>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="card p-5">
+    <h2 class="font-extrabold mb-3">إعدادات الأداء لشركتك</h2>
+    <form method="POST" action="{{ url_for('background_jobs.settings') }}"
+          class="space-y-3 text-sm">
+      <label class="flex items-start gap-2">
+        <input type="checkbox" name="background_queue_enabled" value="1"
+               {% if company.background_queue_enabled %}checked{% endif %}
+               class="mt-1">
+        <span><b>تنفيذ الإيميلات وPDF في الخلفية</b><br>
+          <span class="text-slate-500">لو أوقفته، تُرسل الإيميلات
+          مباشرة أثناء الضغط كما كان من قبل (أبطأ للشاشة).</span></span>
+      </label>
+      <label class="flex items-start gap-2">
+        <input type="checkbox" name="webp_enabled" value="1"
+               {% if company.webp_enabled %}checked{% endif %} class="mt-1">
+        <span><b>نسخة WebP أخف لشعار الشركة</b><br>
+          <span class="text-slate-500">تُستخدم في الشاشات لتسريع
+          التحميل، ويبقى الشعار الأصلي كما هو للإيميل وPDF.</span></span>
+      </label>
+      <button class="btn-primary px-4 py-2">حفظ الإعدادات</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

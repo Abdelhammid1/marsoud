@@ -36,7 +36,7 @@
     <div class="bg-gradient-to-l from-navy-900 to-navy-700 text-white -m-6 mb-6 px-6 py-5 rounded-t-2xl flex items-center justify-between">
       <div class="flex items-center gap-3">
         {% if invoice.company.logo_path %}
-        <img loading="lazy" decoding="async" src="{{ invoice.company.logo_path }}" alt="شعار {{ invoice.company.name }}" class="h-12 w-auto max-w-[120px] bg-white rounded p-1 object-contain">
+        <picture>{% set _lw = logo_webp_url(invoice.company) %}{% if _lw %}<source srcset="{{ _lw }}" type="image/webp">{% endif %}<img loading="lazy" decoding="async" src="{{ invoice.company.logo_path }}" alt="شعار {{ invoice.company.name }}" class="h-12 w-auto max-w-[120px] bg-white rounded p-1 object-contain"></picture>
         {% else %}
         <div class="w-12 h-12 rounded-lg bg-brand-500 text-white font-bold flex items-center justify-center text-xl">{{ invoice.company.name[0] }}</div>
         {% endif %}
@@ -60,6 +60,9 @@
       <a href="{{ wa_username_url(invoice.customer.whatsapp_username, _wa_msg) or build_wa_url(invoice.customer.phone, _wa_msg) }}" target="_blank" rel="noopener"
          class="btn-secondary text-sm border-emerald-300 text-emerald-700 hover:bg-emerald-50">💬 إرسال واتساب</a>
       <a href="{{ url_for('invoices.preview_pdf', invoice_id=invoice.id) }}" target="_blank" class="btn-secondary text-sm">👁 معاينة PDF</a>
+      <form method="POST" class="inline" action="{{ url_for('invoices.pdf_background', invoice_id=invoice.id) }}">
+        <button class="btn-secondary text-sm" title="يُولَّد في الخلفية دون انتظار، ويُتاح للتنزيل من المهام الخلفية">⚙️ تجهيز PDF بالخلفية</button>
+      </form>
       {% if invoice.status.value == 'DRAFT' %}
       <a href="{{ url_for('invoices.edit', invoice_id=invoice.id) }}" class="btn-secondary text-sm">✏️ تعديل</a>
       {% endif %}

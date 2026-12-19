@@ -504,13 +504,20 @@ class _NumTile extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 2),
-            Text(
-              value,
-              style: TextStyle(
-                color: mute ? BrandColors.slate500 : BrandColors.navy900,
-                fontFamily: 'Rubik',
-                fontSize: 13,
-                fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+            // MARSOUD-MOBILE-TRIAL-20261219 — money tile scales
+            // down instead of wrapping the currency/overflowing.
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  color: mute ? BrandColors.slate500 : BrandColors.navy900,
+                  fontFamily: 'Rubik',
+                  fontSize: 13,
+                  fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+                ),
               ),
             ),
           ],

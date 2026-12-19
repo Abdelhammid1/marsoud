@@ -33,7 +33,7 @@ a.cp-card:hover{border-color:var(--cp-brand);box-shadow:0 4px 14px rgba(15,23,42
 </style>
 <div class="cp">
 <div class="cp-head">
-  {% if company.logo_path %}<img loading="lazy" decoding="async" class="cp-logo" src="{{ company.logo_path }}" alt="شعار {{ company.display_name }}">{% endif %}
+  {% if company.logo_path %}<picture>{% set _lw = logo_webp_url(company) %}{% if _lw %}<source srcset="{{ _lw }}" type="image/webp">{% endif %}<img loading="lazy" decoding="async" class="cp-logo" src="{{ company.logo_path }}" alt="شعار {{ company.display_name }}"></picture>{% endif %}
   <div style="flex:1;min-width:200px">
     <h2 class="cp-title">{{ title }}</h2>
     <div class="cp-sub">{{ subtitle }}</div>

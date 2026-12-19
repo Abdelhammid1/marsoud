@@ -253,7 +253,11 @@ def index():
     # pipeline board or in the pipeline stats strip. Filter them out
     # here rather than at query time so the exact same query still
     # feeds the /no-response route below (deduped code path).
-    leads = query.order_by(Lead.created_at.desc()).all()
+    from sqlalchemy.orm import joinedload as _jl_lead
+    # MARSOUD-PERF-WEB-NPLUS1-01 — board reads l.assigned_to/l.campaign.
+    leads = (query.options(_jl_lead(Lead.assigned_to),
+                           _jl_lead(Lead.campaign))
+             .order_by(Lead.created_at.desc()).all())
     _hide = {LeadStatus.NO_RESPONSE}
     _show_unq = status_filter == "UNQUALIFIED" or bool(optf["reason"])
     if not _show_unq:
@@ -267,7 +271,11 @@ def index():
             Lead.assigned_to_id == current_user.id,
             Lead.created_by_id == current_user.id,
         ))
-    status_counts = {s: base.filter(Lead.status == s).count() for s in LeadStatus}
+    # MARSOUD-PERF-WEB-NPLUS1-01 — one GROUP BY instead of a count
+    # query per status.
+    _grouped = dict(base.with_entities(Lead.status, db.func.count(Lead.id))
+                    .group_by(Lead.status).all())
+    status_counts = {s: _grouped.get(s, 0) for s in LeadStatus}
     # Separate metric for the parked count — surfaces the folder in
     # the top strip without dropping it into the Kanban columns.
     no_response_count = status_counts.get(LeadStatus.NO_RESPONSE, 0)
@@ -365,7 +373,10 @@ def no_response_index():
             Lead.updated_at < datetime.combine(
                 dt + timedelta(days=1), datetime.min.time()))
 
-    leads = query.order_by(Lead.updated_at.desc()).all()
+    from sqlalchemy.orm import joinedload as _jl_lead2
+    leads = (query.options(_jl_lead2(Lead.assigned_to),
+                           _jl_lead2(Lead.campaign))
+             .order_by(Lead.updated_at.desc()).all())
 
     # `moved_to_no_response_at` per lead: read the latest
     # LeadStatusEvent whose to_status is NO_RESPONSE. Cheap because

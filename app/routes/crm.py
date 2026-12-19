@@ -507,8 +507,11 @@ def analytics():
     # rules from the ticket: it must NOT be folded into WON or LOST
     # anywhere, and it must NOT count towards the "open pipeline"
     # expected total (the lead is parked, not being worked).
-    stage_counts = {s: base.filter(Lead.status == s).count() for s in LeadStatus}
-    total_leads = base.count()
+    # MARSOUD-PERF-WEB-NPLUS1-01 — one GROUP BY for every stage.
+    _grouped = dict(base.with_entities(Lead.status, func.count(Lead.id))
+                    .group_by(Lead.status).all())
+    stage_counts = {s: _grouped.get(s, 0) for s in LeadStatus}
+    total_leads = sum(stage_counts.values())
     won_count = stage_counts.get(LeadStatus.WON, 0)
     lost_count = stage_counts.get(LeadStatus.LOST, 0)
     no_response_count = stage_counts.get(LeadStatus.NO_RESPONSE, 0)
@@ -533,20 +536,30 @@ def analytics():
     ).group_by(Lead.lead_type).all())
 
     # Campaign performance
+    # MARSOUD-PERF-WEB-NPLUS1-01 — conditional aggregates per campaign
+    # in one GROUP BY instead of loading each campaign's leads.
+    from sqlalchemy import case as _case
+    def _cond(status):
+        return func.coalesce(func.sum(_case(
+            (Lead.status == status, 1), else_=0)), 0)
+    _camp_rows = {
+        r[0]: r[1:] for r in base.with_entities(
+            Lead.campaign_id, func.count(Lead.id),
+            _cond(LeadStatus.WON), _cond(LeadStatus.NO_RESPONSE),
+            _cond(LeadStatus.LOST),
+            func.coalesce(func.sum(Lead.expected_value), 0))
+        .filter(Lead.campaign_id.isnot(None))
+        .group_by(Lead.campaign_id).all()}
     campaign_stats = []
     for c in Campaign.query.filter_by(company_id=cid).order_by(Campaign.name).all():
-        cl = base.filter(Lead.campaign_id == c.id).all()
-        w = sum(1 for l in cl if l.status == LeadStatus.WON)
+        n, w, nr, lost, expected = _camp_rows.get(c.id, (0, 0, 0, 0, 0))
         campaign_stats.append({
             "name": c.name,
-            "leads": len(cl),
-            "won": w,
-            "no_response": sum(
-                1 for l in cl if l.status == LeadStatus.NO_RESPONSE),
-            "conversion": _conv_rate(
-                w, sum(1 for l in cl
-                       if l.status == LeadStatus.LOST)),
-            "expected": sum(float(l.expected_value or 0) for l in cl),
+            "leads": int(n or 0),
+            "won": int(w or 0),
+            "no_response": int(nr or 0),
+            "conversion": _conv_rate(int(w or 0), int(lost or 0)),
+            "expected": float(expected or 0),
         })
 
     # Average close time (WON leads only)

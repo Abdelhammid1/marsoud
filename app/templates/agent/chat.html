@@ -675,14 +675,39 @@ async function sendMessage(e) {
     // newConversation() update this value).
     const convId = document.getElementById('conversations-list')
                           .dataset.activeId;
-    const res = await fetch('/agent/chat', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
+    // MARSOUD-PERF-STREAMING-01 — live deltas into the loading
+    // bubble + a stop button (AbortController); the final reply
+    // and proposal cards still come from the completed turn.
+    const streamBubble = loading.querySelector('div');
+    streamBubble.classList.add('whitespace-pre-wrap', 'leading-relaxed');
+    let streamed = '';
+    const aborter = new AbortController();
+    const stopBtn = document.createElement('button');
+    stopBtn.type = 'button'; stopBtn.textContent = 'إيقاف الرد';
+    stopBtn.className = 'text-xs text-rose-600 underline ms-2';
+    stopBtn.onclick = () => aborter.abort();
+    streamBubble.appendChild(stopBtn);
+    let data;
+    try {
+      data = await marsoudStreamChat('/agent/chat', {
         message: text,
         conversation_id: convId ? Number(convId) : null,
-      }),
-    });
-    const data = await res.json();
+      }, { signal: aborter.signal, onDelta: (t) => {
+        if (!streamed) streamBubble.textContent = '';
+        streamed += t;
+        streamBubble.textContent = streamed;
+        streamBubble.appendChild(stopBtn);
+        box.scrollTop = box.scrollHeight;
+      }});
+    } catch (err) {
+      loading.remove();
+      if (err && (err.name === 'AbortError' || err.cancelled)) {
+        box.insertAdjacentHTML('beforeend', `<div class="text-xs text-slate-500 px-2">أُوقف الرد بطلبك.</div>`);
+        document.getElementById('send-btn').disabled = false;
+        return;
+      }
+      data = { error: (err && err.message) || 'خطأ في الاتصال' };
+    }
     loading.remove();
     if (data.error) {
       // MARSOUD-AGENT-UX-06 (2026-08-06) — Arabic error surface.

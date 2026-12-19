@@ -28,6 +28,39 @@ def _signed_balance(account, debit, credit):
     return credit - debit
 
 
+# MARSOUD-PERF-WEB-NPLUS1-01 (Abdelhamid 2026-12-19) — one GROUP BY for
+# every account balance in a company instead of one SUM (plus one
+# identity-map miss) per account per report. Same filters as
+# _account_balance: active journals only, debit_base/credit_base,
+# optional date window. Company-scoped through the Account join.
+def _account_balances(company_id, start_date=None, end_date=None):
+    """{account_id: (debit, credit)} for the whole company, 1 query."""
+    q = (db.session.query(
+            JournalLine.account_id,
+            func.coalesce(func.sum(JournalLine.debit_base), 0),
+            func.coalesce(func.sum(JournalLine.credit_base), 0))
+         .select_from(JournalLine).join(JournalEntry)
+         .join(Account, Account.id == JournalLine.account_id)
+         .filter(Account.company_id == company_id,
+                 JournalEntry.is_active.is_(True)))
+    if start_date:
+        q = q.filter(JournalEntry.date >= start_date)
+    if end_date:
+        q = q.filter(JournalEntry.date <= end_date)
+    return {aid: (float(d or 0), float(c or 0))
+            for aid, d, c in q.group_by(JournalLine.account_id).all()}
+
+
+def _children_by_id(accounts):
+    """{parent_id: [child, ...]} from an already-loaded account list,
+    so rollups never lazy-load `account.children` one parent at a time."""
+    out = {}
+    for a in accounts:
+        if a.parent_id is not None:
+            out.setdefault(a.parent_id, []).append(a)
+    return out
+
+
 # MARSOUD-REPORTS-ROLLUP-01 (2026-09-29) — parent-account rollup.
 #
 # Before this, `balance_sheet()` and `trial_balance_report()` emitted
@@ -47,20 +80,24 @@ def _signed_balance(account, debit, credit):
 # a parent + its children are both listed.  In a healthy chart of
 # accounts (parents carry zero direct posts) the two coincide anyway.
 
-def _rollup_balance(account, own_by_id):
+def _rollup_balance(account, own_by_id, children_by_id=None):
     """Signed rolled-up balance for `account` = its own signed balance
     + Σ of every descendant's own signed balance."""
     total = own_by_id.get(account.id, 0.0)
-    for child in account.children:
-        total += _rollup_balance(child, own_by_id)
+    kids = (children_by_id.get(account.id, [])
+            if children_by_id is not None else account.children)
+    for child in kids:
+        total += _rollup_balance(child, own_by_id, children_by_id)
     return total
 
 
-def _rollup_debit_credit(account, dc_by_id):
+def _rollup_debit_credit(account, dc_by_id, children_by_id=None):
     """Rolled-up (debit, credit) for `account`."""
     d, c = dc_by_id.get(account.id, (0.0, 0.0))
-    for child in account.children:
-        cd, cc = _rollup_debit_credit(child, dc_by_id)
+    kids = (children_by_id.get(account.id, [])
+            if children_by_id is not None else account.children)
+    for child in kids:
+        cd, cc = _rollup_debit_credit(child, dc_by_id, children_by_id)
         d += cd
         c += cc
     return d, c
@@ -79,20 +116,18 @@ def balance_sheet(company_id, as_of=None):
     # `_rollup_balance()` for the account's own + descendants sum.
     # Totals still add the row's own balance so a parent + its
     # children don't double-count into the section total.
-    own_by_id = {}
-    for acc in accounts:
-        d, c = _account_balance(acc.id, end_date=as_of)
-        own_by_id[acc.id] = _signed_balance(acc, d, c)
+    _dc = _account_balances(company_id, end_date=as_of)
+    own_by_id = {acc.id: _signed_balance(acc, *_dc.get(acc.id, (0.0, 0.0)))
+                 for acc in accounts}
+    _kids = _children_by_id(accounts)
 
     for acc in accounts:
         own = own_by_id[acc.id]
-        rolled = _rollup_balance(acc, own_by_id)
+        rolled = _rollup_balance(acc, own_by_id, _kids)
         # Suppress a leaf that has no movement AND no children; a
         # parent whose rolled-up balance is still zero is also hidden
         # so an empty section doesn't wall a fresh CoA with zeros.
-        if abs(rolled) < 0.01 and not acc.children:
-            continue
-        if abs(rolled) < 0.01 and acc.children:
+        if abs(rolled) < 0.01:
             continue
         item = {"code": acc.code, "name": acc.name_ar or acc.name, "balance": rolled}
         if acc.type == AccountType.ASSET:
@@ -122,9 +157,10 @@ def _net_income(company_id, start_date=None, end_date=None):
     revenue = 0.0
     expense = 0.0
     accounts = Account.query.filter_by(company_id=company_id).all()
+    _dc = _account_balances(company_id, start_date=start_date,
+                             end_date=end_date)
     for acc in accounts:
-        d, c = _account_balance(acc.id, start_date=start_date, end_date=end_date)
-        bal = _signed_balance(acc, d, c)
+        bal = _signed_balance(acc, *_dc.get(acc.id, (0.0, 0.0)))
         if acc.type == AccountType.REVENUE:
             revenue += bal
         elif acc.type == AccountType.EXPENSE:
@@ -266,20 +302,24 @@ def trial_balance_report(company_id, *, start_date=None, end_date=None):
     # MARSOUD-REPORTS-ROLLUP-01 — precompute each account's OWN direct
     # (debit, credit) in one pass; every row we emit gets the rolled-up
     # pair so a grouping account shows the sum of its descendants.
-    dc_by_id = {}
-    for acc in accounts:
-        d, c = _account_balance(
-            acc.id, start_date=start_date, end_date=end_date)
-        dc_by_id[acc.id] = (d, c)
+    _dc = _account_balances(company_id, start_date=start_date,
+                             end_date=end_date)
+    dc_by_id = {acc.id: _dc.get(acc.id, (0.0, 0.0)) for acc in accounts}
+    _kids = _children_by_id(accounts)
+    # Visibility rule counts ANY child (even inactive), as the old
+    # lazy `acc.children` did — one query for the parent-id set.
+    _parent_ids = {pid for (pid,) in db.session.query(Account.parent_id)
+                   .filter(Account.company_id == company_id,
+                           Account.parent_id.isnot(None)).distinct()}
 
     rows = []
     total_debit = 0.0
     total_credit = 0.0
     for acc in accounts:
         own_d, own_c = dc_by_id[acc.id]
-        rolled_d, rolled_c = _rollup_debit_credit(acc, dc_by_id)
+        rolled_d, rolled_c = _rollup_debit_credit(acc, dc_by_id, _kids)
         has_movement = abs(rolled_d) >= 0.01 or abs(rolled_c) >= 0.01
-        if not has_movement and not acc.children:
+        if not has_movement and acc.id not in _parent_ids:
             continue
         balance = _signed_balance(acc, rolled_d, rolled_c)
         rows.append({
@@ -323,9 +363,10 @@ def income_statement(company_id, start_date=None, end_date=None):
     total_revenue = 0.0
     total_expense = 0.0
 
+    _dc = _account_balances(company_id, start_date=start_date,
+                             end_date=end_date)
     for acc in accounts:
-        d, c = _account_balance(acc.id, start_date=start_date, end_date=end_date)
-        bal = _signed_balance(acc, d, c)
+        bal = _signed_balance(acc, *_dc.get(acc.id, (0.0, 0.0)))
         if abs(bal) < 0.01:
             continue
         item = {"code": acc.code, "name": acc.name_ar or acc.name, "balance": bal}
@@ -340,6 +381,58 @@ def income_statement(company_id, start_date=None, end_date=None):
     result["total_expense"] = total_expense
     result["net_income"] = total_revenue - total_expense
     return result
+
+
+def _net_income_by_periods(company_id, periods):
+    """MARSOUD-PERF-WEB-NPLUS1-01 — net income for several (start, end)
+    windows from ONE grouped query, instead of a full
+    income_statement() (accounts load + GROUP BY) per window.
+    Same arithmetic as income_statement: active revenue/expense
+    accounts only, signed by normal_side, debit_base/credit_base,
+    active journals only. Accounts whose |balance| < 0.01 in a window
+    are dropped there, exactly like income_statement drops them."""
+    if not periods:
+        return []
+    lo = min(a for a, _b in periods if a) if any(a for a, _b in periods) else None
+    hi = max(b for _a, b in periods if b) if any(b for _a, b in periods) else None
+    q = (db.session.query(
+            Account.id, Account.type, Account.normal_side,
+            JournalEntry.date,
+            func.coalesce(func.sum(JournalLine.debit_base), 0),
+            func.coalesce(func.sum(JournalLine.credit_base), 0))
+         .select_from(JournalLine).join(JournalEntry)
+         .join(Account, Account.id == JournalLine.account_id)
+         .filter(Account.company_id == company_id,
+                 Account.is_active.is_(True),
+                 Account.type.in_((AccountType.REVENUE,
+                                   AccountType.EXPENSE)),
+                 JournalEntry.is_active.is_(True)))
+    if lo:
+        q = q.filter(JournalEntry.date >= lo)
+    if hi:
+        q = q.filter(JournalEntry.date <= hi)
+    rows = q.group_by(Account.id, Account.type, Account.normal_side,
+                      JournalEntry.date).all()
+    out = []
+    for start, end in periods:
+        per_acc = {}
+        for aid, typ, side, d, debit, credit in rows:
+            if start and d < start:
+                continue
+            if end and d > end:
+                continue
+            bal = (float(debit or 0) - float(credit or 0)
+                   if side.value == "DEBIT"
+                   else float(credit or 0) - float(debit or 0))
+            key = (aid, typ)
+            per_acc[key] = per_acc.get(key, 0.0) + bal
+        revenue = sum(v for (_a, t), v in per_acc.items()
+                      if t == AccountType.REVENUE and abs(v) >= 0.01)
+        expense = sum(v for (_a, t), v in per_acc.items()
+                      if t == AccountType.EXPENSE and abs(v) >= 0.01)
+        out.append({"total_revenue": revenue, "total_expense": expense,
+                    "net_income": revenue - expense})
+    return out
 
 
 def _classify_cashflow_entry(entry, cash_ids):
@@ -422,8 +515,11 @@ def cash_flow(company_id, start_date=None, end_date=None):
     financing = 0.0
 
     if cash_ids:
+        from sqlalchemy.orm import selectinload as _sil
         entries = (
-            JournalEntry.query.join(JournalLine)
+            JournalEntry.query.options(
+                _sil(JournalEntry.lines).selectinload(JournalLine.account))
+            .join(JournalLine)
             .filter(
                 JournalEntry.company_id == company_id,
                 JournalEntry.is_active.is_(True),
@@ -470,9 +566,10 @@ def income_summary(company_id, start_date=None, end_date=None):
     ).order_by(Account.code).all()
     rows = []
     total = 0.0
+    _dc = _account_balances(company_id, start_date=start_date,
+                             end_date=end_date)
     for acc in accounts:
-        d, c = _account_balance(acc.id, start_date=start_date, end_date=end_date)
-        bal = _signed_balance(acc, d, c)
+        bal = _signed_balance(acc, *_dc.get(acc.id, (0.0, 0.0)))
         if abs(bal) < 0.01:
             continue
         rows.append({"code": acc.code, "name": acc.name_ar or acc.name, "balance": bal})
@@ -491,21 +588,28 @@ def expenses_summary(company_id, start_date=None, end_date=None):
     ).order_by(Account.code).all()
     rows = []
     total = 0.0
+    _dc = _account_balances(company_id, start_date=start_date,
+                             end_date=end_date)
+    # MARSOUD-PERF-WEB-NPLUS1-01 — drill-down entry ids for every
+    # expense account in one query instead of one per account.
+    _entry_q = (db.session.query(JournalLine.account_id, JournalEntry.id)
+                .join(JournalEntry)
+                .join(Account, Account.id == JournalLine.account_id)
+                .filter(Account.company_id == company_id,
+                        JournalEntry.is_active.is_(True))
+                .distinct())
+    if start_date:
+        _entry_q = _entry_q.filter(JournalEntry.date >= start_date)
+    if end_date:
+        _entry_q = _entry_q.filter(JournalEntry.date <= end_date)
+    _entries_by_acc = {}
+    for _aid, _eid in _entry_q.all():
+        _entries_by_acc.setdefault(_aid, []).append(_eid)
     for acc in accounts:
-        d, c = _account_balance(acc.id, start_date=start_date, end_date=end_date)
-        bal = _signed_balance(acc, d, c)
+        bal = _signed_balance(acc, *_dc.get(acc.id, (0.0, 0.0)))
         if abs(bal) < 0.01:
             continue
-
-        entry_q = db.session.query(JournalEntry.id).join(JournalLine).filter(
-            JournalLine.account_id == acc.id,
-            JournalEntry.is_active.is_(True),
-        )
-        if start_date:
-            entry_q = entry_q.filter(JournalEntry.date >= start_date)
-        if end_date:
-            entry_q = entry_q.filter(JournalEntry.date <= end_date)
-        entry_ids = [e[0] for e in entry_q.distinct().all()]
+        entry_ids = _entries_by_acc.get(acc.id, [])
 
         rows.append({
             "id": acc.id,
@@ -553,11 +657,16 @@ def ap_aging_report(company_id, as_of=None):
     from app.models import VendorBill, VendorBillStatus, Vendor
     as_of = as_of or date.today()
     vendors = Vendor.query.filter_by(company_id=company_id, is_active=True).all()
+    # MARSOUD-PERF-WEB-NPLUS1-01 — all bills in one query, grouped in
+    # Python, instead of one lazy `v.bills` query per vendor.
+    _bills_by_vendor = {}
+    for _b in VendorBill.query.filter_by(company_id=company_id).all():
+        _bills_by_vendor.setdefault(_b.vendor_id, []).append(_b)
     rows = []
     totals = {"current": 0.0, "d30": 0.0, "d60": 0.0, "d90": 0.0, "d90plus": 0.0, "total": 0.0}
     for v in vendors:
         buckets = {"current": 0.0, "d30": 0.0, "d60": 0.0, "d90": 0.0, "d90plus": 0.0}
-        for bill in v.bills:
+        for bill in _bills_by_vendor.get(v.id, []):
             # MARSOUD-VBILL-REFUND-STATUS — this is an EXCLUSION list, so
             # a newly added status is counted as payable unless named
             # here. A fully refunded bill owes the vendor nothing (its
@@ -644,7 +753,11 @@ def payroll_summary_report(company_id, year=None, month=None):
         q = q.filter_by(period_year=year)
     if month:
         q = q.filter_by(period_month=month)
-    runs = q.order_by(PayrollRun.period_year.desc(), PayrollRun.period_month.desc()).all()
+    from sqlalchemy.orm import selectinload as _sil
+    runs = (q.options(_sil(PayrollRun.lines)
+                      .selectinload(PayrollLine.employee))
+            .order_by(PayrollRun.period_year.desc(),
+                      PayrollRun.period_month.desc()).all())
 
     rows = []
     totals = {"basic": 0.0, "allowances": 0.0, "overtime": 0.0, "bonus": 0.0,
@@ -753,11 +866,16 @@ def aging_report(company_id, as_of=None):
     from app.models.invoice import NON_RECEIVABLE_STATUSES
     as_of = as_of or date.today()
     customers = Customer.query.filter_by(company_id=company_id, is_active=True).all()
+    # MARSOUD-PERF-WEB-NPLUS1-01 — all invoices in one query, grouped
+    # in Python, instead of one lazy `c.invoices` query per customer.
+    _inv_by_customer = {}
+    for _inv in Invoice.query.filter_by(company_id=company_id).all():
+        _inv_by_customer.setdefault(_inv.customer_id, []).append(_inv)
     rows = []
     totals = {"current": 0.0, "d30": 0.0, "d60": 0.0, "d90": 0.0, "d90plus": 0.0, "total": 0.0, "unrecognized": 0.0}
     for c in customers:
         buckets = {"current": 0.0, "d30": 0.0, "d60": 0.0, "d90": 0.0, "d90plus": 0.0, "unrecognized": 0.0}
-        for inv in c.invoices:
+        for inv in _inv_by_customer.get(c.id, []):
             # MARSOUD-AR-AGING-VOIDED (Batch 8 Ticket 1, 2026-07-30) —
             # VOIDED invoices already have a reversal JE so their
             # ledger balance is zero. Excluding them here keeps the
@@ -1094,6 +1212,65 @@ def _ar_balance_as_of(company_id, as_of_date):
     return sum(float(i.balance or 0) for i in invs)
 
 
+# MARSOUD-PERF-WEB-NPLUS1-01 (Abdelhamid 2026-12-19) — sparkline series
+# in ONE grouped query each instead of one query per month point.
+def _account_balances_as_of_series(company_id, account_codes, dates):
+    """[_account_balance_as_of(company, codes, d) for d in dates],
+    computed from a single per-entry-date GROUP BY + running total.
+    Same debit-credit (not _base) arithmetic as the single version."""
+    from app.models import Account, JournalEntry, JournalLine
+    from app import db as _db
+    if not dates:
+        return []
+    account_ids = [a.id for a in Account.query.filter(
+        Account.company_id == company_id,
+        Account.code.in_(account_codes)).all()]
+    if not account_ids:
+        return [0.0] * len(dates)
+    rows = (_db.session.query(
+                JournalEntry.date,
+                _db.func.sum(JournalLine.debit - JournalLine.credit))
+            .join(JournalLine, JournalLine.entry_id == JournalEntry.id)
+            .filter(JournalEntry.company_id == company_id,
+                    JournalEntry.is_active.is_(True),
+                    JournalEntry.date <= max(dates),
+                    JournalLine.account_id.in_(account_ids))
+            .group_by(JournalEntry.date)
+            .order_by(JournalEntry.date).all())
+    out, running, i = [], 0.0, 0
+    for d in dates:
+        while i < len(rows) and rows[i][0] <= d:
+            running += float(rows[i][1] or 0)
+            i += 1
+        out.append(running)
+    return out
+
+
+def _ar_balances_as_of_series(company_id, dates):
+    """[_ar_balance_as_of(company, d) for d in dates] from one query."""
+    from app.models import Invoice, InvoiceStatus
+    if not dates:
+        return []
+    rows = (Invoice.query.with_entities(
+                Invoice.issue_date, Invoice.total, Invoice.paid_amount)
+            .filter(
+                Invoice.company_id == company_id,
+                Invoice.issue_date <= max(dates),
+                ~Invoice.status.in_((InvoiceStatus.PAID,
+                                     InvoiceStatus.CANCELLED,
+                                     InvoiceStatus.REFUNDED,
+                                     InvoiceStatus.DRAFT,
+                                     InvoiceStatus.VOIDED)))
+            .order_by(Invoice.issue_date).all())
+    out, running, i = [], 0.0, 0
+    for d in dates:
+        while i < len(rows) and rows[i][0] <= d:
+            running += float(rows[i][1] or 0) - float(rows[i][2] or 0)
+            i += 1
+        out.append(running)
+    return out
+
+
 def _next_ap_due_days(company_id):
     """Days until the next vendor-bill due date, or None if no pending bills."""
     from app.models import VendorBill, VendorBillStatus
@@ -1202,7 +1379,8 @@ def dashboard_metrics(company_id, period="month"):
     )
 
     # ─── Invoices (open + overdue) ───────────────────────────────────
-    unpaid = Invoice.query.filter(
+    from sqlalchemy.orm import joinedload as _jl
+    unpaid = Invoice.query.options(_jl(Invoice.customer)).filter(
         Invoice.company_id == company_id,
         Invoice.status.in_([InvoiceStatus.SENT, InvoiceStatus.PARTIALLY_PAID,
                             InvoiceStatus.OVERDUE]),
@@ -1254,30 +1432,20 @@ def dashboard_metrics(company_id, period="month"):
     spark_months = [_shift_month(start_month, -i) for i in range(7, -1, -1)]
     # 1120 is now a header — its descendants are 1121-1125. Including
     # them ensures the cash sparkline keeps reading bank balances.
-    cash_spark = [
-        round(_account_balance_as_of(
-            company_id,
-            ["1110", "1121", "1122", "1123", "1124", "1125"],
-            _month_range(m.year, m.month)[1]), 2)
-        for m in spark_months
-    ]
-    _spark_inc = {
-        m: income_statement(company_id,
-                            start_date=m,
-                            end_date=_month_range(m.year, m.month)[1])
-        for m in spark_months
-    }
+    _spark_ends = [_month_range(m.year, m.month)[1] for m in spark_months]
+    cash_spark = [round(v, 2) for v in _account_balances_as_of_series(
+        company_id, ["1110", "1121", "1122", "1123", "1124", "1125"],
+        _spark_ends)]
+    _spark_vals = _net_income_by_periods(
+        company_id,
+        [(m, _month_range(m.year, m.month)[1]) for m in spark_months])
+    _spark_inc = dict(zip(spark_months, _spark_vals))
     profit_spark = [round(_spark_inc[m]["net_income"], 2) for m in spark_months]
-    ar_spark = [
-        round(_ar_balance_as_of(company_id,
-                                 _month_range(m.year, m.month)[1]), 2)
-        for m in spark_months
-    ]
-    ap_spark = [
-        round(abs(_account_balance_as_of(company_id, ["2110"],
-                                          _month_range(m.year, m.month)[1])), 2)
-        for m in spark_months
-    ]
+    ar_spark = [round(v, 2) for v in
+                _ar_balances_as_of_series(company_id, _spark_ends)]
+    ap_spark = [round(abs(v), 2) for v in
+                _account_balances_as_of_series(company_id, ["2110"],
+                                               _spark_ends)]
 
     # ─── 6-month revenue/expense trend (last 6 months) ───────────────
     trend_months = [_shift_month(start_month, -i) for i in range(5, -1, -1)]
@@ -1325,7 +1493,18 @@ def dashboard_metrics(company_id, period="month"):
         company_id=company_id, is_active=True,
     ).all()
     inventory_count = len(_active_variants)
-    low_stock_variants = [v for v in _active_variants if v.is_low_stock]
+    # MARSOUD-PERF-WEB-NPLUS1-01 — v.is_low_stock sums StockBalance
+    # per variant; one GROUP BY for all of them instead.
+    from app.models import StockBalance as _SB
+    _qty_by_variant = dict(_db.session.query(
+        _SB.variant_id, _db.func.coalesce(_db.func.sum(_SB.qty), 0))
+        .join(ProductVariant, ProductVariant.id == _SB.variant_id)
+        .filter(ProductVariant.company_id == company_id)
+        .group_by(_SB.variant_id).all()) if _active_variants else {}
+    low_stock_variants = [
+        v for v in _active_variants
+        if float(_qty_by_variant.get(v.id, 0) or 0)
+        < float(v.reorder_level or 0)]
     # MARSOUD dashboard fix (image #55): "active tasks" must reflect tasks
     # actively being worked on. BLOCKED is parked, DONE is finished — both
     # are excluded. Previously BLOCKED was counted, which made 10 active +
@@ -1410,7 +1589,9 @@ def dashboard_metrics(company_id, period="month"):
     try:
         from app.models import VendorBill, VendorBillStatus
 
-        real_overdue = VendorBill.query.filter(
+        from sqlalchemy.orm import joinedload as _jl_vb
+        real_overdue = VendorBill.query.options(
+            _jl_vb(VendorBill.vendor)).filter(
             VendorBill.company_id == company_id,
             VendorBill.deleted_at.is_(None),
             VendorBill.status.in_([
@@ -1507,7 +1688,9 @@ def dashboard_metrics(company_id, period="month"):
     try:
         from app.models import VendorBill, VendorBillStatus
         from app.services.vendor_bills import vendor_bill_bucket
-        _due_candidates = VendorBill.query.filter(
+        from sqlalchemy.orm import joinedload as _jl_vb2
+        _due_candidates = VendorBill.query.options(
+            _jl_vb2(VendorBill.vendor)).filter(
             VendorBill.company_id == company_id,
             VendorBill.deleted_at.is_(None),
             VendorBill.due_date == today,
@@ -1634,17 +1817,18 @@ def dashboard_metrics(company_id, period="month"):
         Task.status != TaskStatus.DONE,
         task_assignees.c.user_id.in_(user_ids),
     ).group_by(task_assignees.c.user_id).all()
-    open_task_overdue = {}
-    for t in Task.query.filter(Task.company_id == company_id,
-                                 Task.status != TaskStatus.DONE).all():
-        if not t.is_overdue:
-            continue
-        # Count this task for each of its assignees
-        for uid_row in _db.session.execute(
-            task_assignees.select().where(task_assignees.c.task_id == t.id)
-        ).fetchall():
-            open_task_overdue[uid_row.user_id] = \
-                open_task_overdue.get(uid_row.user_id, 0) + 1
+    # MARSOUD-PERF-WEB-NPLUS1-01 — same is_overdue rule (deadline
+    # passed, not DONE/REVIEW/BLOCKED) as one conditional GROUP BY
+    # instead of loading every open task + one assignee query each.
+    open_task_overdue = dict(_db.session.query(
+        task_assignees.c.user_id, _db.func.count(Task.id),
+    ).join(Task, Task.id == task_assignees.c.task_id).filter(
+        Task.company_id == company_id,
+        Task.deadline.isnot(None),
+        Task.deadline < today,
+        Task.status.notin_((TaskStatus.DONE, TaskStatus.REVIEW,
+                            TaskStatus.BLOCKED)),
+    ).group_by(task_assignees.c.user_id).all())
 
     team_most_tasks = sorted(
         [r for r in (_make_team_row(uid, c,
