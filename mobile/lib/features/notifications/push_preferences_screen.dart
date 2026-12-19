@@ -8,7 +8,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
-import '../../data/api_client.dart';
 import '../../data/auth_state.dart';
 import '../../data/push_service.dart';
 import '../../widgets/error_card.dart';

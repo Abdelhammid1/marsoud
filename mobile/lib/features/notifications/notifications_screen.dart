@@ -200,12 +200,12 @@ class _NotificationsState
             .catchError((_) {}));
       }
     }
-    final target = n['mobile_link_url']?.toString();
+    final target = n['mobile_link_url']?.toString() ?? '';
     final hasWebLink = hasText(n['link_url']);
     if (hasText(target)) {
       // MARSOUD-PUSH-COMPLETE-01 — open in the owning company.
       final cid = (n['company_id'] as num?)?.toInt() ??
-          int.tryParse(Uri.tryParse(target!)
+          int.tryParse(Uri.tryParse(target)
                   ?.queryParameters['company_id'] ??
               '');
       final session = ref.read(authProvider).valueOrNull;

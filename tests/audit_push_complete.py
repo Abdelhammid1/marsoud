@@ -227,7 +227,7 @@ def s6():
         assert needle in push, needle
     shell = (ROOT / "mobile/lib/features/home/"
              "home_shell.dart").read_text()
-    assert "fireImmediately: true" in shell
+    assert "consumeDeepLink(ref.read(pendingDeepLinkProvider))" in shell
     assert "switchCompany(cid)" in shell
 
 
