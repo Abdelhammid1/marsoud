@@ -5,8 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{% block title %}مرصود — نظام إدارة أعمال متكامل للشركات{% endblock %}</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="https://unpkg.com/htmx.org@1.9.12"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+{# MARSOUD-PERF-SPLIT-01 (Abdelhamid 2026-12-19) — batch 8 of the
+   31-point checklist (point 22): Chart.js and htmx no longer load
+   on every page. Chart pages already ship their own pinned
+   chart.umd build; htmx is used only by journals/index.html,
+   which loads it in its head block. Tailwind's CDN runtime stays
+   for now (it compiles utilities in-browser; replacing it needs
+   a prebuilt CSS pipeline — documented in
+   docs/perf-infra-decisions.md, not a safe drive-by). #}
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -2425,6 +2431,11 @@ function toggleSidebar(force) {
     var headers = { 'Content-Type': 'application/json' };
     if (csrfToken) headers['X-CSRFToken'] = csrfToken;
 
+    // MARSOUD-PERF-STREAMING-01 — ابن الشركة streams into the
+    // typing bubble; falls back to plain JSON if the server
+    // answers non-SSE. (Inline copy: base.html must not load
+    // agent-common.js on every page.)
+    headers['Accept'] = 'text/event-stream';
     fetch('/agent/guide/chat', {
       method: 'POST',
       credentials: 'same-origin',
@@ -2432,10 +2443,41 @@ function toggleSidebar(force) {
       body: JSON.stringify({
         message: txt,
         conversation_id: convId,
-        current_path: window.location.pathname
+        current_path: window.location.pathname,
+        stream: true
       })
     })
-    .then(function(r) { return r.json(); })
+    .then(function(r) {
+      var ctype = r.headers.get('content-type') || '';
+      if (!r.body || ctype.indexOf('text/event-stream') === -1) return r.json();
+      var reader = r.body.getReader(), decoder = new TextDecoder();
+      var buf = '', streamed = '', done = null;
+      function pump() {
+        return reader.read().then(function(chunk) {
+          if (chunk.done) return done || { error: 'انقطع الاتصال قبل اكتمال الرد.' };
+          buf += decoder.decode(chunk.value, { stream: true });
+          var idx;
+          while ((idx = buf.indexOf('\n\n')) !== -1) {
+            var raw = buf.slice(0, idx); buf = buf.slice(idx + 2);
+            var event = 'message', dataLine = '';
+            raw.split('\n').forEach(function(line) {
+              if (line.indexOf('event:') === 0) event = line.slice(6).trim();
+              else if (line.indexOf('data:') === 0) dataLine += line.slice(5).trim();
+            });
+            if (!dataLine) continue;
+            var payload = JSON.parse(dataLine);
+            if (event === 'delta') {
+              streamed += payload.text || '';
+              typing.textContent = streamed;
+              bodyEl.scrollTop = bodyEl.scrollHeight;
+            } else if (event === 'done') done = payload;
+            else if (event === 'error' || event === 'cancelled') done = { error: payload.error };
+          }
+          return pump();
+        });
+      }
+      return pump();
+    })
     .then(function(d) {
       setPending(null);
       stopPolling();

@@ -17,7 +17,7 @@ def guide_persona() -> dict:
     }
 
 
-def run_guide_turn(*, messages, company_id: int, user_id: int, company_context: str):
+def run_guide_turn(*, messages, company_id: int, user_id: int, company_context: str, **stream_kwargs):
     from app.agent.base import run_agent_turn
     from app.agent.guide_tools import GUIDE_TOOL_SCHEMAS, execute_guide_tool
     from app.services.ai_providers import DeepseekProvider
@@ -32,4 +32,5 @@ def run_guide_turn(*, messages, company_id: int, user_id: int, company_context: 
         execute_tool_fn=execute_guide_tool,
         company_context=company_context,
         max_iters=6,
+        **stream_kwargs,
     )

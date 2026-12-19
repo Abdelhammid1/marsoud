@@ -63,7 +63,7 @@ def _provider_for(key):
 
 
 def run_agent(messages, company_id, user_id,
-              company_context=None, max_iters=8):
+              company_context=None, max_iters=8, **stream_kwargs):
     """Public entry point — kept API-identical to pre-Batch-9."""
     provider_key, _ = get_accountant_provider_and_model()
     return run_agent_turn(
@@ -76,4 +76,5 @@ def run_agent(messages, company_id, user_id,
         execute_tool_fn=execute_tool,
         company_context=company_context,
         max_iters=max_iters,
+        **stream_kwargs,
     )

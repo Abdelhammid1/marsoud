@@ -57,6 +57,36 @@
     <button class="btn-primary text-sm px-4 py-2">حفظ</button>
   </form>
 </div>
+<div class="card p-6 mb-4">
+  <h3>تتبع الطلبات (request-id)</h3>
+  <p>كل رد يحمل <code dir="ltr">X-Request-Id</code> و
+    <code dir="ltr">traceparent</code> (W3C) و
+    <code dir="ltr">Server-Timing</code> بزمن المعالجة ومراحلها.
+    لو مستخدم شركة بلّغ عن بطء أو خطأ، اطلب منه رقم الطلب
+    الظاهر في أدوات المتصفح وابحث عنه في سجل السيرفر
+    (<code dir="ltr">rid=…</code> للطلبات البطيئة ≥ ثانية أو
+    أخطاء 5xx) أو في الجدول تحت. الجدول ذاكرة هذا الـworker
+    فقط (آخر ١٠٠ طلب، بلا بيانات مستخدم أو أسرار)؛ مع ٤ workers
+    كل واحد له جدوله. لو اتثبتت حزمة OpenTelemetry لاحقًا تُنشأ
+    spans حقيقية بنفس الأسماء دون تغيير كود.</p>
+  <table class="data-table">
+    <thead><tr><th>رقم الطلب</th><th>المسار</th><th>الحالة</th>
+      <th>الزمن</th><th>الشركة</th></tr></thead>
+    <tbody>
+    {% for t in traces %}
+      <tr>
+        <td dir="ltr" class="text-left"><code>{{ t.request_id }}</code></td>
+        <td dir="ltr" class="text-left">{{ t.method }} {{ t.route }}</td>
+        <td>{{ t.status }}</td>
+        <td>{{ '%.0f'|format(t.duration_ms) if t.duration_ms is not none else '—' }}ms</td>
+        <td>{{ t.company_id or '—' }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5">لا طلبات مسجلة بعد في هذا الـworker.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
 <div class="card p-6">
   <h3>صور ثابتة: الأصل مقابل WebP</h3>
   <p class="text-sm">النسخة الأخف تُقدَّم عبر &lt;picture&gt; والأصل

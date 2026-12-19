@@ -42,6 +42,23 @@ class AiProvider:
                  max_tokens=4096):
         raise NotImplementedError
 
+    def stream_turn(self, *, system, messages, tools, model,
+                    max_tokens=4096, timeout=None):
+        """MARSOUD-PERF-STREAMING-01 (Abdelhamid 2026-12-19) —
+        generator of events: {"type": "delta", "text": str} zero
+        or more times, then exactly one
+        {"type": "final", "result": ..., "usage": ...} with the
+        same normalized shape run_turn returns. This base
+        implementation is the non-streaming fallback: one delta
+        with the whole text. Providers with a real streaming API
+        override it; callers never care which path ran."""
+        result, usage = self.run_turn(
+            system=system, messages=messages, tools=tools,
+            model=model, max_tokens=max_tokens)
+        if result.get("text"):
+            yield {"type": "delta", "text": result["text"]}
+        yield {"type": "final", "result": result, "usage": usage}
+
 
 # ─── Anthropic ──────────────────────────────────────────────────
 class AnthropicProvider(AiProvider):
@@ -107,6 +124,48 @@ class AnthropicProvider(AiProvider):
             "stop_reason": getattr(resp, "stop_reason", None),
             "assistant_blocks": assistant_blocks,
         }, usage
+
+
+    def stream_turn(self, *, system, messages, tools, model,
+                    max_tokens=4096, timeout=None):
+        """Real Anthropic streaming: text deltas as they arrive,
+        tool_use blocks only in the final normalized result (a
+        proposal can therefore never execute mid-stream — the
+        confirm card still comes from the completed turn)."""
+        max_tokens = min(max_tokens, get_max_tokens_setting())
+        kwargs = {}
+        if timeout:
+            kwargs["timeout"] = timeout
+        with self._client.messages.stream(
+                model=model, max_tokens=max_tokens, system=system,
+                tools=tools, messages=messages, **kwargs) as stream:
+            for text in stream.text_stream:
+                if text:
+                    yield {"type": "delta", "text": text}
+            resp = stream.get_final_message()
+        text_parts, tool_uses, assistant_blocks = [], [], []
+        for block in resp.content:
+            if block.type == "text":
+                text_parts.append(block.text)
+                assistant_blocks.append(
+                    {"type": "text", "text": block.text})
+            elif block.type == "tool_use":
+                tool_uses.append({"id": block.id,
+                                  "name": block.name,
+                                  "input": block.input})
+                assistant_blocks.append({
+                    "type": "tool_use", "id": block.id,
+                    "name": block.name, "input": block.input})
+        usage_obj = getattr(resp, "usage", None)
+        yield {"type": "final", "result": {
+            "text": "".join(text_parts),
+            "tool_uses": tool_uses,
+            "stop_reason": getattr(resp, "stop_reason", None),
+            "assistant_blocks": assistant_blocks,
+        }, "usage": {
+            "input_tokens": getattr(usage_obj, "input_tokens", 0),
+            "output_tokens": getattr(usage_obj, "output_tokens", 0),
+        }}
 
 
 # ─── DeepSeek (OpenAI-compatible endpoint) ──────────────────────
@@ -252,6 +311,87 @@ class DeepseekProvider(AiProvider):
             "stop_reason": stop_reason,
             "assistant_blocks": assistant_blocks,
         }, usage
+
+
+    def stream_turn(self, *, system, messages, tools, model,
+                    max_tokens=4096, timeout=None):
+        """OpenAI-compatible streaming (DeepSeek): content deltas
+        as they arrive; tool-call argument fragments are
+        accumulated silently and only surface in the final
+        normalized result, so nothing executes mid-stream."""
+        max_tokens = min(max_tokens, get_max_tokens_setting())
+        openai_tools = self._anthropic_to_openai_tools(tools)
+        openai_msgs = self._anthropic_to_openai_messages(
+            system, messages)
+        kwargs = {}
+        if timeout:
+            kwargs["timeout"] = timeout
+        stream = self._client.chat.completions.create(
+            model=model, max_tokens=max_tokens,
+            messages=openai_msgs, tools=openai_tools or None,
+            stream=True,
+            stream_options={"include_usage": True}, **kwargs)
+        text_parts = []
+        tool_acc = {}  # index -> {id, name, arguments}
+        finish = None
+        usage = {"input_tokens": 0, "output_tokens": 0}
+        for chunk in stream:
+            usage_obj = getattr(chunk, "usage", None)
+            if usage_obj is not None:
+                usage = {
+                    "input_tokens": getattr(
+                        usage_obj, "prompt_tokens", 0) or 0,
+                    "output_tokens": getattr(
+                        usage_obj, "completion_tokens", 0) or 0,
+                }
+            if not getattr(chunk, "choices", None):
+                continue
+            choice = chunk.choices[0]
+            if getattr(choice, "finish_reason", None):
+                finish = choice.finish_reason
+            delta = getattr(choice, "delta", None)
+            if delta is None:
+                continue
+            content = getattr(delta, "content", None)
+            if content:
+                text_parts.append(content)
+                yield {"type": "delta", "text": content}
+            for tc in (getattr(delta, "tool_calls", None) or []):
+                slot = tool_acc.setdefault(
+                    getattr(tc, "index", 0),
+                    {"id": "", "name": "", "arguments": ""})
+                if getattr(tc, "id", None):
+                    slot["id"] = tc.id
+                fn = getattr(tc, "function", None)
+                if fn is not None:
+                    if getattr(fn, "name", None):
+                        slot["name"] = fn.name
+                    if getattr(fn, "arguments", None):
+                        slot["arguments"] += fn.arguments
+        text = "".join(text_parts)
+        tool_uses, assistant_blocks = [], []
+        if text:
+            assistant_blocks.append({"type": "text", "text": text})
+        for index in sorted(tool_acc):
+            slot = tool_acc[index]
+            if not slot["name"]:
+                continue
+            try:
+                args = json.loads(slot["arguments"] or "{}")
+            except (json.JSONDecodeError, TypeError):
+                args = {}
+            tool_uses.append({"id": slot["id"],
+                              "name": slot["name"], "input": args})
+            assistant_blocks.append({
+                "type": "tool_use", "id": slot["id"],
+                "name": slot["name"], "input": args})
+        yield {"type": "final", "result": {
+            "text": text,
+            "tool_uses": tool_uses,
+            "stop_reason": ("tool_use" if finish == "tool_calls"
+                            or tool_uses else "end_turn"),
+            "assistant_blocks": assistant_blocks,
+        }, "usage": usage}
 
 
 def get_provider(key: str) -> AiProvider:

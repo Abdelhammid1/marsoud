@@ -3653,8 +3653,11 @@ def perf_metrics_index():
     hours = hours if hours in (1, 24, 168) else 24
     data = report(hours=hours)
     webp_rows = static_webp_stats(current_app.static_folder)
+    # MARSOUD-PERF-TRACING-01 — recent traces ring (this worker).
+    from app.services.tracing import recent_traces
     return render_template("admin/perf_metrics.html", data=data,
-                           webp_rows=webp_rows)
+                           webp_rows=webp_rows,
+                           traces=recent_traces(30))
 
 
 @bp.route("/perf-metrics/settings", methods=["POST"])

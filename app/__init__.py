@@ -1529,6 +1529,13 @@ def create_app(config_class=Config):
             pass
         return response
 
+    # MARSOUD-PERF-TRACING-01 (Abdelhamid 2026-12-19) — request-id
+    # + W3C traceparent on every response, Server-Timing stages,
+    # slow/error structured log, recent-trace ring for superadmin.
+    # Pure stdlib; OpenTelemetry used only if already installed.
+    from app.services.tracing import install as _install_tracing
+    _install_tracing(app, db)
+
     @app.after_request
     def _log_view_activity(response):
         try:

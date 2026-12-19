@@ -434,12 +434,25 @@
     clearHero(); addUser(text);
     input.value = ''; grow();
     var loading = addLoading(); setBusy(true);
+    // MARSOUD-PERF-STREAMING-01 — live deltas + stop button; the
+    // final reply/cards come from the completed turn only.
+    var streamEl = loading.querySelector('.ig-load');
+    var streamed = '';
+    var aborter = new AbortController();
+    var stopBtn = document.createElement('button');
+    stopBtn.type = 'button'; stopBtn.textContent = 'إيقاف الرد';
+    stopBtn.style.cssText = 'font-size:12px;color:#e11d48;text-decoration:underline;background:none;border:0;cursor:pointer;margin-inline-start:8px';
+    stopBtn.onclick = function () { aborter.abort(); };
+    if (streamEl) streamEl.appendChild(stopBtn);
     try {
-      var res = await fetch(BASE + '/chat', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, conversation_id: activeId() ? Number(activeId()) : null })
-      });
-      var data = await res.json();
+      var data = await marsoudStreamChat(BASE + '/chat',
+        { message: text, conversation_id: activeId() ? Number(activeId()) : null },
+        { signal: aborter.signal, onDelta: function (t) {
+          if (!streamed && streamEl) { streamEl.textContent = ''; streamEl.style.whiteSpace = 'pre-wrap'; }
+          streamed += t;
+          if (streamEl) { streamEl.textContent = streamed; streamEl.appendChild(stopBtn); }
+          toBottom();
+        }});
       loading.remove();
       if (data.error) addError(data.error);
       else {
@@ -448,7 +461,9 @@
         if (data.proposals && data.proposals.length) { data.proposals.forEach(addProposal); }
       }
     } catch (err) {
-      loading.remove(); addError('خطأ في الاتصال، حاول مرة أخرى.');
+      loading.remove();
+      if (err && (err.name === 'AbortError' || err.cancelled)) addError('أُوقف الرد بطلبك.');
+      else addError((err && err.message) || 'خطأ في الاتصال، حاول مرة أخرى.');
     }
     setBusy(false); input.focus();
   };

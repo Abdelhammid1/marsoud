@@ -12,6 +12,103 @@ from app.services.permissions import require_permission
 bp = Blueprint("agent", __name__)
 
 
+# ─── MARSOUD-PERF-STREAMING-01 (Abdelhamid 2026-12-19) ────────
+# Batch 6 of the 31-point checklist (point 13): streamed replies
+# for the three agents — فهيم أفندي (accountant), عبدالغفور
+# البرعي (insights), ابن الشركة (guide) — over SSE on the SAME
+# POST endpoints when the client sends {"stream": true}. Without
+# it the endpoints answer plain JSON exactly as before (fallback
+# for old clients / mobile). Events: meta / delta / done /
+# error / cancelled. The done payload is byte-for-byte the old
+# JSON body (reply, tools/proposals, conversation_id), so
+# proposal confirm cards render only from the completed turn —
+# nothing financial or external executes from a delta.
+_STREAM_DEADLINE_SECONDS = 100
+
+
+def _wants_stream():
+    body = request.json or {}
+    return bool(body.get("stream")) or (
+        "text/event-stream" in (request.headers.get("Accept") or ""))
+
+
+def _sse_chat_response(build_payload, company_id):
+    """Run build_payload(on_delta, cancel_event) -> dict in a
+    worker thread (fresh app context + DB session) and stream
+    its deltas as SSE. Client disconnect or the deadline sets
+    the cancel event; the agent loop checks it between deltas
+    and tool calls. Heartbeat comments keep proxies from
+    buffering/closing the idle-looking connection."""
+    import json as _json
+    import queue
+    import threading
+    from flask import Response, stream_with_context
+
+    events = queue.Queue()
+    cancel = threading.Event()
+    app = current_app._get_current_object()
+    request_id = g.get("request_id")
+
+    def on_delta(text):
+        if text:
+            events.put(("delta", {"text": text}))
+
+    def worker():
+        with app.app_context():
+            g.request_id = request_id
+            try:
+                from app.models import Company
+                g.active_company = db.session.get(
+                    Company, company_id)
+            except Exception:
+                pass
+            try:
+                payload = build_payload(on_delta, cancel)
+                events.put(("done", payload))
+            except Exception as e:  # noqa: BLE001
+                from app.agent.base import AgentCancelled
+                if isinstance(e, AgentCancelled):
+                    events.put(("cancelled",
+                                {"error": str(e)}))
+                else:
+                    events.put(("error", {"error": str(e)}))
+            finally:
+                try:
+                    db.session.remove()
+                except Exception:
+                    pass
+
+    threading.Thread(target=worker, daemon=True,
+                     name="marsoud-agent-stream").start()
+
+    def generate():
+        yield ("event: meta\ndata: "
+               + _json.dumps({"request_id": request_id},
+                             ensure_ascii=False) + "\n\n")
+        try:
+            while True:
+                try:
+                    kind, payload = events.get(timeout=15)
+                except queue.Empty:
+                    yield ": heartbeat\n\n"
+                    continue
+                yield (f"event: {kind}\ndata: "
+                       + _json.dumps(payload, ensure_ascii=False,
+                                     default=str) + "\n\n")
+                if kind in ("done", "error", "cancelled"):
+                    break
+        finally:
+            # Client went away (or we finished): tell the loop to
+            # stop at the next delta/tool boundary.
+            cancel.set()
+
+    resp = Response(stream_with_context(generate()),
+                    mimetype="text/event-stream")
+    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["X-Accel-Buffering"] = "no"
+    return resp
+
+
 # ─── MARSOUD-AGENT-MEMORY-05 (2026-08-06) — history loading ────
 # Every load now scopes to a SPECIFIC conversation, not the last N
 # messages per user. Load-bearing fix — a two-month-old topic can no
@@ -159,10 +256,16 @@ def chat():
     from app.agent.company_context import build_company_context
     company_context = build_company_context(g.active_company)
 
-    try:
+    _company_id, _user_id, _conv_id = (
+        g.active_company.id, current_user.id, conv.id)
+
+    def _build(on_delta=None, cancel=None):
         reply, _, tool_trace = run_agent(
-            messages, g.active_company.id, current_user.id,
+            messages, _company_id, _user_id,
             company_context=company_context,
+            on_text_delta=on_delta, cancel_event=cancel,
+            deadline_seconds=(_STREAM_DEADLINE_SECONDS
+                              if on_delta else None),
         )
         # MARSOUD-AGENT-SAFETY-03 (2026-08-06) — persist the tool
         # trace on the assistant message so a later audit can
@@ -171,20 +274,27 @@ def chat():
         # incident. Legacy rows stay NULL.
         import json as _json
         db.session.add(AgentMessage(
-            company_id=g.active_company.id, user_id=current_user.id,
+            company_id=_company_id, user_id=_user_id,
             role="assistant", content=reply,
             agent_type="accountant",
-            conversation_id=conv.id,
+            conversation_id=_conv_id,
             tool_trace=_json.dumps(
                 tool_trace or [], ensure_ascii=False, default=str),
         ))
         db.session.commit()
-        touch_conversation(conv)
-        return jsonify({
+        _conv = db.session.get(AgentConversation, _conv_id)
+        if _conv is not None:
+            touch_conversation(_conv)
+        return {
             "reply": reply,
             "tools": tool_trace,
-            "conversation_id": encode_id(conv.id),
-        })
+            "conversation_id": encode_id(_conv_id),
+        }
+
+    if _wants_stream():
+        return _sse_chat_response(_build, _company_id)
+    try:
+        return jsonify(_build())
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -465,7 +575,10 @@ def insights_chat():
         f"{g.active_company.id}\n"
     )
 
-    try:
+    _company_id, _user_id, _conv_id = (
+        g.active_company.id, current_user.id, conv.id)
+
+    def _build(on_delta=None, cancel=None):
         from app.agent.base import run_agent_turn, insights_persona
         from app.agent.insights_tools import (
             INSIGHTS_TOOL_SCHEMAS, execute_insights_tool,
@@ -476,32 +589,42 @@ def insights_chat():
         # app/agent/base.py:130 for the truncation trap this avoids.
         reply, _, tool_trace = run_agent_turn(
             messages=messages,
-            company_id=g.active_company.id,
-            user_id=current_user.id,
+            company_id=_company_id,
+            user_id=_user_id,
             persona=insights_persona(),
             provider=DeepseekProvider(),
             tools=INSIGHTS_TOOL_SCHEMAS,
             execute_tool_fn=execute_insights_tool,
             company_context=company_context,
             max_iters=8,
+            on_text_delta=on_delta, cancel_event=cancel,
+            deadline_seconds=(_STREAM_DEADLINE_SECONDS
+                              if on_delta else None),
         )
         import json as _json
         db.session.add(AgentMessage(
-            company_id=g.active_company.id,
-            user_id=current_user.id, role="assistant",
+            company_id=_company_id,
+            user_id=_user_id, role="assistant",
             content=reply, agent_type="insights",
-            conversation_id=conv.id,
+            conversation_id=_conv_id,
             tool_trace=(_json.dumps(tool_trace, default=str,
                                     ensure_ascii=False)
                         if tool_trace else None),
         ))
         db.session.commit()
-        touch_conversation(conv)
-        return jsonify({
+        _conv = db.session.get(AgentConversation, _conv_id)
+        if _conv is not None:
+            touch_conversation(_conv)
+        return {
             "reply": reply,
             "tools": tool_trace,
-            "conversation_id": encode_id(conv.id),
-        })
+            "conversation_id": encode_id(_conv_id),
+        }
+
+    if _wants_stream():
+        return _sse_chat_response(_build, _company_id)
+    try:
+        return jsonify(_build())
     except Exception as e:  # noqa: BLE001
         # A DeepSeek failure MUST NOT affect the accountant.
         # Log the traceback so dev doesn't lose it — the Arabic
@@ -871,30 +994,46 @@ def guide_chat():
     from app.agent.guide import run_guide_turn
     ctx = build_guide_context(g.active_company, current_path=current_path)
 
-    try:
+    _company_id, _user_id, _conv_id = (
+        g.active_company.id, current_user.id, conv.id)
+
+    def _build(on_delta=None, cancel=None):
         reply, _, tool_trace = run_guide_turn(
             messages=messages,
-            company_id=g.active_company.id,
-            user_id=current_user.id,
+            company_id=_company_id,
+            user_id=_user_id,
             company_context=ctx,
+            on_text_delta=on_delta, cancel_event=cancel,
+            deadline_seconds=(_STREAM_DEADLINE_SECONDS
+                              if on_delta else None),
         )
         import json as _json
         db.session.add(AgentMessage(
-            company_id=g.active_company.id, user_id=current_user.id,
+            company_id=_company_id, user_id=_user_id,
             role="assistant", content=reply,
             agent_type="guide",
-            conversation_id=conv.id,
+            conversation_id=_conv_id,
             tool_trace=(_json.dumps(tool_trace, ensure_ascii=False, default=str)
                         if tool_trace else None),
         ))
         db.session.commit()
-        touch_conversation(conv)
+        _conv = db.session.get(AgentConversation, _conv_id)
+        if _conv is not None:
+            touch_conversation(_conv)
+        # Proposals are read in the SAME context the tools ran in
+        # (worker thread when streaming) and only ship with the
+        # completed turn — never mid-stream.
         _t024_props = list(g.get("_t024_props") or [])
-        return jsonify({
+        return {
             "reply": reply,
-            "conversation_id": encode_id(conv.id),
+            "conversation_id": encode_id(_conv_id),
             "proposals": _t024_props,
-        })
+        }
+
+    if _wants_stream():
+        return _sse_chat_response(_build, _company_id)
+    try:
+        return jsonify(_build())
     except Exception as e:
         try:
             current_app.logger.exception(

@@ -1,6 +1,8 @@
 {# MARSOUD-JOURNALS-LIST-P81 #}
 {% extends "base.html" %}
 {% block page_title %}القيود اليومية{% endblock %}
+{# MARSOUD-PERF-SPLIT-01: htmx loads only on this page (its sole user), not from base.html on every page. #}
+{% block head %}<script src="https://unpkg.com/htmx.org@1.9.12"></script>{% endblock %}
 {% block content %}
 <style>
   .jr-head { display:flex; align-items:center; justify-content:space-between; gap:.75rem; flex-wrap:wrap; margin-bottom:1rem; }
