@@ -30,6 +30,38 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const String _kBiometricEnabledKey = 'marsoud.biometric_enabled';
 
+// MARSOUD-MOBILE-BIOMETRIC-FIX-01 (2026-12-19) — authenticate()
+// used to swallow every PlatformException into a bare false, so
+// the toggle failed silently with one generic message.  Callers
+// now get the Arabic reason to show the user.
+class BiometricResult {
+  final bool ok;
+  final String? message;
+  const BiometricResult.ok() : ok = true, message = null;
+  const BiometricResult.fail(this.message) : ok = false;
+}
+
+/// Map a local_auth error code to a clear Arabic explanation.
+String biometricErrorMessage(String code) {
+  switch (code) {
+    case 'NotEnrolled':
+      return 'لا توجد بصمة أو وجه مسجل على الجهاز. سجّل بصمتك من إعدادات الجهاز أولًا، أو استخدم رمز قفل الجهاز.';
+    case 'PasscodeNotSet':
+      return 'لا يوجد رمز قفل على الجهاز. عيّن رمز قفل أو بصمة من إعدادات الجهاز أولًا.';
+    case 'NotAvailable':
+      return 'البصمة غير متاحة على هذا الجهاز حاليًا. تأكد من تفعيلها في إعدادات الجهاز.';
+    case 'LockedOut':
+      return 'تم إيقاف البصمة مؤقتًا بعد محاولات كثيرة. انتظر قليلًا أو استخدم رمز قفل الجهاز.';
+    case 'PermanentlyLockedOut':
+      return 'البصمة مقفلة بعد محاولات كثيرة. افتح قفل الجهاز برمزه أولًا ثم حاول مرة أخرى.';
+    case 'no_fragment_activity':
+    case 'no_activity':
+      return 'تعذّر فتح نافذة التحقق على هذا الجهاز. حدّث التطبيق وحاول مرة أخرى.';
+    default:
+      return 'تعذّر التحقق. حاول مرة أخرى أو استخدم رمز قفل الجهاز.';
+  }
+}
+
 
 class BiometricService {
   // Latched to true after a successful in-app unlock (either from
@@ -48,13 +80,23 @@ class BiometricService {
   /// they can't use.
   Future<bool> isDeviceSupported() async {
     try {
-      final supported = await _auth.isDeviceSupported();
-      if (!supported) return false;
-      final canCheck = await _auth.canCheckBiometrics;
+      // isDeviceSupported() is true when the device has biometric
+      // hardware OR a device credential (PIN/pattern/password).
+      // With biometricOnly:false the OS prompt offers the device
+      // PIN as fallback, so a PIN-only device can still use the
+      // lock — don't hide the toggle from it.
+      return await _auth.isDeviceSupported();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// True when a fingerprint/face is actually enrolled (vs. the
+  /// device only having a PIN).  Used for the hint text.
+  Future<bool> hasEnrolledBiometric() async {
+    try {
       final available = await _auth.getAvailableBiometrics();
-      // Either real biometric OR the device's own passcode fallback
-      // is fine — the OS prompt lets the user choose.
-      return canCheck || available.isNotEmpty;
+      return available.isNotEmpty;
     } catch (_) {
       return false;
     }
@@ -76,11 +118,9 @@ class BiometricService {
 
   bool get isUnlocked => _unlocked;
 
-  /// Prompt the OS auth sheet.  Returns true on success, false on
-  /// any failure (user cancelled, wrong finger, hardware error,
-  /// etc.).  Never throws — the UI can just show a "حاول تاني"
-  /// action on false.
-  Future<bool> authenticate({
+  /// Prompt the OS auth sheet (biometric, with device PIN as
+  /// fallback).  Never throws — failures carry the Arabic reason.
+  Future<BiometricResult> authenticate({
     String reason = 'افتح تطبيق مرصود',
   }) async {
     try {
@@ -89,15 +129,20 @@ class BiometricService {
         options: const AuthenticationOptions(
           biometricOnly: false, // fall back to device passcode
           stickyAuth: true,
-          useErrorDialogs: true,
+          useErrorDialogs: false, // we show our own Arabic reason
         ),
       );
-      if (ok) _unlocked = true;
-      return ok;
-    } on PlatformException {
-      return false;
+      if (ok) {
+        _unlocked = true;
+        return const BiometricResult.ok();
+      }
+      return const BiometricResult.fail(
+          'لم يكتمل التحقق. حاول مرة أخرى أو استخدم رمز قفل الجهاز.');
+    } on PlatformException catch (e) {
+      return BiometricResult.fail(biometricErrorMessage(e.code));
     } catch (_) {
-      return false;
+      return const BiometricResult.fail(
+          'تعذّر التحقق. حاول مرة أخرى أو استخدم رمز قفل الجهاز.');
     }
   }
 

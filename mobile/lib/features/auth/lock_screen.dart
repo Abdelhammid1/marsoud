@@ -41,17 +41,17 @@ class _LockScreenState extends ConsumerState<LockScreen> {
       _busy = true;
       _error = null;
     });
-    final ok = await ref
+    final result = await ref
         .read(biometricServiceProvider)
         .authenticate(reason: 'افتح تطبيق مرصود');
     if (!mounted) return;
-    if (ok) {
+    if (result.ok) {
       ref.read(biometricLockedProvider.notifier).state = false;
       context.go('/home');
     } else {
       setState(() {
         _busy = false;
-        _error = 'تعذّر التحقق. حاول مرة أخرى.';
+        _error = result.message ?? 'تعذّر التحقق. حاول مرة أخرى.';
       });
     }
   }

@@ -1664,16 +1664,18 @@ class _BiometricSectionState extends ConsumerState<_BiometricSection> {
     final messenger = ScaffoldMessenger.of(context);
     final bio = ref.read(biometricServiceProvider);
     // Run the OS prompt as proof-of-life either way (turn on or off).
-    final ok = await bio.authenticate(
+    final result = await bio.authenticate(
       reason: next
           ? 'أكّد هويتك لتفعيل قفل التطبيق بالبصمة'
           : 'أكّد هويتك لإيقاف قفل التطبيق بالبصمة',
     );
-    if (!ok) {
+    if (!result.ok) {
       if (!mounted) return;
       setState(() => _busy = false);
-      messenger.showSnackBar(const SnackBar(
-        content: Text('تعذّر التحقق. لم يتم تغيير الإعداد.'),
+      messenger.showSnackBar(SnackBar(
+        content: Text(
+            '${result.message ?? 'تعذّر التحقق.'} لم يتم تغيير الإعداد.'),
+        duration: const Duration(seconds: 6),
       ));
       return;
     }
