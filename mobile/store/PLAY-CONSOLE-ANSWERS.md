@@ -10,9 +10,9 @@ version `1.0.0+1`, free app, no ads.
 - Release notes: `release-notes.txt`.
 - Icon: `play-icon-512.png` (512×512, no alpha).
 - Feature graphic: `feature-graphic-1024x500.png` (1024×500, no alpha).
-- Phone screenshots: `screenshots-2026/` — 8 PNG at 1080×1920, demo data only.
+- Phone screenshots: `screenshots-2026/` — 8 marketing PNG at 1080×1920 with benefit headlines, Marsoud logo and «تطوير منصتي» Manasety logo, demo data only. Regenerate: `python mobile/store/tools/gen_play_marketing.py`.
 - Category: Business. Tags: Business, Productivity.
-- Website: https://marsoud.com
+- Website: https://manasety.ai/business (Manasety Business, «تطوير منصتي»); product site https://marsoud.com
 - Privacy policy: https://marsoud.com/privacy
 - Contact email: abdelhamid@manasety.ai (shown publicly; confirm before production).
 

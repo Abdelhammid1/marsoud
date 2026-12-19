@@ -5,12 +5,14 @@ TITLE (max 30)
 مرصود – Marsoud
 
 SHORT DESCRIPTION (max 80)
-Run your company from your phone: CRM, invoices, contracts, WhatsApp and team.
+Run your company: accounting, invoices, CRM, WhatsApp, attendance & tasks
 
 FULL DESCRIPTION (max 4000)
-Marsoud is a complete business management platform for companies, and this is
-its official app: your whole company on your phone, in Arabic with a
-right-to-left interface. What you see follows your role and your company plan.
+Marsoud is a complete company management and accounting app, developed by
+Manasety: your whole company on your phone, in Arabic with a right-to-left
+interface. Invoices and collection, CRM, WhatsApp Business, contracts,
+tasks, and team attendance in one place. What you see follows your role
+and your company plan.
 
 🏠 YOUR DAY AT A GLANCE
 What needs you today: overdue tasks, due follow-ups, approvals waiting, and
@@ -56,6 +58,7 @@ you are back online, without duplication.
 This app requires a Marsoud account with your company. If you do not have an
 account, contact your company management.
 
+Developed by Manasety: https://manasety.ai/business
 Website: https://marsoud.com
 Privacy policy: https://marsoud.com/privacy
 
