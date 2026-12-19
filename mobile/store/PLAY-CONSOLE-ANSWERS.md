@@ -10,7 +10,15 @@ version `1.0.0+1`, free app, no ads.
 - Release notes: `release-notes.txt`.
 - Icon: `play-icon-512.png` (512×512, no alpha).
 - Feature graphic: `feature-graphic-1024x500.png` (1024×500, no alpha).
-- Phone screenshots: `screenshots-2026/` — 8 marketing PNG at 1080×1920 with benefit headlines, Marsoud logo and «تطوير منصتي» Manasety logo, demo data only. Regenerate: `python mobile/store/tools/gen_play_marketing.py`.
+- Phone screenshots: `screenshots-2026/` — 8 framed PNG at 1080×1920 of the
+  REAL app screens (dashboard, WhatsApp, invoices, contracts, leads, tasks,
+  approvals, agents) captured from the current build with demo data in the
+  backend's payload shapes; benefit headlines, Marsoud logo and «تطوير منصتي»
+  Manasety logo + manasety.ai/business. Regenerate: copy
+  `store/tools/store_screenshots_test.dart` to `mobile/test/`, run it with
+  `CAPTURE_DIR` set, then
+  `CAPTURE_DIR=<caps> python mobile/store/tools/gen_play_real_screens.py`.
+  Never draw invented screens (rejected 2026-12-19).
 - Category: Business. Tags: Business, Productivity.
 - Website: https://manasety.ai/business (Manasety Business, «تطوير منصتي»); product site https://marsoud.com
 - Privacy policy: https://marsoud.com/privacy

@@ -22,3 +22,12 @@ python mobile/store/tools/seed_demo.py --undo
 Requires `pillow`, `arabic-reshaper` and `python-bidi` — the last two do
 the letter-joining and right-to-left reordering that PIL does not, and
 without them Arabic renders as disconnected letters in reverse.
+
+## Real-screen Play screenshots (2026-12-19)
+
+Store screenshots must be captures of the real app, never drawn
+mock screens (owner rejected invented screens 2026-12-19).
+`store_screenshots_test.dart` renders the real router/screens with
+demo data in the backend payload shapes; copy it to `mobile/test/`,
+run with `CAPTURE_DIR` set, then frame with
+`gen_play_real_screens.py`.
