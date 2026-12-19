@@ -19,9 +19,9 @@ class MarsoudUser {
   final String email;
   const MarsoudUser({required this.id, required this.name, required this.email});
   factory MarsoudUser.fromJson(Map<String, dynamic> j) => MarsoudUser(
-        id: j['id'] as int,
-        name: (j['name'] ?? '') as String,
-        email: (j['email'] ?? '') as String,
+        id: (j['id'] as num?)?.toInt() ?? 0,
+        name: (j['name'] ?? '').toString(),
+        email: (j['email'] ?? '').toString(),
       );
   Map<String, dynamic> toJson() =>
       {'id': id, 'name': name, 'email': email};
@@ -51,12 +51,12 @@ class MarsoudCompany {
     this.logoUrl,
   });
   factory MarsoudCompany.fromJson(Map<String, dynamic> j) => MarsoudCompany(
-        id: j['id'] as int,
-        name: (j['name'] ?? '') as String,
-        role: (j['role'] ?? 'employee') as String,
-        roleLabelAr: j['role_label_ar'] as String?,
-        logoUrl: (j['logo_url'] as String?)?.isNotEmpty == true
-            ? j['logo_url'] as String
+        id: (j['id'] as num?)?.toInt() ?? 0,
+        name: (j['name'] ?? '').toString(),
+        role: (j['role'] ?? 'employee').toString(),
+        roleLabelAr: j['role_label_ar']?.toString(),
+        logoUrl: (j['logo_url']?.toString().isNotEmpty ?? false)
+            ? j['logo_url'].toString()
             : null,
       );
   Map<String, dynamic> toJson() => {
@@ -108,6 +108,53 @@ const _kUserKey = 'marsoud.user';
 const _kCompaniesKey = 'marsoud.companies';
 const _kActiveCidKey = 'marsoud.active_cid';
 
+/// MARSOUD-MOBILE-LOGIN-STORAGE-01 (2026-12-19) — session storage
+/// must never block a successful login. On the owner's Realme
+/// (Android 15) the fresh ai.manasety.marsoud install reached the
+/// server, got HTTP 200 + a minted token on every attempt, then
+/// showed «تعذّر الاتصال» — the failure was local, after the
+/// response: EncryptedSharedPreferences throws on some devices
+/// (keystore/master-key creation), and three parallel first writes
+/// race that creation. So: writes are sequential, and any secure-
+/// storage failure falls back to app-private SharedPreferences
+/// instead of failing the login. Reads check secure first, then
+/// the fallback. The session always lands in memory either way.
+class _SessionStore {
+  static String _fb(String key) => 'marsoud.fallback.$key';
+
+  static Future<String?> read(String key) async {
+    try {
+      final v = await _storage.read(key: key);
+      if (v != null && v.isNotEmpty) return v;
+    } catch (_) {
+      // fall through to the fallback copy
+    }
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_fb(key));
+  }
+
+  static Future<void> write(String key, String value) async {
+    try {
+      await _storage.write(key: key, value: value);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_fb(key));
+    } catch (_) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_fb(key), value);
+    }
+  }
+
+  static Future<void> delete(String key) async {
+    try {
+      await _storage.delete(key: key);
+    } catch (_) {
+      // best-effort; the fallback copy is removed below regardless
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_fb(key));
+  }
+}
+
 /// Broadcasts the current session — null when logged out.
 class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
   AuthNotifier() : super(const AsyncValue.loading()) {
@@ -116,11 +163,10 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
 
   Future<void> _restore() async {
     try {
-      // ب5 — session reads in parallel instead of serially.
       final reads = await Future.wait([
-        _storage.read(key: _kTokenKey),
-        _storage.read(key: _kUserKey),
-        _storage.read(key: _kCompaniesKey),
+        _SessionStore.read(_kTokenKey),
+        _SessionStore.read(_kUserKey),
+        _SessionStore.read(_kCompaniesKey),
       ]);
       final tok = reads[0];
       if (tok == null || tok.isEmpty) {
@@ -142,8 +188,11 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
         companies: companies,
         activeCompanyId: cid ?? (companies.isNotEmpty ? companies.first.id : null),
       ));
-    } catch (e, st) {
-      state = AsyncValue.error(e, st);
+    } catch (_) {
+      // A broken local store means "logged out", never a dead app:
+      // the login screen stays reachable and a fresh login rewrites
+      // the session (MARSOUD-MOBILE-LOGIN-STORAGE-01).
+      state = const AsyncValue.data(null);
     }
   }
 
@@ -156,14 +205,13 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
     if (previous != null && previous.user.id != s.user.id) {
       await OfflineCache.clearAll();
     }
-    await Future.wait([
-      _storage.write(key: _kTokenKey, value: s.token),
-      _storage.write(
-          key: _kUserKey, value: json.encode(s.user.toJson())),
-      _storage.write(
-          key: _kCompaniesKey,
-          value: json.encode(s.companies.map((c) => c.toJson()).toList())),
-    ]);
+    // Sequential, not parallel: parallel first writes race
+    // EncryptedSharedPreferences master-key creation on some
+    // devices (MARSOUD-MOBILE-LOGIN-STORAGE-01).
+    await _SessionStore.write(_kTokenKey, s.token);
+    await _SessionStore.write(_kUserKey, json.encode(s.user.toJson()));
+    await _SessionStore.write(_kCompaniesKey,
+        json.encode(s.companies.map((c) => c.toJson()).toList()));
     final prefs = await SharedPreferences.getInstance();
     if (s.activeCompanyId != null) {
       await prefs.setInt(_kActiveCidKey, s.activeCompanyId!);
@@ -190,11 +238,9 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
     // MARSOUD-MOBILE-OFFLINE-01 — logout (including forced 401
     // logout) wipes cached reads and queued actions.
     await OfflineCache.clearAll();
-    await Future.wait([
-      _storage.delete(key: _kTokenKey),
-      _storage.delete(key: _kUserKey),
-      _storage.delete(key: _kCompaniesKey),
-    ]);
+    await _SessionStore.delete(_kTokenKey);
+    await _SessionStore.delete(_kUserKey);
+    await _SessionStore.delete(_kCompaniesKey);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kActiveCidKey);
     state = const AsyncValue.data(null);

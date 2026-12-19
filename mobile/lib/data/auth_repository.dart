@@ -61,16 +61,20 @@ class AuthRepository {
   }
 
   AuthSession _sessionFromLoginBody(dynamic body) {
-    final companies = ((body['companies'] as List)
-            .cast<Map<String, dynamic>>())
-        .map(MarsoudCompany.fromJson)
+    // Defensive decoding (MARSOUD-MOBILE-LOGIN-STORAGE-01): a type
+    // surprise in the login payload must never surface as a fake
+    // «تعذّر الاتصال» after the server already said 200.
+    final map = (body as Map).cast<String, dynamic>();
+    final companies = ((map['companies'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((c) => MarsoudCompany.fromJson(c.cast<String, dynamic>()))
         .toList();
     return AuthSession(
-      token: body['token'] as String,
+      token: (map['token'] ?? '').toString(),
       user: MarsoudUser.fromJson(
-          (body['user'] as Map).cast<String, dynamic>()),
+          ((map['user'] as Map?) ?? const {}).cast<String, dynamic>()),
       companies: companies,
-      activeCompanyId: body['default_company_id'] as int?,
+      activeCompanyId: (map['default_company_id'] as num?)?.toInt(),
     );
   }
 

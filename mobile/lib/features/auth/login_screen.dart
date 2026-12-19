@@ -86,9 +86,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
       setState(() => _error = _humanize(e));
     } catch (e) {
+      // Non-API failure (local storage/parse): never blame the
+      // internet for it — network failures arrive as ApiException
+      // status 0 above (MARSOUD-MOBILE-LOGIN-STORAGE-01).
       if (kDebugMode) debugPrint('[login] $e');
-      setState(() =>
-          _error = 'تعذّر الاتصال — تأكد من الإنترنت وحاول مرة أخرى.');
+      setState(() => _error =
+          'حدث خطأ غير متوقع أثناء تسجيل الدخول — حاول مرة أخرى.');
     } finally {
       if (mounted) setState(() => _submitting = false);
     }

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:marsoud/app/theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:marsoud/features/auth/login_screen.dart';
 import 'package:marsoud/features/splash/splash_screen.dart';
 
@@ -36,6 +37,9 @@ void main() {
         'plugins.it_nomads.com/flutter_secure_storage'),
     (call) async => null,
   );
+  // Session restore also checks the SharedPreferences fallback
+  // (MARSOUD-MOBILE-LOGIN-STORAGE-01); mock it so it settles.
+  SharedPreferences.setMockInitialValues({});
   testWidgets('login centred, no welcome line, no overflow at 320px',
       (tester) async {
     _smallPhone(tester);
