@@ -43,6 +43,8 @@ void main() {
     _smallPhone(tester);
     await tester.pumpWidget(_app(const SplashScreen()));
     await tester.pump(const Duration(milliseconds: 100));
+    // Let the splash animation timers finish (pending-timer guard).
+    await tester.pump(const Duration(seconds: 3));
     expect(find.text('مرصود'), findsOneWidget);
     expect(find.byType(Image), findsOneWidget);
     expect(tester.takeException(), isNull);
