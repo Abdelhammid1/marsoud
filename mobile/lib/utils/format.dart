@@ -18,23 +18,48 @@ const currencyNamesAr = <String, String>{
 
 /// Arabic name for a currency code; unknown codes fall back to the
 /// code itself (same rule as the web), blank stays blank.
+/// MARSOUD-MOBILE-TRIAL2-20261219 — the full name stays where
+/// clarity matters (choosing a currency, labelling an amount
+/// field); amounts themselves use [currencyShortAr] below.
 String currencyNameAr(Object? code) {
   final key = '${code ?? ''}'.trim().toUpperCase();
   if (key.isEmpty || key == 'NONE' || key == 'NULL') return '';
   return currencyNamesAr[key] ?? key;
 }
 
+/// MARSOUD-MOBILE-TRIAL2-20261219 — short Arabic currency labels
+/// for amounts everywhere in the app (Abdelhamid: «جنيه مصري»
+/// becomes «ج.م», «ريال سعودي» becomes «ر.س»). USD keeps the
+/// word «دولار» instead of «د.أ» (that reads as Jordanian dinar)
+/// and EUR keeps «يورو», already one short word.
+const currencyShortAr = <String, String>{
+  'SAR': 'ر.س',
+  'EGP': 'ج.م',
+  'AED': 'د.إ',
+  'USD': 'دولار',
+  'EUR': 'يورو',
+};
+
+/// Short label for a currency code; unknown codes fall back to
+/// the code itself, blank stays blank (same rule as the name).
+String currencyShortLabelAr(Object? code) {
+  final key = '${code ?? ''}'.trim().toUpperCase();
+  if (key.isEmpty || key == 'NONE' || key == 'NULL') return '';
+  return currencyShortAr[key] ?? key;
+}
+
 final _moneyFmt = NumberFormat('#,##0.##', 'en_US');
 final _moneyFmt2 = NumberFormat('#,##0.00', 'en_US');
 
-/// "200,000 جنيه مصري" — amount with separators + Arabic currency.
+/// "200,000 ج.م" — amount with separators + short Arabic
+/// currency label (MARSOUD-MOBILE-TRIAL2-20261219).
 String moneyAr(Object? amount, Object? currencyCode,
     {bool alwaysDecimals = false}) {
   final n = amount is num
       ? amount.toDouble()
       : double.tryParse('${amount ?? ''}') ?? 0;
   final text = alwaysDecimals ? _moneyFmt2.format(n) : _moneyFmt.format(n);
-  final cur = currencyNameAr(currencyCode);
+  final cur = currencyShortLabelAr(currencyCode);
   return cur.isEmpty ? text : '$text $cur';
 }
 

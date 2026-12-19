@@ -4,4 +4,8 @@
          White, matching how the mark is presented in the web header.
          The brand green (#159b54) lives in the mark itself. -->
     <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- MARSOUD-MOBILE-TRIAL2-20261219 — native launch ground,
+         matching the Flutter splash (#F6FAF8) so the green
+         mark stays clearly visible, dark mode included. -->
+    <color name="launch_background">#F6FAF8</color>
 </resources>
